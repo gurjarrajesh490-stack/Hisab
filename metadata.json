@@ -1,0 +1,6 @@
+{
+  "name": "Truck Hisab",
+  "description": "Hinglish commercial truck trip, transport kharcha, FASTag wallet, and 3-partner equal profit settlement app with live cloud sync and monthly A4 PDF reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

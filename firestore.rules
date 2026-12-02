@@ -1,0 +1,409 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL PRIMITIVE HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidMemberUids(listVal) {
+      return listVal is list &&
+             listVal.size() >= 1 &&
+             listVal.size() <= 3 &&
+             listVal[0] is string &&
+             listVal[0].size() >= 1 &&
+             listVal[0].size() <= 128;
+    }
+
+    function isValidReceivedBy(val) {
+      return val in ['Partner 1', 'Partner 2', 'Partner 3', 'Truck Bank Account'];
+    }
+
+    function isValidPaidBy(val) {
+      return val in [
+        'Partner 1',
+        'Partner 2',
+        'Partner 3',
+        'Truck Bank Account',
+        'Driver Cash',
+        'FASTag Wallet'
+      ];
+    }
+
+    function isValidExpenseCategory(val) {
+      return val in [
+        'Diesel / Fuel',
+        'FASTag Recharge',
+        'Toll Plaza / FASTag Cut',
+        'Driver Salary / Monthly Pagar',
+        'Driver Bhatta / Khuraki / Advance',
+        'Loading / Unloading / Hamali / Kanta',
+        'RTO / Police / Border Entry / Challan',
+        'Repairing / Mechanic / Spare Parts',
+        'Tyre / Puncture / Alignment',
+        'Engine Oil / Grease / Servicing',
+        'Gadi Kist (EMI) / Insurance / Permit / Fitness / Road Tax',
+        'Office / Dalali / Commission / Other'
+      ];
+    }
+
+    // --- ENTITY VALIDATION BLUEPRINTS ---
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.partnerName is string && data.partnerName.size() >= 1 && data.partnerName.size() <= 60 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+             data.activeFleetId is string && data.activeFleetId.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidFleetInvite(data) {
+      return data.fleetId is string && isValidId(data.fleetId) &&
+             data.fleetName is string && data.fleetName.size() >= 1 && data.fleetName.size() <= 80 &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidFleet(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.fleetName is string && data.fleetName.size() >= 1 && data.fleetName.size() <= 80 &&
+             data.inviteCode is string && data.inviteCode.size() >= 4 && data.inviteCode.size() <= 20 && isValidId(data.inviteCode) &&
+             data.partner1Name is string && data.partner1Name.size() >= 1 && data.partner1Name.size() <= 60 &&
+             data.partner2Name is string && data.partner2Name.size() >= 1 && data.partner2Name.size() <= 60 &&
+             data.partner3Name is string && data.partner3Name.size() >= 1 && data.partner3Name.size() <= 60 &&
+             data.partner1Uid is string && data.partner1Uid.size() <= 128 &&
+             data.partner2Uid is string && data.partner2Uid.size() <= 128 &&
+             data.partner3Uid is string && data.partner3Uid.size() <= 128 &&
+             isValidMemberUids(data.memberUids) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidVehicle(data) {
+      return data.fleetId is string && isValidId(data.fleetId) &&
+             data.vehicleNumber is string && data.vehicleNumber.size() >= 3 && data.vehicleNumber.size() <= 30 &&
+             data.modelName is string && data.modelName.size() <= 60 &&
+             data.driverName is string && data.driverName.size() <= 60 &&
+             isValidMemberUids(data.memberUids) &&
+             data.addedBy is string && data.addedBy.size() >= 1 && data.addedBy.size() <= 60 &&
+             data.addedByUid is string && data.addedByUid.size() >= 1 && data.addedByUid.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTrip(data) {
+      return data.fleetId is string && isValidId(data.fleetId) &&
+             data.vehicleId is string && isValidId(data.vehicleId) &&
+             data.vehicleNumber is string && data.vehicleNumber.size() >= 3 && data.vehicleNumber.size() <= 30 &&
+             data.dateMillis is number && data.dateMillis > 0 &&
+             data.dateIso is string && data.dateIso.size() == 10 &&
+             data.partyName is string && data.partyName.size() >= 1 && data.partyName.size() <= 100 &&
+             data.fromLocation is string && data.fromLocation.size() >= 1 && data.fromLocation.size() <= 100 &&
+             data.toLocation is string && data.toLocation.size() >= 1 && data.toLocation.size() <= 100 &&
+             data.weightTons is number && data.weightTons >= 0 && data.weightTons <= 10000 &&
+             data.ratePerTon is number && data.ratePerTon >= 0 && data.ratePerTon <= 1000000 &&
+             data.totalBhada is number && data.totalBhada >= 0 && data.totalBhada <= 100000000 &&
+             data.advanceReceived is number && data.advanceReceived >= 0 && data.advanceReceived <= 100000000 &&
+             data.balancePending is number && data.balancePending >= 0 && data.balancePending <= 100000000 &&
+             data.paymentStatus in ['Paid', 'Pending'] &&
+             isValidReceivedBy(data.receivedBy) &&
+             data.notes is string && data.notes.size() <= 500 &&
+             isValidMemberUids(data.memberUids) &&
+             data.addedBy is string && data.addedBy.size() >= 1 && data.addedBy.size() <= 60 &&
+             data.addedByUid is string && data.addedByUid.size() >= 1 && data.addedByUid.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidExpense(data) {
+      return data.fleetId is string && isValidId(data.fleetId) &&
+             data.vehicleId is string && isValidId(data.vehicleId) &&
+             data.vehicleNumber is string && data.vehicleNumber.size() >= 3 && data.vehicleNumber.size() <= 30 &&
+             data.dateMillis is number && data.dateMillis > 0 &&
+             data.dateIso is string && data.dateIso.size() == 10 &&
+             isValidExpenseCategory(data.category) &&
+             data.amount is number && data.amount > 0 && data.amount <= 100000000 &&
+             (!('litres' in data) || (data.litres is number && data.litres >= 0 && data.litres <= 100000)) &&
+             isValidPaidBy(data.paidBy) &&
+             data.notes is string && data.notes.size() <= 500 &&
+             isValidMemberUids(data.memberUids) &&
+             data.addedBy is string && data.addedBy.size() >= 1 && data.addedBy.size() <= 60 &&
+             data.addedByUid is string && data.addedByUid.size() >= 1 && data.addedByUid.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- 1. USERS COLLECTION (Private Partner Profile, PII Isolated) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'partnerName', 'activeFleetId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'partnerName', 'email', 'activeFleetId', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['partnerName', 'email', 'activeFleetId', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // --- 2. FLEET INVITES (Exact-code single-doc lookup only, never listable) ---
+    match /fleet_invites/{inviteCode} {
+      allow get: if isSignedIn() && isValidId(inviteCode);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(inviteCode) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll(['fleetId', 'fleetName', 'ownerId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['fleetId', 'fleetName', 'ownerId', 'createdAt']) &&
+                       isValidFleetInvite(incoming()) &&
+                       existsAfter(/databases/$(database)/documents/fleets/$(incoming().fleetId));
+
+      allow update: if false;
+
+      allow delete: if isSignedIn() &&
+                       isValidId(inviteCode) &&
+                       existing().ownerId == request.auth.uid;
+    }
+
+    // --- 3. FLEETS COLLECTION (3-Partner Workspace) ---
+    match /fleets/{fleetId} {
+      allow get: if isSignedIn() && isValidId(fleetId) && (request.auth.uid in existing().memberUids);
+      allow list: if isSignedIn() && (request.auth.uid in existing().memberUids);
+
+      allow create: if isSignedIn() &&
+                       isValidId(fleetId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().partner1Uid == request.auth.uid &&
+                       incoming().memberUids.size() == 1 &&
+                       incoming().memberUids[0] == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'ownerId', 'fleetName', 'inviteCode',
+                         'partner1Name', 'partner2Name', 'partner3Name',
+                         'partner1Uid', 'partner2Uid', 'partner3Uid',
+                         'memberUids', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerId', 'fleetName', 'inviteCode',
+                         'partner1Name', 'partner2Name', 'partner3Name',
+                         'partner1Uid', 'partner2Uid', 'partner3Uid',
+                         'memberUids', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidFleet(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(fleetId) &&
+                       isValidFleet(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().inviteCode == existing().inviteCode &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action 1: Existing member updates partner/fleet metadata
+                         (
+                           (request.auth.uid in existing().memberUids) &&
+                           incoming().memberUids == existing().memberUids &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'fleetName', 'partner1Name', 'partner2Name', 'partner3Name',
+                             'partner1Uid', 'partner2Uid', 'partner3Uid', 'updatedAt'
+                           ])
+                         ) ||
+                         // Action 2: New partner joins via invite code (up to 3 total members)
+                         (
+                           !(request.auth.uid in existing().memberUids) &&
+                           existing().memberUids.size() < 3 &&
+                           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                           incoming().memberUids.hasAll(existing().memberUids) &&
+                           (request.auth.uid in incoming().memberUids) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(fleetId) && existing().ownerId == request.auth.uid;
+
+      // --- 3a. VEHICLES SUBCOLLECTION ---
+      match /vehicles/{vehicleId} {
+        allow get: if isSignedIn() && isValidId(fleetId) && isValidId(vehicleId) && (request.auth.uid in existing().memberUids);
+        allow list: if isSignedIn() && (request.auth.uid in existing().memberUids);
+
+        allow create: if isSignedIn() &&
+                         isValidId(fleetId) &&
+                         isValidId(vehicleId) &&
+                         incoming().fleetId == fleetId &&
+                         incoming().addedByUid == request.auth.uid &&
+                         (request.auth.uid in incoming().memberUids) &&
+                         incoming().keys().hasAll([
+                           'fleetId', 'vehicleNumber', 'modelName', 'driverName',
+                           'memberUids', 'addedBy', 'addedByUid', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'fleetId', 'vehicleNumber', 'modelName', 'driverName',
+                           'memberUids', 'addedBy', 'addedByUid', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidVehicle(incoming()) &&
+                         existsAfter(/databases/$(database)/documents/fleets/$(fleetId)) &&
+                         (request.auth.uid in getAfter(/databases/$(database)/documents/fleets/$(fleetId)).data.memberUids);
+
+        allow update: if isSignedIn() &&
+                         isValidId(fleetId) &&
+                         isValidId(vehicleId) &&
+                         isValidVehicle(incoming()) &&
+                         incoming().fleetId == existing().fleetId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().addedByUid == existing().addedByUid &&
+                         (request.auth.uid in existing().memberUids) && (
+                           // Action 1: Edit truck details
+                           (
+                             incoming().memberUids == existing().memberUids &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'vehicleNumber', 'modelName', 'driverName', 'updatedAt'
+                             ])
+                           ) ||
+                           // Action 2: Sync denormalized memberUids with parent fleet
+                           (
+                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                             incoming().memberUids == get(/databases/$(database)/documents/fleets/$(fleetId)).data.memberUids
+                           )
+                         );
+
+        allow delete: if isSignedIn() && isValidId(fleetId) && isValidId(vehicleId) && (request.auth.uid in existing().memberUids);
+      }
+
+      // --- 3b. TRIPS SUBCOLLECTION ---
+      match /trips/{tripId} {
+        allow get: if isSignedIn() && isValidId(fleetId) && isValidId(tripId) && (request.auth.uid in existing().memberUids);
+        allow list: if isSignedIn() && (request.auth.uid in existing().memberUids);
+
+        allow create: if isSignedIn() &&
+                         isValidId(fleetId) &&
+                         isValidId(tripId) &&
+                         incoming().fleetId == fleetId &&
+                         incoming().addedByUid == request.auth.uid &&
+                         (request.auth.uid in incoming().memberUids) &&
+                         incoming().keys().hasAll([
+                           'fleetId', 'vehicleId', 'vehicleNumber', 'dateMillis', 'dateIso',
+                           'partyName', 'fromLocation', 'toLocation', 'weightTons', 'ratePerTon',
+                           'totalBhada', 'advanceReceived', 'balancePending', 'paymentStatus',
+                           'receivedBy', 'notes', 'memberUids', 'addedBy', 'addedByUid',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'fleetId', 'vehicleId', 'vehicleNumber', 'dateMillis', 'dateIso',
+                           'partyName', 'fromLocation', 'toLocation', 'weightTons', 'ratePerTon',
+                           'totalBhada', 'advanceReceived', 'balancePending', 'paymentStatus',
+                           'receivedBy', 'notes', 'memberUids', 'addedBy', 'addedByUid',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTrip(incoming()) &&
+                         exists(/databases/$(database)/documents/fleets/$(fleetId)) &&
+                         (request.auth.uid in get(/databases/$(database)/documents/fleets/$(fleetId)).data.memberUids);
+
+        allow update: if isSignedIn() &&
+                         isValidId(fleetId) &&
+                         isValidId(tripId) &&
+                         isValidTrip(incoming()) &&
+                         incoming().fleetId == existing().fleetId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().addedByUid == existing().addedByUid &&
+                         (request.auth.uid in existing().memberUids) && (
+                           // Action 1: Edit trip fields
+                           (
+                             incoming().memberUids == existing().memberUids &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'vehicleId', 'vehicleNumber', 'dateMillis', 'dateIso',
+                               'partyName', 'fromLocation', 'toLocation', 'weightTons', 'ratePerTon',
+                               'totalBhada', 'advanceReceived', 'balancePending', 'paymentStatus',
+                               'receivedBy', 'notes', 'addedBy', 'updatedAt'
+                             ])
+                           ) ||
+                           // Action 2: Sync denormalized memberUids with parent fleet
+                           (
+                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                             incoming().memberUids == get(/databases/$(database)/documents/fleets/$(fleetId)).data.memberUids
+                           )
+                         );
+
+        allow delete: if isSignedIn() && isValidId(fleetId) && isValidId(tripId) && (request.auth.uid in existing().memberUids);
+      }
+
+      // --- 3c. EXPENSES SUBCOLLECTION ---
+      match /expenses/{expenseId} {
+        allow get: if isSignedIn() && isValidId(fleetId) && isValidId(expenseId) && (request.auth.uid in existing().memberUids);
+        allow list: if isSignedIn() && (request.auth.uid in existing().memberUids);
+
+        allow create: if isSignedIn() &&
+                         isValidId(fleetId) &&
+                         isValidId(expenseId) &&
+                         incoming().fleetId == fleetId &&
+                         incoming().addedByUid == request.auth.uid &&
+                         (request.auth.uid in incoming().memberUids) &&
+                         incoming().keys().hasAll([
+                           'fleetId', 'vehicleId', 'vehicleNumber', 'dateMillis', 'dateIso',
+                           'category', 'amount', 'paidBy', 'notes',
+                           'memberUids', 'addedBy', 'addedByUid', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'fleetId', 'vehicleId', 'vehicleNumber', 'dateMillis', 'dateIso',
+                           'category', 'amount', 'litres', 'paidBy', 'notes',
+                           'memberUids', 'addedBy', 'addedByUid', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidExpense(incoming()) &&
+                         exists(/databases/$(database)/documents/fleets/$(fleetId)) &&
+                         (request.auth.uid in get(/databases/$(database)/documents/fleets/$(fleetId)).data.memberUids);
+
+        allow update: if isSignedIn() &&
+                         isValidId(fleetId) &&
+                         isValidId(expenseId) &&
+                         isValidExpense(incoming()) &&
+                         incoming().fleetId == existing().fleetId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().addedByUid == existing().addedByUid &&
+                         (request.auth.uid in existing().memberUids) && (
+                           // Action 1: Edit expense fields
+                           (
+                             incoming().memberUids == existing().memberUids &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'vehicleId', 'vehicleNumber', 'dateMillis', 'dateIso',
+                               'category', 'amount', 'litres', 'paidBy', 'notes',
+                               'addedBy', 'updatedAt'
+                             ])
+                           ) ||
+                           // Action 2: Sync denormalized memberUids with parent fleet
+                           (
+                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                             incoming().memberUids == get(/databases/$(database)/documents/fleets/$(fleetId)).data.memberUids
+                           )
+                         );
+
+        allow delete: if isSignedIn() && isValidId(fleetId) && isValidId(expenseId) && (request.auth.uid in existing().memberUids);
+      }
+    }
+  }
+}

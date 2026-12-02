@@ -1,0 +1,32 @@
+<resources>
+    <string name="app_name">Truck Hisab</string>
+    <string name="app_tagline">3-Partner Truck Bhada, Kharcha aur FASTag Hisab</string>
+    <string name="tab_dashboard">Dashboard</string>
+    <string name="tab_add_trip">+ Trip</string>
+    <string name="tab_add_kharcha">+ Kharcha</string>
+    <string name="tab_hisab_pdf">Hisab / PDF</string>
+    <string name="sign_in_google">Login with Google</string>
+    <string name="sign_out">Sign Out</string>
+    <string name="add_truck">+ Add Truck</string>
+    <string name="all_trucks">Sabhi Trucks</string>
+    <string name="current_month">Is Mahine</string>
+    <string name="last_month">Pichhla Mahina</string>
+    <string name="custom_range">Custom Date</string>
+    <string name="total_bhada">Total Bhada</string>
+    <string name="total_kharcha">Total Kharcha</string>
+    <string name="net_bachat">Net Bachat / Profit</string>
+    <string name="per_partner_share">Per Partner Share (1/3rd)</string>
+    <string name="fastag_balance">FASTag Balance</string>
+    <string name="recharge_fastag">+ Recharge FASTag</string>
+    <string name="partner_settlement_title">Partner Settlement (1/3rd Equal Split)</string>
+    <string name="download_share_pdf">Download / Share Monthly Hisab PDF</string>
+    <string name="save_trip">Trip Save Karein</string>
+    <string name="update_trip">Trip Update Karein</string>
+    <string name="save_kharcha">Kharcha Save Karein</string>
+    <string name="update_kharcha">Kharcha Update Karein</string>
+    <string name="delete_confirm_title">Entry Delete Karein?</string>
+    <string name="delete_confirm_message">Kya aap pakka is entry ko delete karna chahte hain? Sabhi partners ke phone se ye record hat jayega.</string>
+    <string name="cancel">Cancel</string>
+    <string name="delete">Delete</string>
+    <string name="edit">Edit</string>
+</resources>

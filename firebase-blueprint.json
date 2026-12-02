@@ -1,0 +1,353 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated partner profile storing display name and active fleet workspace ID.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the partner"
+        },
+        "partnerName": {
+          "type": "string",
+          "description": "Partner display name shown on ledger badges"
+        },
+        "email": {
+          "type": "string",
+          "description": "Partner Google account email"
+        },
+        "activeFleetId": {
+          "type": "string",
+          "description": "Currently active partnership fleet document ID"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": ["userId", "partnerName", "activeFleetId", "createdAt", "updatedAt"]
+    },
+    "FleetInvite": {
+      "title": "FleetInvite",
+      "description": "Lookup document keyed by invite code allowing up to 3 partners to join a shared fleet.",
+      "type": "object",
+      "properties": {
+        "fleetId": {
+          "type": "string",
+          "description": "Target fleet document ID"
+        },
+        "fleetName": {
+          "type": "string",
+          "description": "Display name of the transport partnership"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "UID of the partner who created the fleet"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": ["fleetId", "fleetName", "ownerId", "createdAt"]
+    },
+    "Fleet": {
+      "title": "Fleet",
+      "description": "Shared 3-partner commercial transport partnership workspace.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID of the partner who created the partnership"
+        },
+        "fleetName": {
+          "type": "string",
+          "description": "Transport company or partnership name"
+        },
+        "inviteCode": {
+          "type": "string",
+          "description": "Code shared with Partner 2 and Partner 3 to join"
+        },
+        "partner1Name": {
+          "type": "string",
+          "description": "Display name for Partner 1"
+        },
+        "partner2Name": {
+          "type": "string",
+          "description": "Display name for Partner 2"
+        },
+        "partner3Name": {
+          "type": "string",
+          "description": "Display name for Partner 3"
+        },
+        "partner1Uid": {
+          "type": "string",
+          "description": "UID mapped to Partner 1 slot"
+        },
+        "partner2Uid": {
+          "type": "string",
+          "description": "UID mapped to Partner 2 slot"
+        },
+        "partner3Uid": {
+          "type": "string",
+          "description": "UID mapped to Partner 3 slot"
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Up to 3 partner UIDs authorized to read/write this fleet"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": [
+        "ownerId",
+        "fleetName",
+        "inviteCode",
+        "partner1Name",
+        "partner2Name",
+        "partner3Name",
+        "partner1Uid",
+        "partner2Uid",
+        "partner3Uid",
+        "memberUids",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Vehicle": {
+      "title": "Vehicle",
+      "description": "Commercial truck or vehicle managed by the partnership.",
+      "type": "object",
+      "properties": {
+        "fleetId": {
+          "type": "string",
+          "description": "Parent fleet document ID"
+        },
+        "vehicleNumber": {
+          "type": "string",
+          "description": "Indian registration number e.g. RJ-14-GT-4521"
+        },
+        "modelName": {
+          "type": "string",
+          "description": "Truck model or tyre configuration"
+        },
+        "driverName": {
+          "type": "string",
+          "description": "Assigned driver name"
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Denormalized fleet partner UIDs for local rule evaluation"
+        },
+        "addedBy": {
+          "type": "string",
+          "description": "Name of partner who added this truck"
+        },
+        "addedByUid": {
+          "type": "string",
+          "description": "UID of partner who added this truck"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": [
+        "fleetId",
+        "vehicleNumber",
+        "modelName",
+        "driverName",
+        "memberUids",
+        "addedBy",
+        "addedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Trip": {
+      "title": "Trip",
+      "description": "Commercial freight trip / bhada record with partner receipt tracking.",
+      "type": "object",
+      "properties": {
+        "fleetId": { "type": "string" },
+        "vehicleId": { "type": "string" },
+        "vehicleNumber": { "type": "string" },
+        "dateMillis": { "type": "number" },
+        "dateIso": { "type": "string" },
+        "partyName": { "type": "string" },
+        "fromLocation": { "type": "string" },
+        "toLocation": { "type": "string" },
+        "weightTons": { "type": "number" },
+        "ratePerTon": { "type": "number" },
+        "totalBhada": { "type": "number" },
+        "advanceReceived": { "type": "number" },
+        "balancePending": { "type": "number" },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["Paid", "Pending"]
+        },
+        "receivedBy": {
+          "type": "string",
+          "enum": ["Partner 1", "Partner 2", "Partner 3", "Truck Bank Account"]
+        },
+        "notes": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "addedBy": { "type": "string" },
+        "addedByUid": { "type": "string" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": [
+        "fleetId",
+        "vehicleId",
+        "vehicleNumber",
+        "dateMillis",
+        "dateIso",
+        "partyName",
+        "fromLocation",
+        "toLocation",
+        "weightTons",
+        "ratePerTon",
+        "totalBhada",
+        "advanceReceived",
+        "balancePending",
+        "paymentStatus",
+        "receivedBy",
+        "notes",
+        "memberUids",
+        "addedBy",
+        "addedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Transport kharcha record covering all 12 Indian transport categories including Diesel litres and FASTag.",
+      "type": "object",
+      "properties": {
+        "fleetId": { "type": "string" },
+        "vehicleId": { "type": "string" },
+        "vehicleNumber": { "type": "string" },
+        "dateMillis": { "type": "number" },
+        "dateIso": { "type": "string" },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Diesel / Fuel",
+            "FASTag Recharge",
+            "Toll Plaza / FASTag Cut",
+            "Driver Salary / Monthly Pagar",
+            "Driver Bhatta / Khuraki / Advance",
+            "Loading / Unloading / Hamali / Kanta",
+            "RTO / Police / Border Entry / Challan",
+            "Repairing / Mechanic / Spare Parts",
+            "Tyre / Puncture / Alignment",
+            "Engine Oil / Grease / Servicing",
+            "Gadi Kist (EMI) / Insurance / Permit / Fitness / Road Tax",
+            "Office / Dalali / Commission / Other"
+          ]
+        },
+        "amount": { "type": "number" },
+        "litres": { "type": "number" },
+        "paidBy": {
+          "type": "string",
+          "enum": [
+            "Partner 1",
+            "Partner 2",
+            "Partner 3",
+            "Truck Bank Account",
+            "Driver Cash",
+            "FASTag Wallet"
+          ]
+        },
+        "notes": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "addedBy": { "type": "string" },
+        "addedByUid": { "type": "string" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": [
+        "fleetId",
+        "vehicleId",
+        "vehicleNumber",
+        "dateMillis",
+        "dateIso",
+        "category",
+        "amount",
+        "paidBy",
+        "notes",
+        "memberUids",
+        "addedBy",
+        "addedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user private profile storing partner display name and active fleet workspace."
+    },
+    "/fleet_invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/FleetInvite" },
+      "description": "Invite code lookup table for partners joining a shared 3-partner fleet."
+    },
+    "/fleets/{fleetId}": {
+      "schema": { "$ref": "#/entities/Fleet" },
+      "description": "Shared 3-partner transport fleet workspace with partner names and memberUids."
+    },
+    "/fleets/{fleetId}/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/Vehicle" },
+      "description": "Commercial trucks belonging to a fleet."
+    },
+    "/fleets/{fleetId}/trips/{tripId}": {
+      "schema": { "$ref": "#/entities/Trip" },
+      "description": "Freight trips / bhada records for trucks in a fleet."
+    },
+    "/fleets/{fleetId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Detailed transport kharcha and FASTag records for trucks in a fleet."
+    }
+  }
+}
