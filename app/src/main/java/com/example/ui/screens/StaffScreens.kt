@@ -1,0 +1,601 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.CurrencyRupee
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.model.ApprovalStatus
+import com.example.model.BhadaEntry
+import com.example.model.CashHandover
+import com.example.model.FleetWorkspace
+import com.example.model.SalaryTypes
+import com.example.model.StaffAccess
+import com.example.model.StaffCashSummary
+import com.example.model.TruckExpense
+import com.example.ui.components.AiScanEntryBannerCard
+import com.example.ui.components.ExpenseCodeQuickCard
+import com.example.ui.components.LanguageSwitcherPill
+import com.example.ui.theme.LocalTruckSemanticColors
+import com.example.util.DateUtils
+import com.example.util.ExpenseCodeHelper
+import com.example.util.InrFormatter
+import com.example.util.LocalAppLanguage
+import com.example.util.LocalAppStrings
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun StaffHomeScreen(
+    workspace: FleetWorkspace?,
+    staffAccess: StaffAccess,
+    cashSummary: StaffCashSummary?,
+    expenseItems: List<String>,
+    onTapQuickExpense: (expenseName: String) -> Unit,
+    onTapNagadBhada: () -> Unit,
+    onTapCashHandover: () -> Unit,
+    onOpenAiScanner: () -> Unit,
+    onOpenLanguagePicker: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    val semantic = LocalTruckSemanticColors.current
+    val strings = LocalAppStrings.current
+    val cashInHand = cashSummary?.cashInHand ?: 0.0
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Staff Header & Cash-in-Hand Hero Card
+        item {
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Brush.linearGradient(listOf(semantic.heroStart, semantic.heroEnd)))
+                        .padding(18.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = workspace?.firmName?.ifBlank { staffAccess.firmName } ?: staffAccess.firmName,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "${staffAccess.staffName} (${staffAccess.designation}) • Approved Staff",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.85f)
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                LanguageSwitcherPill(
+                                    onClick = onOpenLanguagePicker,
+                                    onDarkBackground = true
+                                )
+                                IconButton(
+                                    onClick = onSignOut,
+                                    modifier = Modifier.testTag("staff_sign_out_button")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = strings.logout, tint = Color.White)
+                                }
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color.White.copy(alpha = 0.12f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = strings.cashInHandTitle,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White.copy(alpha = 0.85f)
+                                )
+                                Text(
+                                    text = InrFormatter.format(cashInHand),
+                                    style = MaterialTheme.typography.displaySmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (cashInHand > 0) Color(0xFFFDE68A) else Color(0xFF6EE7B7)
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Nagad Liya: ${InrFormatter.format(cashSummary?.nagadBhadaCollected ?: 0.0)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.85f)
+                                    )
+                                    Text(
+                                        text = "Appr Exp: ${InrFormatter.format(cashSummary?.approvedExpensesPaid ?: 0.0)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.85f)
+                                    )
+                                }
+                                Text(
+                                    text = "Verified Handover: ${InrFormatter.format(cashSummary?.approvedHandoverGiven ?: 0.0)}  |  Pending Verify: ${InrFormatter.format(cashSummary?.pendingHandoverAmount ?: 0.0)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.8f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Live Staff Salary Plan Card (Monthly / Per Trip / Commission + Distance Driver Kharcha)
+        if (staffAccess.baseSalaryAmount > 0.0 ||
+            staffAccess.commissionPercent > 0.0 ||
+            staffAccess.defaultRouteKharcha > 0.0 ||
+            (cashSummary?.routeKharchaEarned ?: 0.0) > 0.0
+        ) {
+            item {
+                val salaryPlanSummary = buildString {
+                    if (staffAccess.baseSalaryAmount > 0.0) {
+                        append(InrFormatter.format(staffAccess.baseSalaryAmount))
+                        when (staffAccess.salaryType) {
+                            SalaryTypes.MONTHLY -> append("/महीना")
+                            SalaryTypes.PER_TRIP -> append("/ट्रिप")
+                            SalaryTypes.COMMISSION -> append(" बेस")
+                        }
+                    }
+                    if (staffAccess.commissionPercent > 0.0) {
+                        if (isNotEmpty()) append(" + ")
+                        append("${InrFormatter.formatPercent(staffAccess.commissionPercent)} कमीशन")
+                    }
+                    if (staffAccess.salaryType != SalaryTypes.PER_TRIP && staffAccess.defaultRouteKharcha > 0.0) {
+                        if (isNotEmpty()) append(" + ")
+                        append("${InrFormatter.format(staffAccess.defaultRouteKharcha)}/ट्रिप खर्चा")
+                    }
+                }
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = semantic.profitContainer),
+                    modifier = Modifier.fillMaxWidth().testTag("staff_my_salary_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "मेरी सैलरी • ${SalaryTypes.label(staffAccess.salaryType)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = semantic.onProfitContainer
+                            )
+                            Text(
+                                text = salaryPlanSummary.ifBlank { "रूट अनुसार" },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = semantic.profit
+                            )
+                        }
+                        if (cashSummary != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "${cashSummary.tripCount} ट्रिप • भाड़ा: ${InrFormatter.format(cashSummary.totalBhadaHandled)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = semantic.onProfitContainer.copy(alpha = 0.85f)
+                                )
+                                Text(
+                                    text = "अनुमानित कमाई: ${InrFormatter.format(cashSummary.estimatedSalaryEarned)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = semantic.onProfitContainer
+                                )
+                            }
+                            if (cashSummary.commissionEarned > 0.0 || cashSummary.routeKharchaEarned > 0.0) {
+                                val detailParts = buildList {
+                                    if (cashSummary.commissionEarned > 0.0) add("कमीशन: ${InrFormatter.format(cashSummary.commissionEarned)}")
+                                    if (cashSummary.routeKharchaEarned > 0.0) add("ट्रिप/दूरी खर्चा: ${InrFormatter.format(cashSummary.routeKharchaEarned)}")
+                                }
+                                Text(
+                                    text = detailParts.joinToString("  •  "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = semantic.onProfitContainer
+                                )
+                            }
+                        }
+                        if (staffAccess.salaryNote.isNotBlank()) {
+                            Text(
+                                text = "नोट: ${staffAccess.salaryNote}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = semantic.onProfitContainer.copy(alpha = 0.8f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Primary Cash Buttons
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = onTapNagadBhada,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = semantic.profit, contentColor = Color.White),
+                    modifier = Modifier.weight(1f).height(52.dp).testTag("staff_nagad_bhada_button")
+                ) {
+                    Icon(Icons.Filled.CurrencyRupee, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(strings.nagadBhada, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+                Button(
+                    onClick = onTapCashHandover,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = semantic.fastag, contentColor = Color.White),
+                    modifier = Modifier.weight(1f).height(52.dp).testTag("staff_cash_handover_button")
+                ) {
+                    Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(strings.cashHandover, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+            }
+        }
+
+        // AI Handwritten Page & Code Scanner for Drivers/Staff
+        item {
+            AiScanEntryBannerCard(onClick = onOpenAiScanner)
+        }
+
+        // Numbered Code Quick-Tap Truck Expense List for Staff / Drivers
+        item {
+            ExpenseCodeQuickCard(
+                expenseItems = expenseItems,
+                onSelectExpense = { onTapQuickExpense(it) },
+                showAddCustomButton = false
+            )
+        }
+
+        item { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+fun StaffBhadaHandoverScreen(
+    staffEmail: String,
+    bhadaEntries: List<BhadaEntry>,
+    handovers: List<CashHandover>,
+    onTapNagadBhada: () -> Unit,
+    onTapCashHandover: () -> Unit,
+    onResubmitHandover: (CashHandover) -> Unit
+) {
+    val semantic = LocalTruckSemanticColors.current
+    val myHandovers = handovers.filter { it.staffEmail.equals(staffEmail, ignoreCase = true) }
+    val myBhada = bhadaEntries.filter {
+        it.collectedByEmail.equals(staffEmail, ignoreCase = true) ||
+            it.driverEmail.equals(staffEmail, ignoreCase = true)
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Text("Nagad Bhada & Cash Handover", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        }
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = onTapNagadBhada,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = semantic.profit, contentColor = Color.White),
+                    modifier = Modifier.weight(1f).height(50.dp)
+                ) { Text("+ Nagad Bhada Liya", maxLines = 1) }
+                Button(
+                    onClick = onTapCashHandover,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = semantic.fastag, contentColor = Color.White),
+                    modifier = Modifier.weight(1f).height(50.dp)
+                ) { Text("+ Handover to Owner", maxLines = 1) }
+            }
+        }
+
+        item {
+            Text("My Cash Handovers (${myHandovers.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        }
+        if (myHandovers.isEmpty()) {
+            item {
+                Text("Abhi koi Cash Handover submit nahi kiya hai.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            items(myHandovers, key = { "my_h_${it.id}" }) { h ->
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("${h.mode} Handover • ${h.truckNumber}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(DateUtils.formatDisplayDate(h.dateIso), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(InrFormatter.format(h.amount), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = semantic.fastag)
+                                StatusBadge(status = h.status)
+                            }
+                        }
+                        if (h.note.isNotBlank()) Text(h.note, style = MaterialTheme.typography.bodySmall)
+                        if (h.status == ApprovalStatus.REJECTED) {
+                            Surface(color = semantic.kharchaContainer, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    text = "Owner Reason: ${h.rejectionReason.ifBlank { "Amount check karke dobara bhejein" }}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = semantic.onKharchaContainer,
+                                    modifier = Modifier.padding(8.dp)
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { onResubmitHandover(h) },
+                                border = BorderStroke(1.dp, semantic.amberAccent),
+                                modifier = Modifier.fillMaxWidth().height(44.dp)
+                            ) {
+                                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Fix & Resubmit Handover")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Spacer(Modifier.height(4.dp))
+            Text("My Nagad Bhada Collected (${myBhada.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        }
+        if (myBhada.isEmpty()) {
+            item {
+                Text("Abhi koi Nagad Bhada entry nahi hai.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            items(myBhada, key = { "my_b_${it.id}" }) { b ->
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("${b.truckNumber} • ${b.partyName}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(DateUtils.formatDisplayDate(b.dateIso), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (b.routeNote.isNotBlank()) Text(b.routeNote, style = MaterialTheme.typography.bodySmall)
+                            if (b.driverKharchaAmount > 0.0) {
+                                Text(
+                                    text = "ड्राइवर ट्रिप खर्चा: ${InrFormatter.format(b.driverKharchaAmount)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = semantic.amberAccent
+                                )
+                            }
+                        }
+                        Text("+${InrFormatter.format(b.amount)}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = semantic.profit)
+                    }
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+fun StaffMyExpensesScreen(
+    staffEmail: String,
+    expenses: List<TruckExpense>,
+    expenseItems: List<String>,
+    onResubmitExpense: (TruckExpense) -> Unit,
+    onViewParchiPhoto: (title: String, base64: String) -> Unit
+) {
+    val semantic = LocalTruckSemanticColors.current
+    val language = LocalAppLanguage.current
+    val strings = LocalAppStrings.current
+    var filterStatus by rememberSaveable { mutableStateOf("ALL") }
+
+    val myExpenses = expenses.filter {
+        it.submittedByEmail.equals(staffEmail, ignoreCase = true) &&
+            (filterStatus == "ALL" || it.status == filterStatus)
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Text("${strings.myExpensesHeading} (${myExpenses.size})", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(
+                    "ALL" to strings.allLabel,
+                    ApprovalStatus.PENDING to strings.pendingLabel,
+                    ApprovalStatus.APPROVED to strings.approvedLabel,
+                    ApprovalStatus.REJECTED to strings.rejectedLabel
+                ).forEach { (code, label) ->
+                    FilterChip(
+                        selected = filterStatus == code,
+                        onClick = { filterStatus = code },
+                        label = { Text(label) }
+                    )
+                }
+            }
+        }
+
+        if (myExpenses.isEmpty()) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Is filter mein koi expense entry nahi hai.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(20.dp)
+                    )
+                }
+            }
+        } else {
+            items(myExpenses, key = { "staff_exp_${it.id}" }) { exp ->
+                val codedExpName = ExpenseCodeHelper.formatExpenseWithCode(exp.expenseName, expenseItems, language)
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("${exp.truckNumber} • $codedExpName", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    if (exp.status == ApprovalStatus.APPROVED) {
+                                        Icon(Icons.Filled.Lock, contentDescription = "Locked", tint = semantic.profit, modifier = Modifier.size(14.dp))
+                                    }
+                                }
+                                Text(DateUtils.formatDisplayDate(exp.dateIso), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    text = InrFormatter.format(if (exp.status == ApprovalStatus.APPROVED) exp.approvedAmount else exp.amount),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = semantic.kharcha
+                                )
+                                StatusBadge(status = exp.status)
+                            }
+                        }
+
+                        if (exp.note.isNotBlank()) Text(exp.note, style = MaterialTheme.typography.bodySmall)
+
+                        if (exp.status == ApprovalStatus.APPROVED) {
+                            Text(
+                                text = "Approved & Locked by ${exp.reviewedByName.ifBlank { "Owner" }} (${InrFormatter.format(exp.approvedAmount)})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = semantic.profit
+                            )
+                        }
+
+                        if (exp.status == ApprovalStatus.REJECTED) {
+                            Surface(color = semantic.kharchaContainer, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    text = "Rejection Reason: ${exp.rejectionReason.ifBlank { "Detail theek karke dobara bhejein" }}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = semantic.onKharchaContainer,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                            Button(
+                                onClick = { onResubmitExpense(exp) },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = semantic.amberAccent, contentColor = Color.White),
+                                modifier = Modifier.fillMaxWidth().height(46.dp).testTag("resubmit_expense_btn_${exp.id}")
+                            ) {
+                                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Fix & Resubmit to Owner")
+                            }
+                        }
+
+                        if (exp.parchiPhotoBase64.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = { onViewParchiPhoto("${exp.truckNumber} • ${exp.expenseName}", exp.parchiPhotoBase64) },
+                                modifier = Modifier.height(38.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp)
+                            ) {
+                                Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("View Parchi Photo", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(16.dp)) }
+    }
+}

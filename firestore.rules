@@ -7,402 +7,585 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // --- GLOBAL PRIMITIVE HELPERS ---
+    // --- GLOBAL HELPERS ---
     function isSignedIn() {
       return request.auth != null;
     }
 
-    function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    function hasVerifiedEmail() {
+      return isSignedIn() &&
+             request.auth.token.email is string &&
+             request.auth.token.email_verified == true;
     }
 
-    function incoming() {
-      return request.resource.data;
+    function authEmail() {
+      return request.auth.token.email.lower();
     }
 
-    function existing() {
-      return resource.data;
+    function isOwner(ownerId) {
+      return isSignedIn() && request.auth.uid == ownerId;
     }
 
-    function isValidMemberUids(listVal) {
-      return listVal is list &&
-             listVal.size() >= 1 &&
-             listVal.size() <= 3 &&
-             listVal[0] is string &&
-             listVal[0].size() >= 1 &&
-             listVal[0].size() <= 128;
+    function isApprovedStaffOfFleet(ownerId) {
+      return hasVerifiedEmail() &&
+             exists(/databases/$(database)/documents/fleets/$(ownerId)) &&
+             (authEmail() in get(/databases/$(database)/documents/fleets/$(ownerId)).data.approvedStaffEmails);
     }
 
-    function isValidReceivedBy(val) {
-      return val in ['Partner 1', 'Partner 2', 'Partner 3', 'Truck Bank Account'];
+    function isApprovedSupplierOfFleet(ownerId) {
+      return hasVerifiedEmail() &&
+             exists(/databases/$(database)/documents/fleets/$(ownerId)) &&
+             ('approvedSupplierEmails' in get(/databases/$(database)/documents/fleets/$(ownerId)).data) &&
+             (authEmail() in get(/databases/$(database)/documents/fleets/$(ownerId)).data.approvedSupplierEmails);
     }
 
-    function isValidPaidBy(val) {
-      return val in [
-        'Partner 1',
-        'Partner 2',
-        'Partner 3',
-        'Truck Bank Account',
-        'Driver Cash',
-        'FASTag Wallet'
-      ];
+    function isPosNum(val) {
+      return val is number && val > 0 && val <= 100000000;
     }
 
-    function isValidExpenseCategory(val) {
-      return val in [
-        'Diesel / Fuel',
-        'FASTag Recharge',
-        'Toll Plaza / FASTag Cut',
-        'Driver Salary / Monthly Pagar',
-        'Driver Bhatta / Khuraki / Advance',
-        'Loading / Unloading / Hamali / Kanta',
-        'RTO / Police / Border Entry / Challan',
-        'Repairing / Mechanic / Spare Parts',
-        'Tyre / Puncture / Alignment',
-        'Engine Oil / Grease / Servicing',
-        'Gadi Kist (EMI) / Insurance / Permit / Fitness / Road Tax',
-        'Office / Dalali / Commission / Other'
-      ];
+    function isNonNegNum(val) {
+      return val is number && val >= 0 && val <= 1000000000;
     }
 
-    // --- ENTITY VALIDATION BLUEPRINTS ---
-    function isValidUserProfile(data) {
-      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
-             data.partnerName is string && data.partnerName.size() >= 1 && data.partnerName.size() <= 60 &&
-             (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
-             data.activeFleetId is string && data.activeFleetId.size() <= 128 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
 
-    function isValidFleetInvite(data) {
-      return data.fleetId is string && isValidId(data.fleetId) &&
-             data.fleetName is string && data.fleetName.size() >= 1 && data.fleetName.size() <= 80 &&
-             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
-             data.createdAt is timestamp && data.createdAt <= request.time;
+    function isDateIso(val) {
+      return val is string && val.size() == 10;
     }
 
-    function isValidFleet(data) {
-      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
-             data.fleetName is string && data.fleetName.size() >= 1 && data.fleetName.size() <= 80 &&
-             data.inviteCode is string && data.inviteCode.size() >= 4 && data.inviteCode.size() <= 20 && isValidId(data.inviteCode) &&
-             data.partner1Name is string && data.partner1Name.size() >= 1 && data.partner1Name.size() <= 60 &&
-             data.partner2Name is string && data.partner2Name.size() >= 1 && data.partner2Name.size() <= 60 &&
-             data.partner3Name is string && data.partner3Name.size() >= 1 && data.partner3Name.size() <= 60 &&
-             data.partner1Uid is string && data.partner1Uid.size() <= 128 &&
-             data.partner2Uid is string && data.partner2Uid.size() <= 128 &&
-             data.partner3Uid is string && data.partner3Uid.size() <= 128 &&
-             isValidMemberUids(data.memberUids) &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    function isEmailList(val) {
+      return val is list && val.size() <= 30;
     }
 
-    function isValidVehicle(data) {
-      return data.fleetId is string && isValidId(data.fleetId) &&
-             data.vehicleNumber is string && data.vehicleNumber.size() >= 3 && data.vehicleNumber.size() <= 30 &&
-             data.modelName is string && data.modelName.size() <= 60 &&
-             data.driverName is string && data.driverName.size() <= 60 &&
-             isValidMemberUids(data.memberUids) &&
-             data.addedBy is string && data.addedBy.size() >= 1 && data.addedBy.size() <= 60 &&
-             data.addedByUid is string && data.addedByUid.size() >= 1 && data.addedByUid.size() <= 128 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    function hasTimestamps(d) {
+      return d.createdAt is timestamp && d.createdAt <= request.time &&
+             d.updatedAt is timestamp && d.updatedAt <= request.time;
     }
 
-    function isValidTrip(data) {
-      return data.fleetId is string && isValidId(data.fleetId) &&
-             data.vehicleId is string && isValidId(data.vehicleId) &&
-             data.vehicleNumber is string && data.vehicleNumber.size() >= 3 && data.vehicleNumber.size() <= 30 &&
-             data.dateMillis is number && data.dateMillis > 0 &&
-             data.dateIso is string && data.dateIso.size() == 10 &&
-             data.partyName is string && data.partyName.size() >= 1 && data.partyName.size() <= 100 &&
-             data.fromLocation is string && data.fromLocation.size() >= 1 && data.fromLocation.size() <= 100 &&
-             data.toLocation is string && data.toLocation.size() >= 1 && data.toLocation.size() <= 100 &&
-             data.weightTons is number && data.weightTons >= 0 && data.weightTons <= 10000 &&
-             data.ratePerTon is number && data.ratePerTon >= 0 && data.ratePerTon <= 1000000 &&
-             data.totalBhada is number && data.totalBhada >= 0 && data.totalBhada <= 100000000 &&
-             data.advanceReceived is number && data.advanceReceived >= 0 && data.advanceReceived <= 100000000 &&
-             data.balancePending is number && data.balancePending >= 0 && data.balancePending <= 100000000 &&
-             data.paymentStatus in ['Paid', 'Pending'] &&
-             isValidReceivedBy(data.receivedBy) &&
-             data.notes is string && data.notes.size() <= 500 &&
-             isValidMemberUids(data.memberUids) &&
-             data.addedBy is string && data.addedBy.size() >= 1 && data.addedBy.size() <= 60 &&
-             data.addedByUid is string && data.addedByUid.size() >= 1 && data.addedByUid.size() <= 128 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidExpense(data) {
-      return data.fleetId is string && isValidId(data.fleetId) &&
-             data.vehicleId is string && isValidId(data.vehicleId) &&
-             data.vehicleNumber is string && data.vehicleNumber.size() >= 3 && data.vehicleNumber.size() <= 30 &&
-             data.dateMillis is number && data.dateMillis > 0 &&
-             data.dateIso is string && data.dateIso.size() == 10 &&
-             isValidExpenseCategory(data.category) &&
-             data.amount is number && data.amount > 0 && data.amount <= 100000000 &&
-             (!('litres' in data) || (data.litres is number && data.litres >= 0 && data.litres <= 100000)) &&
-             isValidPaidBy(data.paidBy) &&
-             data.notes is string && data.notes.size() <= 500 &&
-             isValidMemberUids(data.memberUids) &&
-             data.addedBy is string && data.addedBy.size() >= 1 && data.addedBy.size() <= 60 &&
-             data.addedByUid is string && data.addedByUid.size() >= 1 && data.addedByUid.size() <= 128 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    // --- 1. USERS COLLECTION (Private Partner Profile, PII Isolated) ---
-    match /users/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
-      allow list: if false;
+    // --- 1. STAFF ACCESS REGISTRY ---
+    match /staff_access/{staffId} {
+      allow get, list: if (isSignedIn() && resource.data.ownerId == request.auth.uid) ||
+                          (hasVerifiedEmail() && resource.data.email == authEmail());
 
       allow create: if isSignedIn() &&
-                       isValidId(userId) &&
-                       request.auth.uid == userId &&
-                       incoming().userId == request.auth.uid &&
-                       incoming().keys().hasAll(['userId', 'partnerName', 'activeFleetId', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'partnerName', 'email', 'activeFleetId', 'createdAt', 'updatedAt']) &&
-                       isValidUserProfile(incoming());
+                       request.resource.data.ownerId == request.auth.uid &&
+                       request.resource.data.keys().hasOnly([
+                         'ownerId', 'firmName', 'email', 'staffName', 'designation',
+                         'salaryType', 'baseSalaryAmount', 'commissionPercent', 'defaultRouteKharcha', 'salaryNote',
+                         'status', 'statusNote', 'staffUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isStr(request.resource.data.firmName, 1, 80) &&
+                       isStr(request.resource.data.email, 3, 120) &&
+                       isStr(request.resource.data.staffName, 1, 60) &&
+                       request.resource.data.designation in ['Driver', 'Supervisor', 'Munim'] &&
+                       (!('salaryType' in request.resource.data) || request.resource.data.salaryType in ['MONTHLY', 'PER_TRIP', 'COMMISSION']) &&
+                       (!('baseSalaryAmount' in request.resource.data) || isNonNegNum(request.resource.data.baseSalaryAmount)) &&
+                       (!('commissionPercent' in request.resource.data) || (request.resource.data.commissionPercent is number && request.resource.data.commissionPercent >= 0 && request.resource.data.commissionPercent <= 100)) &&
+                       (!('defaultRouteKharcha' in request.resource.data) || isNonNegNum(request.resource.data.defaultRouteKharcha)) &&
+                       (!('salaryNote' in request.resource.data) || isStr(request.resource.data.salaryNote, 0, 240)) &&
+                       request.resource.data.status in ['PENDING', 'APPROVED', 'REJECTED', 'BLOCKED'] &&
+                       isStr(request.resource.data.statusNote, 0, 240) &&
+                       isStr(request.resource.data.staffUid, 0, 128) &&
+                       hasTimestamps(request.resource.data);
 
       allow update: if isSignedIn() &&
-                       isValidId(userId) &&
-                       request.auth.uid == userId &&
-                       isValidUserProfile(incoming()) &&
-                       incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['partnerName', 'email', 'activeFleetId', 'updatedAt']);
-
-      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
-    }
-
-    // --- 2. FLEET INVITES (Exact-code single-doc lookup only, never listable) ---
-    match /fleet_invites/{inviteCode} {
-      allow get: if isSignedIn() && isValidId(inviteCode);
-      allow list: if false;
-
-      allow create: if isSignedIn() &&
-                       isValidId(inviteCode) &&
-                       incoming().ownerId == request.auth.uid &&
-                       incoming().keys().hasAll(['fleetId', 'fleetName', 'ownerId', 'createdAt']) &&
-                       incoming().keys().hasOnly(['fleetId', 'fleetName', 'ownerId', 'createdAt']) &&
-                       isValidFleetInvite(incoming()) &&
-                       existsAfter(/databases/$(database)/documents/fleets/$(incoming().fleetId));
-
-      allow update: if false;
-
-      allow delete: if isSignedIn() &&
-                       isValidId(inviteCode) &&
-                       existing().ownerId == request.auth.uid;
-    }
-
-    // --- 3. FLEETS COLLECTION (3-Partner Workspace) ---
-    match /fleets/{fleetId} {
-      allow get: if isSignedIn() && isValidId(fleetId) && (request.auth.uid in existing().memberUids);
-      allow list: if isSignedIn() && (request.auth.uid in existing().memberUids);
-
-      allow create: if isSignedIn() &&
-                       isValidId(fleetId) &&
-                       incoming().ownerId == request.auth.uid &&
-                       incoming().partner1Uid == request.auth.uid &&
-                       incoming().memberUids.size() == 1 &&
-                       incoming().memberUids[0] == request.auth.uid &&
-                       incoming().keys().hasAll([
-                         'ownerId', 'fleetName', 'inviteCode',
-                         'partner1Name', 'partner2Name', 'partner3Name',
-                         'partner1Uid', 'partner2Uid', 'partner3Uid',
-                         'memberUids', 'createdAt', 'updatedAt'
-                       ]) &&
-                       incoming().keys().hasOnly([
-                         'ownerId', 'fleetName', 'inviteCode',
-                         'partner1Name', 'partner2Name', 'partner3Name',
-                         'partner1Uid', 'partner2Uid', 'partner3Uid',
-                         'memberUids', 'createdAt', 'updatedAt'
-                       ]) &&
-                       isValidFleet(incoming());
-
-      allow update: if isSignedIn() &&
-                       isValidId(fleetId) &&
-                       isValidFleet(incoming()) &&
-                       incoming().ownerId == existing().ownerId &&
-                       incoming().inviteCode == existing().inviteCode &&
-                       incoming().createdAt == existing().createdAt && (
-                         // Action 1: Existing member updates partner/fleet metadata
+                       request.resource.data.ownerId == resource.data.ownerId &&
+                       request.resource.data.email == resource.data.email &&
+                       request.resource.data.createdAt == resource.data.createdAt &&
+                       request.resource.data.status in ['PENDING', 'APPROVED', 'REJECTED', 'BLOCKED'] &&
+                       hasTimestamps(request.resource.data) && (
                          (
-                           (request.auth.uid in existing().memberUids) &&
-                           incoming().memberUids == existing().memberUids &&
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'fleetName', 'partner1Name', 'partner2Name', 'partner3Name',
-                             'partner1Uid', 'partner2Uid', 'partner3Uid', 'updatedAt'
+                           resource.data.ownerId == request.auth.uid &&
+                           isStr(request.resource.data.staffName, 1, 60) &&
+                           request.resource.data.designation in ['Driver', 'Supervisor', 'Munim'] &&
+                           (!('salaryType' in request.resource.data) || request.resource.data.salaryType in ['MONTHLY', 'PER_TRIP', 'COMMISSION']) &&
+                           (!('baseSalaryAmount' in request.resource.data) || isNonNegNum(request.resource.data.baseSalaryAmount)) &&
+                           (!('commissionPercent' in request.resource.data) || (request.resource.data.commissionPercent is number && request.resource.data.commissionPercent >= 0 && request.resource.data.commissionPercent <= 100)) &&
+                           (!('defaultRouteKharcha' in request.resource.data) || isNonNegNum(request.resource.data.defaultRouteKharcha)) &&
+                           (!('salaryNote' in request.resource.data) || isStr(request.resource.data.salaryNote, 0, 240)) &&
+                           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                             'firmName', 'staffName', 'designation',
+                             'salaryType', 'baseSalaryAmount', 'commissionPercent', 'defaultRouteKharcha', 'salaryNote',
+                             'status', 'statusNote', 'updatedAt'
                            ])
                          ) ||
-                         // Action 2: New partner joins via invite code (up to 3 total members)
                          (
-                           !(request.auth.uid in existing().memberUids) &&
-                           existing().memberUids.size() < 3 &&
-                           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
-                           incoming().memberUids.hasAll(existing().memberUids) &&
-                           (request.auth.uid in incoming().memberUids) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])
+                           hasVerifiedEmail() &&
+                           resource.data.email == authEmail() &&
+                           resource.data.status == 'APPROVED' &&
+                           request.resource.data.staffUid == request.auth.uid &&
+                           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['staffUid', 'updatedAt'])
                          )
                        );
 
-      allow delete: if isSignedIn() && isValidId(fleetId) && existing().ownerId == request.auth.uid;
+      allow delete: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+    }
 
-      // --- 3a. VEHICLES SUBCOLLECTION ---
-      match /vehicles/{vehicleId} {
-        allow get: if isSignedIn() && isValidId(fleetId) && isValidId(vehicleId) && (request.auth.uid in existing().memberUids);
-        allow list: if isSignedIn() && (request.auth.uid in existing().memberUids);
+    // --- 1b. SUPPLIER ACCESS REGISTRY ---
+    match /supplier_access/{supplierId} {
+      allow get, list: if (isSignedIn() && resource.data.ownerId == request.auth.uid) ||
+                          (hasVerifiedEmail() && resource.data.email == authEmail());
 
-        allow create: if isSignedIn() &&
-                         isValidId(fleetId) &&
-                         isValidId(vehicleId) &&
-                         incoming().fleetId == fleetId &&
-                         incoming().addedByUid == request.auth.uid &&
-                         (request.auth.uid in incoming().memberUids) &&
-                         incoming().keys().hasAll([
-                           'fleetId', 'vehicleNumber', 'modelName', 'driverName',
-                           'memberUids', 'addedBy', 'addedByUid', 'createdAt', 'updatedAt'
+      allow create: if isSignedIn() &&
+                       request.resource.data.ownerId == request.auth.uid &&
+                       request.resource.data.keys().hasOnly([
+                         'ownerId', 'firmName', 'email', 'supplierName', 'category',
+                         'routeLocation', 'distanceKm', 'tripDriverKharcha', 'salaryDriverKharcha',
+                         'status', 'statusNote', 'supplierUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isStr(request.resource.data.firmName, 1, 80) &&
+                       isStr(request.resource.data.email, 3, 120) &&
+                       isStr(request.resource.data.supplierName, 1, 60) &&
+                       request.resource.data.category in ['Loading Party / Plant', 'Diesel Pump', 'Tyre Shop', 'Spare Parts', 'Repair/Workshop', 'Other'] &&
+                       (!('routeLocation' in request.resource.data) || isStr(request.resource.data.routeLocation, 0, 100)) &&
+                       (!('distanceKm' in request.resource.data) || (request.resource.data.distanceKm is number && request.resource.data.distanceKm >= 0 && request.resource.data.distanceKm <= 50000)) &&
+                       (!('tripDriverKharcha' in request.resource.data) || isNonNegNum(request.resource.data.tripDriverKharcha)) &&
+                       (!('salaryDriverKharcha' in request.resource.data) || isNonNegNum(request.resource.data.salaryDriverKharcha)) &&
+                       request.resource.data.status in ['PENDING', 'APPROVED', 'REJECTED', 'BLOCKED'] &&
+                       isStr(request.resource.data.statusNote, 0, 240) &&
+                       isStr(request.resource.data.supplierUid, 0, 128) &&
+                       hasTimestamps(request.resource.data);
+
+      allow update: if isSignedIn() &&
+                       request.resource.data.ownerId == resource.data.ownerId &&
+                       request.resource.data.email == resource.data.email &&
+                       request.resource.data.createdAt == resource.data.createdAt &&
+                       request.resource.data.status in ['PENDING', 'APPROVED', 'REJECTED', 'BLOCKED'] &&
+                       hasTimestamps(request.resource.data) && (
+                         (
+                           resource.data.ownerId == request.auth.uid &&
+                           isStr(request.resource.data.supplierName, 1, 60) &&
+                           request.resource.data.category in ['Loading Party / Plant', 'Diesel Pump', 'Tyre Shop', 'Spare Parts', 'Repair/Workshop', 'Other'] &&
+                           (!('routeLocation' in request.resource.data) || isStr(request.resource.data.routeLocation, 0, 100)) &&
+                           (!('distanceKm' in request.resource.data) || (request.resource.data.distanceKm is number && request.resource.data.distanceKm >= 0 && request.resource.data.distanceKm <= 50000)) &&
+                           (!('tripDriverKharcha' in request.resource.data) || isNonNegNum(request.resource.data.tripDriverKharcha)) &&
+                           (!('salaryDriverKharcha' in request.resource.data) || isNonNegNum(request.resource.data.salaryDriverKharcha)) &&
+                           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                             'firmName', 'supplierName', 'category',
+                             'routeLocation', 'distanceKm', 'tripDriverKharcha', 'salaryDriverKharcha',
+                             'status', 'statusNote', 'updatedAt'
+                           ])
+                         ) ||
+                         (
+                           hasVerifiedEmail() &&
+                           resource.data.email == authEmail() &&
+                           resource.data.status == 'APPROVED' &&
+                           request.resource.data.supplierUid == request.auth.uid &&
+                           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['supplierUid', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+    }
+
+    // --- 2. OWNER FLEET WORKSPACE ---
+    match /fleets/{ownerId} {
+      allow get: if isOwner(ownerId) ||
+                    (hasVerifiedEmail() && (authEmail() in resource.data.approvedStaffEmails)) ||
+                    (hasVerifiedEmail() && ('approvedSupplierEmails' in resource.data) && (authEmail() in resource.data.approvedSupplierEmails));
+      allow list: if false;
+
+      allow create: if isOwner(ownerId) &&
+                       request.resource.data.ownerId == ownerId &&
+                       request.resource.data.keys().hasOnly([
+                         'ownerId', 'ownerEmail', 'ownerName', 'firmName',
+                         'expenseItems', 'approvedStaffEmails', 'approvedSupplierEmails', 'supplierRoutes',
+                         'setupCompleted', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isStr(request.resource.data.firmName, 1, 80) &&
+                       isStr(request.resource.data.ownerName, 1, 60) &&
+                       request.resource.data.expenseItems is list &&
+                       request.resource.data.expenseItems.size() >= 1 &&
+                       request.resource.data.expenseItems.size() <= 40 &&
+                       isEmailList(request.resource.data.approvedStaffEmails) &&
+                       (!('approvedSupplierEmails' in request.resource.data) || isEmailList(request.resource.data.approvedSupplierEmails)) &&
+                       (!('supplierRoutes' in request.resource.data) || (request.resource.data.supplierRoutes is list && request.resource.data.supplierRoutes.size() <= 40)) &&
+                       request.resource.data.setupCompleted is bool &&
+                       hasTimestamps(request.resource.data);
+
+      allow update: if isOwner(ownerId) &&
+                       request.resource.data.ownerId == resource.data.ownerId &&
+                       request.resource.data.createdAt == resource.data.createdAt &&
+                       isStr(request.resource.data.firmName, 1, 80) &&
+                       request.resource.data.expenseItems is list &&
+                       request.resource.data.expenseItems.size() >= 1 &&
+                       request.resource.data.expenseItems.size() <= 40 &&
+                       isEmailList(request.resource.data.approvedStaffEmails) &&
+                       (!('approvedSupplierEmails' in request.resource.data) || isEmailList(request.resource.data.approvedSupplierEmails)) &&
+                       (!('supplierRoutes' in request.resource.data) || (request.resource.data.supplierRoutes is list && request.resource.data.supplierRoutes.size() <= 40)) &&
+                       hasTimestamps(request.resource.data) &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                         'ownerEmail', 'ownerName', 'firmName', 'expenseItems',
+                         'approvedStaffEmails', 'approvedSupplierEmails', 'supplierRoutes', 'setupCompleted', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(ownerId);
+
+      // --- 2a. TRUCKS (GAADI) ---
+      match /trucks/{truckId} {
+        allow get, list: if isOwner(ownerId) ||
+                            (hasVerifiedEmail() && (authEmail() in resource.data.approvedStaffEmails)) ||
+                            (hasVerifiedEmail() && ('approvedSupplierEmails' in resource.data) && (authEmail() in resource.data.approvedSupplierEmails));
+
+        allow create: if isOwner(ownerId) &&
+                         request.resource.data.ownerId == ownerId &&
+                         request.resource.data.keys().hasOnly([
+                           'ownerId', 'truckNumber', 'modelName', 'driverName',
+                           'approvedStaffEmails', 'approvedSupplierEmails', 'createdAt', 'updatedAt'
                          ]) &&
-                         incoming().keys().hasOnly([
-                           'fleetId', 'vehicleNumber', 'modelName', 'driverName',
-                           'memberUids', 'addedBy', 'addedByUid', 'createdAt', 'updatedAt'
-                         ]) &&
-                         isValidVehicle(incoming()) &&
-                         existsAfter(/databases/$(database)/documents/fleets/$(fleetId)) &&
-                         (request.auth.uid in getAfter(/databases/$(database)/documents/fleets/$(fleetId)).data.memberUids);
+                         isStr(request.resource.data.truckNumber, 3, 30) &&
+                         isStr(request.resource.data.modelName, 0, 60) &&
+                         isStr(request.resource.data.driverName, 0, 60) &&
+                         isEmailList(request.resource.data.approvedStaffEmails) &&
+                         (!('approvedSupplierEmails' in request.resource.data) || isEmailList(request.resource.data.approvedSupplierEmails)) &&
+                         hasTimestamps(request.resource.data);
 
-        allow update: if isSignedIn() &&
-                         isValidId(fleetId) &&
-                         isValidId(vehicleId) &&
-                         isValidVehicle(incoming()) &&
-                         incoming().fleetId == existing().fleetId &&
-                         incoming().createdAt == existing().createdAt &&
-                         incoming().addedByUid == existing().addedByUid &&
-                         (request.auth.uid in existing().memberUids) && (
-                           // Action 1: Edit truck details
-                           (
-                             incoming().memberUids == existing().memberUids &&
-                             incoming().diff(existing()).affectedKeys().hasOnly([
-                               'vehicleNumber', 'modelName', 'driverName', 'updatedAt'
-                             ])
-                           ) ||
-                           // Action 2: Sync denormalized memberUids with parent fleet
-                           (
-                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
-                             incoming().memberUids == get(/databases/$(database)/documents/fleets/$(fleetId)).data.memberUids
-                           )
-                         );
+        allow update: if isOwner(ownerId) &&
+                         request.resource.data.ownerId == resource.data.ownerId &&
+                         request.resource.data.createdAt == resource.data.createdAt &&
+                         isStr(request.resource.data.truckNumber, 3, 30) &&
+                         isEmailList(request.resource.data.approvedStaffEmails) &&
+                         (!('approvedSupplierEmails' in request.resource.data) || isEmailList(request.resource.data.approvedSupplierEmails)) &&
+                         hasTimestamps(request.resource.data) &&
+                         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                           'truckNumber', 'modelName', 'driverName',
+                           'approvedStaffEmails', 'approvedSupplierEmails', 'updatedAt'
+                         ]);
 
-        allow delete: if isSignedIn() && isValidId(fleetId) && isValidId(vehicleId) && (request.auth.uid in existing().memberUids);
+        allow delete: if isOwner(ownerId);
       }
 
-      // --- 3b. TRIPS SUBCOLLECTION ---
-      match /trips/{tripId} {
-        allow get: if isSignedIn() && isValidId(fleetId) && isValidId(tripId) && (request.auth.uid in existing().memberUids);
-        allow list: if isSignedIn() && (request.auth.uid in existing().memberUids);
-
-        allow create: if isSignedIn() &&
-                         isValidId(fleetId) &&
-                         isValidId(tripId) &&
-                         incoming().fleetId == fleetId &&
-                         incoming().addedByUid == request.auth.uid &&
-                         (request.auth.uid in incoming().memberUids) &&
-                         incoming().keys().hasAll([
-                           'fleetId', 'vehicleId', 'vehicleNumber', 'dateMillis', 'dateIso',
-                           'partyName', 'fromLocation', 'toLocation', 'weightTons', 'ratePerTon',
-                           'totalBhada', 'advanceReceived', 'balancePending', 'paymentStatus',
-                           'receivedBy', 'notes', 'memberUids', 'addedBy', 'addedByUid',
-                           'createdAt', 'updatedAt'
-                         ]) &&
-                         incoming().keys().hasOnly([
-                           'fleetId', 'vehicleId', 'vehicleNumber', 'dateMillis', 'dateIso',
-                           'partyName', 'fromLocation', 'toLocation', 'weightTons', 'ratePerTon',
-                           'totalBhada', 'advanceReceived', 'balancePending', 'paymentStatus',
-                           'receivedBy', 'notes', 'memberUids', 'addedBy', 'addedByUid',
-                           'createdAt', 'updatedAt'
-                         ]) &&
-                         isValidTrip(incoming()) &&
-                         exists(/databases/$(database)/documents/fleets/$(fleetId)) &&
-                         (request.auth.uid in get(/databases/$(database)/documents/fleets/$(fleetId)).data.memberUids);
-
-        allow update: if isSignedIn() &&
-                         isValidId(fleetId) &&
-                         isValidId(tripId) &&
-                         isValidTrip(incoming()) &&
-                         incoming().fleetId == existing().fleetId &&
-                         incoming().createdAt == existing().createdAt &&
-                         incoming().addedByUid == existing().addedByUid &&
-                         (request.auth.uid in existing().memberUids) && (
-                           // Action 1: Edit trip fields
-                           (
-                             incoming().memberUids == existing().memberUids &&
-                             incoming().diff(existing()).affectedKeys().hasOnly([
-                               'vehicleId', 'vehicleNumber', 'dateMillis', 'dateIso',
-                               'partyName', 'fromLocation', 'toLocation', 'weightTons', 'ratePerTon',
-                               'totalBhada', 'advanceReceived', 'balancePending', 'paymentStatus',
-                               'receivedBy', 'notes', 'addedBy', 'updatedAt'
-                             ])
-                           ) ||
-                           // Action 2: Sync denormalized memberUids with parent fleet
-                           (
-                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
-                             incoming().memberUids == get(/databases/$(database)/documents/fleets/$(fleetId)).data.memberUids
-                           )
-                         );
-
-        allow delete: if isSignedIn() && isValidId(fleetId) && isValidId(tripId) && (request.auth.uid in existing().memberUids);
-      }
-
-      // --- 3c. EXPENSES SUBCOLLECTION ---
+      // --- 2b. TRUCK EXPENSES ---
       match /expenses/{expenseId} {
-        allow get: if isSignedIn() && isValidId(fleetId) && isValidId(expenseId) && (request.auth.uid in existing().memberUids);
-        allow list: if isSignedIn() && (request.auth.uid in existing().memberUids);
+        allow get, list: if isOwner(ownerId) ||
+                            (hasVerifiedEmail() && (authEmail() in resource.data.approvedStaffEmails));
 
         allow create: if isSignedIn() &&
-                         isValidId(fleetId) &&
-                         isValidId(expenseId) &&
-                         incoming().fleetId == fleetId &&
-                         incoming().addedByUid == request.auth.uid &&
-                         (request.auth.uid in incoming().memberUids) &&
-                         incoming().keys().hasAll([
-                           'fleetId', 'vehicleId', 'vehicleNumber', 'dateMillis', 'dateIso',
-                           'category', 'amount', 'paidBy', 'notes',
-                           'memberUids', 'addedBy', 'addedByUid', 'createdAt', 'updatedAt'
+                         request.resource.data.ownerId == ownerId &&
+                         request.resource.data.submittedByUid == request.auth.uid &&
+                         request.resource.data.keys().hasOnly([
+                           'ownerId', 'truckId', 'truckNumber', 'expenseName', 'amount', 'approvedAmount',
+                           'dateIso', 'dateMillis', 'note', 'parchiPhotoBase64',
+                           'submittedByUid', 'submittedByEmail', 'submittedByName', 'submittedByRole',
+                           'status', 'rejectionReason', 'reviewedByName', 'reviewedAtMillis',
+                           'approvedStaffEmails', 'createdAt', 'updatedAt'
                          ]) &&
-                         incoming().keys().hasOnly([
-                           'fleetId', 'vehicleId', 'vehicleNumber', 'dateMillis', 'dateIso',
-                           'category', 'amount', 'litres', 'paidBy', 'notes',
-                           'memberUids', 'addedBy', 'addedByUid', 'createdAt', 'updatedAt'
-                         ]) &&
-                         isValidExpense(incoming()) &&
-                         exists(/databases/$(database)/documents/fleets/$(fleetId)) &&
-                         (request.auth.uid in get(/databases/$(database)/documents/fleets/$(fleetId)).data.memberUids);
-
-        allow update: if isSignedIn() &&
-                         isValidId(fleetId) &&
-                         isValidId(expenseId) &&
-                         isValidExpense(incoming()) &&
-                         incoming().fleetId == existing().fleetId &&
-                         incoming().createdAt == existing().createdAt &&
-                         incoming().addedByUid == existing().addedByUid &&
-                         (request.auth.uid in existing().memberUids) && (
-                           // Action 1: Edit expense fields
+                         isStr(request.resource.data.truckId, 1, 128) &&
+                         isStr(request.resource.data.truckNumber, 3, 30) &&
+                         isStr(request.resource.data.expenseName, 1, 60) &&
+                         isPosNum(request.resource.data.amount) &&
+                         isNonNegNum(request.resource.data.approvedAmount) &&
+                         isDateIso(request.resource.data.dateIso) &&
+                         isStr(request.resource.data.note, 0, 500) &&
+                         isStr(request.resource.data.parchiPhotoBase64, 0, 200000) &&
+                         isEmailList(request.resource.data.approvedStaffEmails) &&
+                         hasTimestamps(request.resource.data) && (
                            (
-                             incoming().memberUids == existing().memberUids &&
-                             incoming().diff(existing()).affectedKeys().hasOnly([
-                               'vehicleId', 'vehicleNumber', 'dateMillis', 'dateIso',
-                               'category', 'amount', 'litres', 'paidBy', 'notes',
-                               'addedBy', 'updatedAt'
-                             ])
+                             isOwner(ownerId) &&
+                             request.resource.data.submittedByRole == 'OWNER' &&
+                             request.resource.data.status == 'APPROVED'
                            ) ||
-                           // Action 2: Sync denormalized memberUids with parent fleet
                            (
-                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
-                             incoming().memberUids == get(/databases/$(database)/documents/fleets/$(fleetId)).data.memberUids
+                             hasVerifiedEmail() &&
+                             request.resource.data.submittedByEmail == authEmail() &&
+                             request.resource.data.submittedByRole == 'STAFF' &&
+                             request.resource.data.status == 'PENDING' &&
+                             (authEmail() in request.resource.data.approvedStaffEmails) &&
+                             isApprovedStaffOfFleet(ownerId)
                            )
                          );
 
-        allow delete: if isSignedIn() && isValidId(fleetId) && isValidId(expenseId) && (request.auth.uid in existing().memberUids);
+        allow update: if isSignedIn() &&
+                         request.resource.data.ownerId == resource.data.ownerId &&
+                         request.resource.data.submittedByUid == resource.data.submittedByUid &&
+                         request.resource.data.submittedByEmail == resource.data.submittedByEmail &&
+                         request.resource.data.submittedByRole == resource.data.submittedByRole &&
+                         request.resource.data.createdAt == resource.data.createdAt &&
+                         isPosNum(request.resource.data.amount) &&
+                         isNonNegNum(request.resource.data.approvedAmount) &&
+                         isStr(request.resource.data.parchiPhotoBase64, 0, 200000) &&
+                         request.resource.data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+                         hasTimestamps(request.resource.data) && (
+                           (
+                             isOwner(ownerId) &&
+                             request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                               'truckId', 'truckNumber', 'expenseName', 'amount', 'approvedAmount',
+                               'dateIso', 'dateMillis', 'note', 'parchiPhotoBase64',
+                               'status', 'rejectionReason', 'reviewedByName', 'reviewedAtMillis',
+                               'approvedStaffEmails', 'updatedAt'
+                             ])
+                           ) ||
+                           (
+                             hasVerifiedEmail() &&
+                             (authEmail() in resource.data.approvedStaffEmails) &&
+                             resource.data.submittedByUid == request.auth.uid &&
+                             resource.data.status == 'REJECTED' &&
+                             request.resource.data.status == 'PENDING' &&
+                             request.resource.data.rejectionReason == '' &&
+                             request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                               'truckId', 'truckNumber', 'expenseName', 'amount', 'approvedAmount',
+                               'dateIso', 'dateMillis', 'note', 'parchiPhotoBase64',
+                               'status', 'rejectionReason', 'updatedAt'
+                             ]) &&
+                             isApprovedStaffOfFleet(ownerId)
+                           )
+                         );
+
+        allow delete: if isOwner(ownerId);
+      }
+
+      // --- 2c. BHADA / NAGAD COLLECTION ENTRIES ---
+      match /bhada_entries/{entryId} {
+        allow get, list: if isOwner(ownerId) ||
+                            (hasVerifiedEmail() && (authEmail() in resource.data.approvedStaffEmails));
+
+        allow create: if isSignedIn() &&
+                         request.resource.data.ownerId == ownerId &&
+                         request.resource.data.collectedByUid == request.auth.uid &&
+                         request.resource.data.keys().hasOnly([
+                           'ownerId', 'truckId', 'truckNumber', 'partyName', 'routeNote',
+                           'supplierId', 'supplierName', 'driverEmail', 'driverKharchaAmount',
+                           'amount', 'collectionType', 'dateIso', 'dateMillis',
+                           'collectedByUid', 'collectedByEmail', 'collectedByName', 'collectedByRole',
+                           'approvedStaffEmails', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isStr(request.resource.data.truckId, 1, 128) &&
+                         isStr(request.resource.data.partyName, 1, 100) &&
+                         (!('supplierId' in request.resource.data) || isStr(request.resource.data.supplierId, 0, 128)) &&
+                         (!('supplierName' in request.resource.data) || isStr(request.resource.data.supplierName, 0, 100)) &&
+                         (!('driverEmail' in request.resource.data) || isStr(request.resource.data.driverEmail, 0, 120)) &&
+                         (!('driverKharchaAmount' in request.resource.data) || isNonNegNum(request.resource.data.driverKharchaAmount)) &&
+                         isPosNum(request.resource.data.amount) &&
+                         request.resource.data.collectionType in ['NAGAD_CASH', 'BANK_CREDIT'] &&
+                         isDateIso(request.resource.data.dateIso) &&
+                         isEmailList(request.resource.data.approvedStaffEmails) &&
+                         hasTimestamps(request.resource.data) && (
+                           (isOwner(ownerId) && request.resource.data.collectedByRole == 'OWNER') ||
+                           (
+                             hasVerifiedEmail() &&
+                             request.resource.data.collectedByEmail == authEmail() &&
+                             request.resource.data.collectedByRole == 'STAFF' &&
+                             request.resource.data.collectionType == 'NAGAD_CASH' &&
+                             (authEmail() in request.resource.data.approvedStaffEmails) &&
+                             isApprovedStaffOfFleet(ownerId)
+                           )
+                         );
+
+        allow update: if isOwner(ownerId) &&
+                         request.resource.data.ownerId == resource.data.ownerId &&
+                         request.resource.data.createdAt == resource.data.createdAt &&
+                         isStr(request.resource.data.partyName, 1, 100) &&
+                         (!('supplierId' in request.resource.data) || isStr(request.resource.data.supplierId, 0, 128)) &&
+                         (!('supplierName' in request.resource.data) || isStr(request.resource.data.supplierName, 0, 100)) &&
+                         (!('driverEmail' in request.resource.data) || isStr(request.resource.data.driverEmail, 0, 120)) &&
+                         (!('driverKharchaAmount' in request.resource.data) || isNonNegNum(request.resource.data.driverKharchaAmount)) &&
+                         isPosNum(request.resource.data.amount) &&
+                         request.resource.data.collectionType in ['NAGAD_CASH', 'BANK_CREDIT'] &&
+                         isDateIso(request.resource.data.dateIso) &&
+                         isEmailList(request.resource.data.approvedStaffEmails) &&
+                         hasTimestamps(request.resource.data) &&
+                         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                           'truckId', 'truckNumber', 'partyName', 'routeNote',
+                           'supplierId', 'supplierName', 'driverEmail', 'driverKharchaAmount',
+                           'amount', 'collectionType', 'dateIso', 'dateMillis',
+                           'approvedStaffEmails', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(ownerId);
+      }
+
+      // --- 2d. CASH HANDOVER TO OWNER ---
+      match /cash_handovers/{handoverId} {
+        allow get, list: if isOwner(ownerId) ||
+                            (hasVerifiedEmail() && (authEmail() in resource.data.approvedStaffEmails));
+
+        allow create: if isSignedIn() &&
+                         request.resource.data.ownerId == ownerId &&
+                         request.resource.data.keys().hasOnly([
+                           'ownerId', 'truckId', 'truckNumber', 'amount', 'mode',
+                           'dateIso', 'dateMillis', 'note',
+                           'staffUid', 'staffEmail', 'staffName',
+                           'status', 'rejectionReason', 'reviewedByName', 'reviewedAtMillis',
+                           'approvedStaffEmails', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isPosNum(request.resource.data.amount) &&
+                         request.resource.data.mode in ['Cash', 'UPI'] &&
+                         isDateIso(request.resource.data.dateIso) &&
+                         isEmailList(request.resource.data.approvedStaffEmails) &&
+                         hasTimestamps(request.resource.data) && (
+                           (isOwner(ownerId) && request.resource.data.status == 'APPROVED') ||
+                           (
+                             hasVerifiedEmail() &&
+                             request.resource.data.staffUid == request.auth.uid &&
+                             request.resource.data.staffEmail == authEmail() &&
+                             request.resource.data.status == 'PENDING' &&
+                             (authEmail() in request.resource.data.approvedStaffEmails) &&
+                             isApprovedStaffOfFleet(ownerId)
+                           )
+                         );
+
+        allow update: if isSignedIn() &&
+                         request.resource.data.ownerId == resource.data.ownerId &&
+                         request.resource.data.staffUid == resource.data.staffUid &&
+                         request.resource.data.staffEmail == resource.data.staffEmail &&
+                         request.resource.data.createdAt == resource.data.createdAt &&
+                         isPosNum(request.resource.data.amount) &&
+                         request.resource.data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+                         hasTimestamps(request.resource.data) && (
+                           (
+                             isOwner(ownerId) &&
+                             request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                               'status', 'rejectionReason', 'reviewedByName', 'reviewedAtMillis',
+                               'amount', 'mode', 'note', 'approvedStaffEmails', 'updatedAt'
+                             ])
+                           ) ||
+                           (
+                             hasVerifiedEmail() &&
+                             (authEmail() in resource.data.approvedStaffEmails) &&
+                             resource.data.staffUid == request.auth.uid &&
+                             resource.data.status == 'REJECTED' &&
+                             request.resource.data.status == 'PENDING' &&
+                             request.resource.data.rejectionReason == '' &&
+                             request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                               'truckId', 'truckNumber', 'amount', 'mode', 'dateIso', 'dateMillis',
+                               'note', 'status', 'rejectionReason', 'updatedAt'
+                             ]) &&
+                             isApprovedStaffOfFleet(ownerId)
+                           )
+                         );
+
+        allow delete: if isOwner(ownerId);
+      }
+
+      // --- 2e. SUPPLIER HISAB ENTRIES (Supplier Pending -> Owner Approve / Reject / Edit) ---
+      match /supplier_entries/{entryId} {
+        allow get, list: if isOwner(ownerId) ||
+                            (hasVerifiedEmail() && resource.data.supplierEmail == authEmail());
+
+        allow create: if isSignedIn() &&
+                         request.resource.data.ownerId == ownerId &&
+                         request.resource.data.keys().hasOnly([
+                           'ownerId', 'truckId', 'truckNumber', 'itemTitle', 'entryType',
+                           'amount', 'originalAmount', 'dateIso', 'dateMillis', 'billNumber', 'note',
+                           'parchiPhotoBase64', 'supplierUid', 'supplierEmail', 'supplierName',
+                           'status', 'ownerEdited', 'ownerEditNote', 'rejectionReason',
+                           'reviewedByName', 'reviewedAtMillis', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isStr(request.resource.data.truckNumber, 1, 30) &&
+                         isStr(request.resource.data.itemTitle, 1, 80) &&
+                         request.resource.data.entryType in ['BILL', 'PAYMENT'] &&
+                         isPosNum(request.resource.data.amount) &&
+                         isPosNum(request.resource.data.originalAmount) &&
+                         isDateIso(request.resource.data.dateIso) &&
+                         isStr(request.resource.data.billNumber, 0, 50) &&
+                         isStr(request.resource.data.note, 0, 500) &&
+                         isStr(request.resource.data.parchiPhotoBase64, 0, 200000) &&
+                         request.resource.data.ownerEdited is bool &&
+                         hasTimestamps(request.resource.data) && (
+                           (
+                             isOwner(ownerId) &&
+                             request.resource.data.status in ['APPROVED', 'EDITED', 'PENDING']
+                           ) ||
+                           (
+                             hasVerifiedEmail() &&
+                             request.resource.data.supplierUid == request.auth.uid &&
+                             request.resource.data.supplierEmail == authEmail() &&
+                             request.resource.data.status == 'PENDING' &&
+                             request.resource.data.ownerEdited == false &&
+                             request.resource.data.originalAmount == request.resource.data.amount &&
+                             isApprovedSupplierOfFleet(ownerId)
+                           )
+                         );
+
+        allow update: if isSignedIn() &&
+                         request.resource.data.ownerId == resource.data.ownerId &&
+                         request.resource.data.supplierUid == resource.data.supplierUid &&
+                         request.resource.data.supplierEmail == resource.data.supplierEmail &&
+                         request.resource.data.createdAt == resource.data.createdAt &&
+                         isPosNum(request.resource.data.amount) &&
+                         isPosNum(request.resource.data.originalAmount) &&
+                         isStr(request.resource.data.parchiPhotoBase64, 0, 200000) &&
+                         request.resource.data.status in ['PENDING', 'APPROVED', 'EDITED', 'REJECTED'] &&
+                         hasTimestamps(request.resource.data) && (
+                           // Owner approves, rejects, or edits Supplier's hisab entry
+                           (
+                             isOwner(ownerId) &&
+                             request.resource.data.originalAmount == resource.data.originalAmount &&
+                             request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                               'truckId', 'truckNumber', 'itemTitle', 'entryType',
+                               'amount', 'dateIso', 'dateMillis', 'billNumber', 'note',
+                               'status', 'ownerEdited', 'ownerEditNote', 'rejectionReason',
+                               'reviewedByName', 'reviewedAtMillis', 'updatedAt'
+                             ])
+                           ) ||
+                           // Supplier fixes & resubmits ONLY a REJECTED entry (APPROVED & EDITED are locked!)
+                           (
+                             hasVerifiedEmail() &&
+                             resource.data.supplierEmail == authEmail() &&
+                             resource.data.supplierUid == request.auth.uid &&
+                             resource.data.status == 'REJECTED' &&
+                             request.resource.data.status == 'PENDING' &&
+                             request.resource.data.ownerEdited == false &&
+                             request.resource.data.rejectionReason == '' &&
+                             request.resource.data.originalAmount == request.resource.data.amount &&
+                             request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                               'truckId', 'truckNumber', 'itemTitle', 'entryType',
+                               'amount', 'originalAmount', 'dateIso', 'dateMillis', 'billNumber', 'note',
+                               'parchiPhotoBase64', 'status', 'ownerEdited', 'rejectionReason', 'updatedAt'
+                             ]) &&
+                             isApprovedSupplierOfFleet(ownerId)
+                           )
+                         );
+
+        allow delete: if isOwner(ownerId);
+      }
+
+      // --- 2f. PARTNERS (Owner-Private) ---
+      match /partners/{partnerId} {
+        allow get, list, delete: if isOwner(ownerId);
+
+        allow create: if isOwner(ownerId) &&
+                         request.resource.data.ownerId == ownerId &&
+                         request.resource.data.keys().hasOnly([
+                           'ownerId', 'partnerName', 'contactInfo', 'linkedTruckId', 'linkedTruckNumber',
+                           'sharePercent', 'investmentAmount', 'notes', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isStr(request.resource.data.partnerName, 1, 60) &&
+                         request.resource.data.sharePercent is number &&
+                         request.resource.data.sharePercent >= 0 &&
+                         request.resource.data.sharePercent <= 100 &&
+                         isNonNegNum(request.resource.data.investmentAmount) &&
+                         hasTimestamps(request.resource.data);
+
+        allow update: if isOwner(ownerId) &&
+                         request.resource.data.ownerId == resource.data.ownerId &&
+                         request.resource.data.createdAt == resource.data.createdAt &&
+                         hasTimestamps(request.resource.data);
+      }
+
+      // --- 2g. OWNER SALARY / PERSONAL NIKASI (Owner-Private) ---
+      match /owner_withdrawals/{withdrawalId} {
+        allow get, list, delete: if isOwner(ownerId);
+
+        allow create: if isOwner(ownerId) &&
+                         request.resource.data.ownerId == ownerId &&
+                         request.resource.data.keys().hasOnly([
+                           'ownerId', 'amount', 'dateIso', 'dateMillis',
+                           'mode', 'category', 'note', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isPosNum(request.resource.data.amount) &&
+                         isDateIso(request.resource.data.dateIso) &&
+                         request.resource.data.mode in ['Cash', 'Bank', 'UPI'] &&
+                         request.resource.data.category in ['Owner Salary', 'Personal Nikasi', 'Home Expense'] &&
+                         hasTimestamps(request.resource.data);
+
+        allow update: if isOwner(ownerId) &&
+                         request.resource.data.ownerId == resource.data.ownerId &&
+                         request.resource.data.createdAt == resource.data.createdAt &&
+                         isPosNum(request.resource.data.amount) &&
+                         hasTimestamps(request.resource.data);
       }
     }
   }

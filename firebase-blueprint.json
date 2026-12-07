@@ -1,109 +1,19 @@
 {
   "entities": {
-    "UserProfile": {
-      "title": "UserProfile",
-      "description": "Authenticated partner profile storing display name and active fleet workspace ID.",
+    "FleetWorkspace": {
+      "title": "FleetWorkspace",
+      "description": "Owner-anchored transport fleet workspace storing firm name, permanent recurring expense items, and approved staff emails.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Firebase Auth UID of the partner"
-        },
-        "partnerName": {
-          "type": "string",
-          "description": "Partner display name shown on ledger badges"
-        },
-        "email": {
-          "type": "string",
-          "description": "Partner Google account email"
-        },
-        "activeFleetId": {
-          "type": "string",
-          "description": "Currently active partnership fleet document ID"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp written via FieldValue.serverTimestamp()"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp written via FieldValue.serverTimestamp()"
-        }
-      },
-      "required": ["userId", "partnerName", "activeFleetId", "createdAt", "updatedAt"]
-    },
-    "FleetInvite": {
-      "title": "FleetInvite",
-      "description": "Lookup document keyed by invite code allowing up to 3 partners to join a shared fleet.",
-      "type": "object",
-      "properties": {
-        "fleetId": {
-          "type": "string",
-          "description": "Target fleet document ID"
-        },
-        "fleetName": {
-          "type": "string",
-          "description": "Display name of the transport partnership"
-        },
-        "ownerId": {
-          "type": "string",
-          "description": "UID of the partner who created the fleet"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp written via FieldValue.serverTimestamp()"
-        }
-      },
-      "required": ["fleetId", "fleetName", "ownerId", "createdAt"]
-    },
-    "Fleet": {
-      "title": "Fleet",
-      "description": "Shared 3-partner commercial transport partnership workspace.",
-      "type": "object",
-      "properties": {
-        "ownerId": {
-          "type": "string",
-          "description": "UID of the partner who created the partnership"
-        },
-        "fleetName": {
-          "type": "string",
-          "description": "Transport company or partnership name"
-        },
-        "inviteCode": {
-          "type": "string",
-          "description": "Code shared with Partner 2 and Partner 3 to join"
-        },
-        "partner1Name": {
-          "type": "string",
-          "description": "Display name for Partner 1"
-        },
-        "partner2Name": {
-          "type": "string",
-          "description": "Display name for Partner 2"
-        },
-        "partner3Name": {
-          "type": "string",
-          "description": "Display name for Partner 3"
-        },
-        "partner1Uid": {
-          "type": "string",
-          "description": "UID mapped to Partner 1 slot"
-        },
-        "partner2Uid": {
-          "type": "string",
-          "description": "UID mapped to Partner 2 slot"
-        },
-        "partner3Uid": {
-          "type": "string",
-          "description": "UID mapped to Partner 3 slot"
-        },
-        "memberUids": {
-          "type": "array",
-          "description": "Up to 3 partner UIDs authorized to read/write this fleet"
-        },
+        "ownerId": { "type": "string" },
+        "ownerEmail": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "firmName": { "type": "string" },
+        "expenseItems": { "type": "array" },
+        "approvedStaffEmails": { "type": "array" },
+        "approvedSupplierEmails": { "type": "array" },
+        "supplierRoutes": { "type": "array" },
+        "setupCompleted": { "type": "boolean" },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -117,52 +27,43 @@
       },
       "required": [
         "ownerId",
-        "fleetName",
-        "inviteCode",
-        "partner1Name",
-        "partner2Name",
-        "partner3Name",
-        "partner1Uid",
-        "partner2Uid",
-        "partner3Uid",
-        "memberUids",
+        "ownerEmail",
+        "ownerName",
+        "firmName",
+        "expenseItems",
+        "approvedStaffEmails",
+        "setupCompleted",
         "createdAt",
         "updatedAt"
       ]
     },
-    "Vehicle": {
-      "title": "Vehicle",
-      "description": "Commercial truck or vehicle managed by the partnership.",
+    "StaffAccess": {
+      "title": "StaffAccess",
+      "description": "Owner-controlled Staff Email ID approval record governing login access (APPROVED, PENDING, REJECTED, BLOCKED).",
       "type": "object",
       "properties": {
-        "fleetId": {
+        "ownerId": { "type": "string" },
+        "firmName": { "type": "string" },
+        "email": { "type": "string" },
+        "staffName": { "type": "string" },
+        "designation": {
           "type": "string",
-          "description": "Parent fleet document ID"
+          "enum": ["Driver", "Supervisor", "Munim"]
         },
-        "vehicleNumber": {
+        "salaryType": {
           "type": "string",
-          "description": "Indian registration number e.g. RJ-14-GT-4521"
+          "enum": ["MONTHLY", "PER_TRIP", "COMMISSION"]
         },
-        "modelName": {
+        "baseSalaryAmount": { "type": "number" },
+        "commissionPercent": { "type": "number" },
+        "defaultRouteKharcha": { "type": "number" },
+        "salaryNote": { "type": "string" },
+        "status": {
           "type": "string",
-          "description": "Truck model or tyre configuration"
+          "enum": ["PENDING", "APPROVED", "REJECTED", "BLOCKED"]
         },
-        "driverName": {
-          "type": "string",
-          "description": "Assigned driver name"
-        },
-        "memberUids": {
-          "type": "array",
-          "description": "Denormalized fleet partner UIDs for local rule evaluation"
-        },
-        "addedBy": {
-          "type": "string",
-          "description": "Name of partner who added this truck"
-        },
-        "addedByUid": {
-          "type": "string",
-          "description": "UID of partner who added this truck"
-        },
+        "statusNote": { "type": "string" },
+        "staffUid": { "type": "string" },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -175,47 +76,79 @@
         }
       },
       "required": [
-        "fleetId",
-        "vehicleNumber",
+        "ownerId",
+        "firmName",
+        "email",
+        "staffName",
+        "designation",
+        "status",
+        "statusNote",
+        "staffUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Truck": {
+      "title": "Truck",
+      "description": "Commercial truck (Gaadi) registered under an Owner fleet.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "truckNumber": { "type": "string" },
+        "modelName": { "type": "string" },
+        "driverName": { "type": "string" },
+        "approvedStaffEmails": { "type": "array" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": [
+        "ownerId",
+        "truckNumber",
         "modelName",
         "driverName",
-        "memberUids",
-        "addedBy",
-        "addedByUid",
+        "approvedStaffEmails",
         "createdAt",
         "updatedAt"
       ]
     },
-    "Trip": {
-      "title": "Trip",
-      "description": "Commercial freight trip / bhada record with partner receipt tracking.",
+    "TruckExpense": {
+      "title": "TruckExpense",
+      "description": "Truck operating expense submitted by Staff (Pending -> Owner Approve/Reject) or directly by Owner (Auto-Approved), with optional parchi photo.",
       "type": "object",
       "properties": {
-        "fleetId": { "type": "string" },
-        "vehicleId": { "type": "string" },
-        "vehicleNumber": { "type": "string" },
-        "dateMillis": { "type": "number" },
+        "ownerId": { "type": "string" },
+        "truckId": { "type": "string" },
+        "truckNumber": { "type": "string" },
+        "expenseName": { "type": "string" },
+        "amount": { "type": "number" },
+        "approvedAmount": { "type": "number" },
         "dateIso": { "type": "string" },
-        "partyName": { "type": "string" },
-        "fromLocation": { "type": "string" },
-        "toLocation": { "type": "string" },
-        "weightTons": { "type": "number" },
-        "ratePerTon": { "type": "number" },
-        "totalBhada": { "type": "number" },
-        "advanceReceived": { "type": "number" },
-        "balancePending": { "type": "number" },
-        "paymentStatus": {
+        "dateMillis": { "type": "number" },
+        "note": { "type": "string" },
+        "parchiPhotoBase64": { "type": "string" },
+        "submittedByUid": { "type": "string" },
+        "submittedByEmail": { "type": "string" },
+        "submittedByName": { "type": "string" },
+        "submittedByRole": {
           "type": "string",
-          "enum": ["Paid", "Pending"]
+          "enum": ["OWNER", "STAFF"]
         },
-        "receivedBy": {
+        "status": {
           "type": "string",
-          "enum": ["Partner 1", "Partner 2", "Partner 3", "Truck Bank Account"]
+          "enum": ["PENDING", "APPROVED", "REJECTED"]
         },
-        "notes": { "type": "string" },
-        "memberUids": { "type": "array" },
-        "addedBy": { "type": "string" },
-        "addedByUid": { "type": "string" },
+        "rejectionReason": { "type": "string" },
+        "reviewedByName": { "type": "string" },
+        "reviewedAtMillis": { "type": "number" },
+        "approvedStaffEmails": { "type": "array" },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -228,73 +161,202 @@
         }
       },
       "required": [
-        "fleetId",
-        "vehicleId",
-        "vehicleNumber",
-        "dateMillis",
+        "ownerId",
+        "truckId",
+        "truckNumber",
+        "expenseName",
+        "amount",
+        "approvedAmount",
         "dateIso",
-        "partyName",
-        "fromLocation",
-        "toLocation",
-        "weightTons",
-        "ratePerTon",
-        "totalBhada",
-        "advanceReceived",
-        "balancePending",
-        "paymentStatus",
-        "receivedBy",
-        "notes",
-        "memberUids",
-        "addedBy",
-        "addedByUid",
+        "dateMillis",
+        "note",
+        "parchiPhotoBase64",
+        "submittedByUid",
+        "submittedByEmail",
+        "submittedByName",
+        "submittedByRole",
+        "status",
+        "rejectionReason",
+        "reviewedByName",
+        "reviewedAtMillis",
+        "approvedStaffEmails",
         "createdAt",
         "updatedAt"
       ]
     },
-    "Expense": {
-      "title": "Expense",
-      "description": "Transport kharcha record covering all 12 Indian transport categories including Diesel litres and FASTag.",
+    "BhadaEntry": {
+      "title": "BhadaEntry",
+      "description": "Nagad Bhada Liya (Cash Collected) or Bank/Credit freight billing linked to a truck and party/trip.",
       "type": "object",
       "properties": {
-        "fleetId": { "type": "string" },
-        "vehicleId": { "type": "string" },
-        "vehicleNumber": { "type": "string" },
-        "dateMillis": { "type": "number" },
+        "ownerId": { "type": "string" },
+        "truckId": { "type": "string" },
+        "truckNumber": { "type": "string" },
+        "partyName": { "type": "string" },
+        "routeNote": { "type": "string" },
+        "supplierId": { "type": "string" },
+        "supplierName": { "type": "string" },
+        "driverEmail": { "type": "string" },
+        "driverKharchaAmount": { "type": "number" },
+        "amount": { "type": "number" },
+        "collectionType": {
+          "type": "string",
+          "enum": ["NAGAD_CASH", "BANK_CREDIT"]
+        },
         "dateIso": { "type": "string" },
+        "dateMillis": { "type": "number" },
+        "collectedByUid": { "type": "string" },
+        "collectedByEmail": { "type": "string" },
+        "collectedByName": { "type": "string" },
+        "collectedByRole": {
+          "type": "string",
+          "enum": ["OWNER", "STAFF"]
+        },
+        "approvedStaffEmails": { "type": "array" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": [
+        "ownerId",
+        "truckId",
+        "truckNumber",
+        "partyName",
+        "routeNote",
+        "amount",
+        "collectionType",
+        "dateIso",
+        "dateMillis",
+        "collectedByUid",
+        "collectedByEmail",
+        "collectedByName",
+        "collectedByRole",
+        "approvedStaffEmails",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CashHandover": {
+      "title": "CashHandover",
+      "description": "Cash or UPI handover submitted by Staff to Owner with Approve (Paisa Mil Gaya) / Reject verification.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "truckId": { "type": "string" },
+        "truckNumber": { "type": "string" },
+        "amount": { "type": "number" },
+        "mode": {
+          "type": "string",
+          "enum": ["Cash", "UPI"]
+        },
+        "dateIso": { "type": "string" },
+        "dateMillis": { "type": "number" },
+        "note": { "type": "string" },
+        "staffUid": { "type": "string" },
+        "staffEmail": { "type": "string" },
+        "staffName": { "type": "string" },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "APPROVED", "REJECTED"]
+        },
+        "rejectionReason": { "type": "string" },
+        "reviewedByName": { "type": "string" },
+        "reviewedAtMillis": { "type": "number" },
+        "approvedStaffEmails": { "type": "array" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": [
+        "ownerId",
+        "truckId",
+        "truckNumber",
+        "amount",
+        "mode",
+        "dateIso",
+        "dateMillis",
+        "note",
+        "staffUid",
+        "staffEmail",
+        "staffName",
+        "status",
+        "rejectionReason",
+        "reviewedByName",
+        "reviewedAtMillis",
+        "approvedStaffEmails",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PartnerRecord": {
+      "title": "PartnerRecord",
+      "description": "Partner linked to a specific truck or overall fleet tracking share % and investment.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "partnerName": { "type": "string" },
+        "contactInfo": { "type": "string" },
+        "linkedTruckId": { "type": "string" },
+        "linkedTruckNumber": { "type": "string" },
+        "sharePercent": { "type": "number" },
+        "investmentAmount": { "type": "number" },
+        "notes": { "type": "string" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": [
+        "ownerId",
+        "partnerName",
+        "contactInfo",
+        "linkedTruckId",
+        "linkedTruckNumber",
+        "sharePercent",
+        "investmentAmount",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OwnerWithdrawal": {
+      "title": "OwnerWithdrawal",
+      "description": "Separate Owner Salary / Personal Nikasi ledger kept distinct from truck operating expenses.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "amount": { "type": "number" },
+        "dateIso": { "type": "string" },
+        "dateMillis": { "type": "number" },
+        "mode": {
+          "type": "string",
+          "enum": ["Cash", "Bank", "UPI"]
+        },
         "category": {
           "type": "string",
-          "enum": [
-            "Diesel / Fuel",
-            "FASTag Recharge",
-            "Toll Plaza / FASTag Cut",
-            "Driver Salary / Monthly Pagar",
-            "Driver Bhatta / Khuraki / Advance",
-            "Loading / Unloading / Hamali / Kanta",
-            "RTO / Police / Border Entry / Challan",
-            "Repairing / Mechanic / Spare Parts",
-            "Tyre / Puncture / Alignment",
-            "Engine Oil / Grease / Servicing",
-            "Gadi Kist (EMI) / Insurance / Permit / Fitness / Road Tax",
-            "Office / Dalali / Commission / Other"
-          ]
+          "enum": ["Owner Salary", "Personal Nikasi", "Home Expense"]
         },
-        "amount": { "type": "number" },
-        "litres": { "type": "number" },
-        "paidBy": {
-          "type": "string",
-          "enum": [
-            "Partner 1",
-            "Partner 2",
-            "Partner 3",
-            "Truck Bank Account",
-            "Driver Cash",
-            "FASTag Wallet"
-          ]
-        },
-        "notes": { "type": "string" },
-        "memberUids": { "type": "array" },
-        "addedBy": { "type": "string" },
-        "addedByUid": { "type": "string" },
+        "note": { "type": "string" },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -307,47 +369,126 @@
         }
       },
       "required": [
-        "fleetId",
-        "vehicleId",
-        "vehicleNumber",
-        "dateMillis",
-        "dateIso",
-        "category",
+        "ownerId",
         "amount",
-        "paidBy",
-        "notes",
-        "memberUids",
-        "addedBy",
-        "addedByUid",
+        "dateIso",
+        "dateMillis",
+        "mode",
+        "category",
+        "note",
         "createdAt",
         "updatedAt"
+      ]
+    },
+    "SupplierAccess": {
+      "title": "SupplierAccess",
+      "description": "Owner-controlled Supplier Email ID approval record governing login access (APPROVED, PENDING, REJECTED, BLOCKED).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "firmName": { "type": "string" },
+        "email": { "type": "string" },
+        "supplierName": { "type": "string" },
+        "category": {
+          "type": "string",
+          "enum": ["Loading Party / Plant", "Diesel Pump", "Tyre Shop", "Spare Parts", "Repair/Workshop", "Other"]
+        },
+        "routeLocation": { "type": "string" },
+        "distanceKm": { "type": "number" },
+        "tripDriverKharcha": { "type": "number" },
+        "salaryDriverKharcha": { "type": "number" },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "APPROVED", "REJECTED", "BLOCKED"]
+        },
+        "statusNote": { "type": "string" },
+        "supplierUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "firmName", "email", "supplierName", "category",
+        "status", "statusNote", "supplierUid", "createdAt", "updatedAt"
+      ]
+    },
+    "SupplierEntry": {
+      "title": "SupplierEntry",
+      "description": "Supplier hisab / bill entry submitted by Supplier (Pending) and reviewed by Owner (Approve, Reject, or Edit with visible change history).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "truckId": { "type": "string" },
+        "truckNumber": { "type": "string" },
+        "itemTitle": { "type": "string" },
+        "entryType": { "type": "string", "enum": ["BILL", "PAYMENT"] },
+        "amount": { "type": "number" },
+        "originalAmount": { "type": "number" },
+        "dateIso": { "type": "string" },
+        "dateMillis": { "type": "number" },
+        "billNumber": { "type": "string" },
+        "note": { "type": "string" },
+        "parchiPhotoBase64": { "type": "string" },
+        "supplierUid": { "type": "string" },
+        "supplierEmail": { "type": "string" },
+        "supplierName": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "EDITED", "REJECTED"] },
+        "ownerEdited": { "type": "boolean" },
+        "ownerEditNote": { "type": "string" },
+        "rejectionReason": { "type": "string" },
+        "reviewedByName": { "type": "string" },
+        "reviewedAtMillis": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "truckId", "truckNumber", "itemTitle", "entryType",
+        "amount", "originalAmount", "dateIso", "dateMillis", "billNumber", "note",
+        "parchiPhotoBase64", "supplierUid", "supplierEmail", "supplierName",
+        "status", "ownerEdited", "ownerEditNote", "rejectionReason",
+        "reviewedByName", "reviewedAtMillis", "createdAt", "updatedAt"
       ]
     }
   },
   "firestore": {
-    "/users/{userId}": {
-      "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Per-user private profile storing partner display name and active fleet workspace."
+    "/fleets/{ownerId}": {
+      "schema": { "$ref": "#/entities/FleetWorkspace" },
+      "description": "Owner fleet profile, firm name, permanent expense items, approved staff emails, and approved supplier emails."
     },
-    "/fleet_invites/{inviteCode}": {
-      "schema": { "$ref": "#/entities/FleetInvite" },
-      "description": "Invite code lookup table for partners joining a shared 3-partner fleet."
+    "/staff_access/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffAccess" },
+      "description": "Staff Email ID approval registry managed by Owner."
     },
-    "/fleets/{fleetId}": {
-      "schema": { "$ref": "#/entities/Fleet" },
-      "description": "Shared 3-partner transport fleet workspace with partner names and memberUids."
+    "/supplier_access/{supplierId}": {
+      "schema": { "$ref": "#/entities/SupplierAccess" },
+      "description": "Supplier Email ID approval registry managed by Owner."
     },
-    "/fleets/{fleetId}/vehicles/{vehicleId}": {
-      "schema": { "$ref": "#/entities/Vehicle" },
-      "description": "Commercial trucks belonging to a fleet."
+    "/fleets/{ownerId}/trucks/{truckId}": {
+      "schema": { "$ref": "#/entities/Truck" },
+      "description": "Trucks (Gaadi) belonging to an Owner fleet."
     },
-    "/fleets/{fleetId}/trips/{tripId}": {
-      "schema": { "$ref": "#/entities/Trip" },
-      "description": "Freight trips / bhada records for trucks in a fleet."
+    "/fleets/{ownerId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/TruckExpense" },
+      "description": "Truck expense entries with Staff Pending -> Owner Approve/Reject workflow."
     },
-    "/fleets/{fleetId}/expenses/{expenseId}": {
-      "schema": { "$ref": "#/entities/Expense" },
-      "description": "Detailed transport kharcha and FASTag records for trucks in a fleet."
+    "/fleets/{ownerId}/bhada_entries/{entryId}": {
+      "schema": { "$ref": "#/entities/BhadaEntry" },
+      "description": "Nagad Bhada Liya (Cash Collected) and freight billing entries."
+    },
+    "/fleets/{ownerId}/cash_handovers/{handoverId}": {
+      "schema": { "$ref": "#/entities/CashHandover" },
+      "description": "Driver/Staff cash handovers to Owner with Paisa Mil Gaya verification."
+    },
+    "/fleets/{ownerId}/supplier_entries/{entryId}": {
+      "schema": { "$ref": "#/entities/SupplierEntry" },
+      "description": "Supplier hisab entries with Owner Approve, Reject, and Edit review states visible to Supplier."
+    },
+    "/fleets/{ownerId}/partners/{partnerId}": {
+      "schema": { "$ref": "#/entities/PartnerRecord" },
+      "description": "Owner-private partner shares and investments per truck or overall fleet."
+    },
+    "/fleets/{ownerId}/owner_withdrawals/{withdrawalId}": {
+      "schema": { "$ref": "#/entities/OwnerWithdrawal" },
+      "description": "Owner-private Salary / Personal Nikasi ledger separate from truck operating costs."
     }
   }
 }

@@ -6,265 +6,532 @@ import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 
-// Canonical partner keys stored in Firestore (mapped to custom partner names in UI & PDF)
-object PartnerKeys {
-    const val PARTNER_1 = "Partner 1"
-    const val PARTNER_2 = "Partner 2"
-    const val PARTNER_3 = "Partner 3"
-    const val TRUCK_BANK = "Truck Bank Account"
-    const val DRIVER_CASH = "Driver Cash"
-    const val FASTAG_WALLET = "FASTag Wallet"
+object UserRoles {
+    const val OWNER = "OWNER"
+    const val STAFF = "STAFF"
+    const val SUPPLIER = "SUPPLIER"
+}
 
-    val PARTNER_ONLY = listOf(PARTNER_1, PARTNER_2, PARTNER_3)
-    val RECEIVED_BY_OPTIONS = listOf(PARTNER_1, PARTNER_2, PARTNER_3, TRUCK_BANK)
-    val PAID_BY_OPTIONS = listOf(
-        PARTNER_1,
-        PARTNER_2,
-        PARTNER_3,
-        TRUCK_BANK,
-        DRIVER_CASH,
-        FASTAG_WALLET
+object SupplierCategories {
+    const val LOADING_PARTY = "Loading Party / Plant"
+    const val DIESEL_PUMP = "Diesel Pump"
+    const val TYRE_SHOP = "Tyre Shop"
+    const val SPARE_PARTS = "Spare Parts"
+    const val REPAIR_WORKSHOP = "Repair/Workshop"
+    const val OTHER = "Other"
+    val ALL = listOf(LOADING_PARTY, DIESEL_PUMP, TYRE_SHOP, SPARE_PARTS, REPAIR_WORKSHOP, OTHER)
+}
+
+object SupplierEntryTypes {
+    const val BILL = "BILL"
+    const val PAYMENT = "PAYMENT"
+    val ALL = listOf(BILL, PAYMENT)
+}
+
+object SupplierEntryStatus {
+    const val PENDING = "PENDING"
+    const val APPROVED = "APPROVED"
+    const val EDITED = "EDITED"
+    const val REJECTED = "REJECTED"
+    val ALL = listOf(PENDING, APPROVED, EDITED, REJECTED)
+}
+
+object StaffDesignations {
+    const val DRIVER = "Driver"
+    const val SUPERVISOR = "Supervisor"
+    const val MUNIM = "Munim"
+    val ALL = listOf(DRIVER, SUPERVISOR, MUNIM)
+}
+
+object SalaryTypes {
+    const val MONTHLY = "MONTHLY"
+    const val PER_TRIP = "PER_TRIP"
+    const val COMMISSION = "COMMISSION"
+    val ALL = listOf(MONTHLY, PER_TRIP, COMMISSION)
+
+    fun label(type: String): String = when (type) {
+        MONTHLY -> "Monthly (मासिक)"
+        PER_TRIP -> "Per Trip (प्रति ट्रिप)"
+        COMMISSION -> "Commission (% कमीशन)"
+        else -> "Monthly (मासिक)"
+    }
+
+    fun shortLabel(type: String): String = when (type) {
+        MONTHLY -> "Monthly"
+        PER_TRIP -> "Per Trip"
+        COMMISSION -> "Commission"
+        else -> "Monthly"
+    }
+}
+
+object AccessStatus {
+    const val PENDING = "PENDING"
+    const val APPROVED = "APPROVED"
+    const val REJECTED = "REJECTED"
+    const val BLOCKED = "BLOCKED"
+}
+
+object ApprovalStatus {
+    const val PENDING = "PENDING"
+    const val APPROVED = "APPROVED"
+    const val REJECTED = "REJECTED"
+    val ALL = listOf(PENDING, APPROVED, REJECTED)
+}
+
+object CollectionTypes {
+    const val NAGAD_CASH = "NAGAD_CASH"
+    const val BANK_CREDIT = "BANK_CREDIT"
+}
+
+object HandoverModes {
+    const val CASH = "Cash"
+    const val UPI = "UPI"
+    val ALL = listOf(CASH, UPI)
+}
+
+object WithdrawalModes {
+    const val CASH = "Cash"
+    const val BANK = "Bank"
+    const val UPI = "UPI"
+    val ALL = listOf(CASH, BANK, UPI)
+}
+
+object WithdrawalCategories {
+    const val OWNER_SALARY = "Owner Salary"
+    const val PERSONAL_NIKASI = "Personal Nikasi"
+    const val HOME_EXPENSE = "Home Expense"
+    val ALL = listOf(OWNER_SALARY, PERSONAL_NIKASI, HOME_EXPENSE)
+}
+
+object DefaultExpenseItems {
+    val INITIAL = listOf(
+        "Diesel",            // (1)  डीजल
+        "Tyre",              // (2)  टायर
+        "Puncture",          // (3)  पंक्चर
+        "Toll",              // (4)  टोल
+        "FASTag",            // (5)  फास्टैग
+        "Driver Bhatta",     // (6)  ड्राइवर भत्ता
+        "Khuraki",           // (7)  खुराकी
+        "Driver Salary",     // (8)  ड्राइवर सैलरी
+        "Cleaner Salary",    // (9)  क्लीनर सैलरी
+        "Urea DEF",          // (10) यूरिया (DEF)
+        "Engine Oil",        // (11) इंजन ऑयल
+        "Grease",            // (12) ग्रीस
+        "Repair",            // (13) रिपेयर / मिस्त्री
+        "Spare Parts",       // (14) स्पेयर पार्ट्स
+        "Battery",           // (15) बैटरी
+        "Loading",           // (16) लोडिंग
+        "Unloading",         // (17) अनलोडिंग
+        "Kanta",             // (18) कांटा (तौल)
+        "Chai Pani",         // (19) चाय-पानी
+        "Parking",           // (20) पार्किंग
+        "Washing",           // (21) धुलाई
+        "Police",            // (22) पुलिस
+        "RTO",               // (23) RTO
+        "Challan",           // (24) चालान
+        "Insurance",         // (25) बीमा
+        "EMI",               // (26) किस्त (EMI)
+        "Permit",            // (27) परमिट
+        "Road Tax",          // (28) रोड टैक्स
+        "Fitness",           // (29) फिटनेस
+        "Broker Commission"  // (30) ब्रोकर कमीशन
     )
-}
 
-object PaymentStatuses {
-    const val PAID = "Paid"
-    const val PENDING = "Pending"
-    val ALL = listOf(PAID, PENDING)
-}
+    private val LEGACY_COMBINED_KEYS = setOf(
+        "tyre/puncture",
+        "toll/fastag",
+        "driver bhatta/khuraki",
+        "repair/service",
+        "loading/unloading",
+        "police/rto/challan",
+        "insurance/emi/permit"
+    )
 
-// Exact 12 Indian commercial transport expense categories
-enum class ExpenseCategory(val label: String, val shortLabel: String) {
-    DIESEL_FUEL("Diesel / Fuel", "Diesel"),
-    FASTAG_RECHARGE("FASTag Recharge", "FASTag Recharge"),
-    TOLL_FASTAG_CUT("Toll Plaza / FASTag Cut", "Toll / FASTag"),
-    DRIVER_SALARY("Driver Salary / Monthly Pagar", "Driver Salary"),
-    DRIVER_BHATTA("Driver Bhatta / Khuraki / Advance", "Driver Bhatta"),
-    LOADING_UNLOADING("Loading / Unloading / Hamali / Kanta", "Hamali / Kanta"),
-    RTO_POLICE_CHALLAN("RTO / Police / Border Entry / Challan", "RTO / Challan"),
-    REPAIRING_PARTS("Repairing / Mechanic / Spare Parts", "Repair / Parts"),
-    TYRE_PUNCTURE("Tyre / Puncture / Alignment", "Tyre / Puncture"),
-    ENGINE_OIL_SERVICING("Engine Oil / Grease / Servicing", "Oil / Servicing"),
-    GADI_KIST_EMI("Gadi Kist (EMI) / Insurance / Permit / Fitness / Road Tax", "EMI / Tax / Permit"),
-    OFFICE_DALALI_OTHER("Office / Dalali / Commission / Other", "Dalali / Other");
+    fun needsLegacyUpgrade(existing: List<String>): Boolean {
+        if (existing.isEmpty()) return true
+        return existing.any { it.trim().lowercase() in LEGACY_COMBINED_KEYS }
+    }
 
-    companion object {
-        fun fromLabel(raw: String): ExpenseCategory =
-            entries.firstOrNull { it.label == raw } ?: OFFICE_DALALI_OTHER
+    /**
+     * Upgrades old workspaces that still hold combined items (like "Loading/Unloading" or
+     * "Insurance/EMI/Permit") into the 30 separate individual codes while preserving any
+     * custom expense names the Owner previously added.
+     */
+    fun upgradeLegacyItems(existing: List<String>): List<String> {
+        if (!needsLegacyUpgrade(existing)) return existing
+        val defaultLower = INITIAL.map { it.lowercase() }.toSet()
+        val extraCustom = existing
+            .map { it.trim() }
+            .filter {
+                it.isNotBlank() &&
+                    it.lowercase() !in LEGACY_COMBINED_KEYS &&
+                    it.lowercase() !in defaultLower
+            }
+            .distinctBy { it.lowercase() }
+        return (INITIAL + extraCustom).take(40)
     }
 }
 
 @Keep
 @IgnoreExtraProperties
-data class UserProfile(
-    @DocumentId val id: String = "",
-    val userId: String = "",
-    val partnerName: String = "",
-    val email: String = "",
-    val activeFleetId: String = "",
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+data class SupplierRoutePreset(
+    val supplierId: String = "",
+    val supplierName: String = "",
+    val routeLocation: String = "",
+    val distanceKm: Double = 0.0,
+    val tripDriverKharcha: Double = 0.0,
+    val salaryDriverKharcha: Double = 0.0
 )
 
 @Keep
 @IgnoreExtraProperties
-data class Fleet(
+data class FleetWorkspace(
     @DocumentId val id: String = "",
     val ownerId: String = "",
-    val fleetName: String = "My Transport Fleet",
-    val inviteCode: String = "",
-    val partner1Name: String = "Partner 1",
-    val partner2Name: String = "Partner 2",
-    val partner3Name: String = "Partner 3",
-    val partner1Uid: String = "",
-    val partner2Uid: String = "",
-    val partner3Uid: String = "",
-    val memberUids: List<String> = emptyList(),
+    val ownerEmail: String = "",
+    val ownerName: String = "",
+    val firmName: String = "",
+    val expenseItems: List<String> = DefaultExpenseItems.INITIAL,
+    val approvedStaffEmails: List<String> = emptyList(),
+    val approvedSupplierEmails: List<String> = emptyList(),
+    val supplierRoutes: List<SupplierRoutePreset> = emptyList(),
+    val setupCompleted: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-) {
-    fun displayNameForKey(key: String): String = when (key) {
-        PartnerKeys.PARTNER_1 -> partner1Name.ifBlank { PartnerKeys.PARTNER_1 }
-        PartnerKeys.PARTNER_2 -> partner2Name.ifBlank { PartnerKeys.PARTNER_2 }
-        PartnerKeys.PARTNER_3 -> partner3Name.ifBlank { PartnerKeys.PARTNER_3 }
-        else -> key
-    }
-
-    fun partnerSlotForUid(uid: String): String = when (uid) {
-        partner1Uid -> PartnerKeys.PARTNER_1
-        partner2Uid -> PartnerKeys.PARTNER_2
-        partner3Uid -> PartnerKeys.PARTNER_3
-        else -> PartnerKeys.PARTNER_1
-    }
-
-    fun currentPartnerDisplayName(uid: String, fallback: String): String = when (uid) {
-        partner1Uid -> partner1Name.ifBlank { fallback }
-        partner2Uid -> partner2Name.ifBlank { fallback }
-        partner3Uid -> partner3Name.ifBlank { fallback }
-        else -> fallback.ifBlank { PartnerKeys.PARTNER_1 }
-    }
-}
+)
 
 @Keep
 @IgnoreExtraProperties
-data class Vehicle(
+data class StaffAccess(
     @DocumentId val id: String = "",
-    val fleetId: String = "",
-    val vehicleNumber: String = "",
+    val ownerId: String = "",
+    val firmName: String = "",
+    val email: String = "",
+    val staffName: String = "",
+    val designation: String = StaffDesignations.DRIVER,
+    val salaryType: String = SalaryTypes.MONTHLY,
+    val baseSalaryAmount: Double = 0.0,
+    val commissionPercent: Double = 0.0,
+    val defaultRouteKharcha: Double = 0.0,
+    val salaryNote: String = "",
+    val status: String = AccessStatus.APPROVED,
+    val statusNote: String = "",
+    val staffUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class Truck(
+    @DocumentId val id: String = "",
+    val ownerId: String = "",
+    val truckNumber: String = "",
     val modelName: String = "",
     val driverName: String = "",
-    val memberUids: List<String> = emptyList(),
-    val addedBy: String = "",
-    val addedByUid: String = "",
+    val approvedStaffEmails: List<String> = emptyList(),
+    val approvedSupplierEmails: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
 @Keep
 @IgnoreExtraProperties
-data class Trip(
+data class TruckExpense(
     @DocumentId val id: String = "",
-    val fleetId: String = "",
-    val vehicleId: String = "",
-    val vehicleNumber: String = "",
-    val dateMillis: Long = 0L,
+    val ownerId: String = "",
+    val truckId: String = "",
+    val truckNumber: String = "",
+    val expenseName: String = "",
+    val amount: Double = 0.0,
+    val approvedAmount: Double = 0.0,
     val dateIso: String = "",
-    val partyName: String = "",
-    val fromLocation: String = "",
-    val toLocation: String = "",
-    val weightTons: Double = 0.0,
-    val ratePerTon: Double = 0.0,
-    val totalBhada: Double = 0.0,
-    val advanceReceived: Double = 0.0,
-    val balancePending: Double = 0.0,
-    val paymentStatus: String = PaymentStatuses.PENDING,
-    val receivedBy: String = PartnerKeys.PARTNER_1,
-    val notes: String = "",
-    val memberUids: List<String> = emptyList(),
-    val addedBy: String = "",
-    val addedByUid: String = "",
+    val dateMillis: Long = 0L,
+    val note: String = "",
+    val parchiPhotoBase64: String = "",
+    val submittedByUid: String = "",
+    val submittedByEmail: String = "",
+    val submittedByName: String = "",
+    val submittedByRole: String = UserRoles.OWNER,
+    val status: String = ApprovalStatus.APPROVED,
+    val rejectionReason: String = "",
+    val reviewedByName: String = "",
+    val reviewedAtMillis: Long = 0L,
+    val approvedStaffEmails: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
-    /** Actual cash collected by the receivedBy party/account so far */
-    fun cashCollectedSoFar(): Double =
-        if (paymentStatus == PaymentStatuses.PAID) totalBhada else advanceReceived
+    fun effectiveApprovedAmount(): Double =
+        if (status == ApprovalStatus.APPROVED) approvedAmount else 0.0
 }
 
 @Keep
 @IgnoreExtraProperties
-data class Expense(
+data class BhadaEntry(
     @DocumentId val id: String = "",
-    val fleetId: String = "",
-    val vehicleId: String = "",
-    val vehicleNumber: String = "",
-    val dateMillis: Long = 0L,
-    val dateIso: String = "",
-    val category: String = ExpenseCategory.DIESEL_FUEL.label,
+    val ownerId: String = "",
+    val truckId: String = "",
+    val truckNumber: String = "",
+    val partyName: String = "",
+    val routeNote: String = "",
+    val supplierId: String = "",
+    val supplierName: String = "",
+    val driverEmail: String = "",
+    val driverKharchaAmount: Double = 0.0,
     val amount: Double = 0.0,
-    val litres: Double? = null,
-    val paidBy: String = PartnerKeys.PARTNER_1,
-    val notes: String = "",
-    val memberUids: List<String> = emptyList(),
-    val addedBy: String = "",
-    val addedByUid: String = "",
+    val collectionType: String = CollectionTypes.NAGAD_CASH,
+    val dateIso: String = "",
+    val dateMillis: Long = 0L,
+    val collectedByUid: String = "",
+    val collectedByEmail: String = "",
+    val collectedByName: String = "",
+    val collectedByRole: String = UserRoles.OWNER,
+    val approvedStaffEmails: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class CashHandover(
+    @DocumentId val id: String = "",
+    val ownerId: String = "",
+    val truckId: String = "",
+    val truckNumber: String = "Overall Fleet",
+    val amount: Double = 0.0,
+    val mode: String = HandoverModes.CASH,
+    val dateIso: String = "",
+    val dateMillis: Long = 0L,
+    val note: String = "",
+    val staffUid: String = "",
+    val staffEmail: String = "",
+    val staffName: String = "",
+    val status: String = ApprovalStatus.PENDING,
+    val rejectionReason: String = "",
+    val reviewedByName: String = "",
+    val reviewedAtMillis: Long = 0L,
+    val approvedStaffEmails: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PartnerRecord(
+    @DocumentId val id: String = "",
+    val ownerId: String = "",
+    val partnerName: String = "",
+    val contactInfo: String = "",
+    val linkedTruckId: String = "", // "" => Overall Fleet
+    val linkedTruckNumber: String = "Overall Fleet",
+    val sharePercent: Double = 0.0,
+    val investmentAmount: Double = 0.0,
+    val notes: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class OwnerWithdrawal(
+    @DocumentId val id: String = "",
+    val ownerId: String = "",
+    val amount: Double = 0.0,
+    val dateIso: String = "",
+    val dateMillis: Long = 0L,
+    val mode: String = WithdrawalModes.CASH,
+    val category: String = WithdrawalCategories.OWNER_SALARY,
+    val note: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SupplierAccess(
+    @DocumentId val id: String = "",
+    val ownerId: String = "",
+    val firmName: String = "",
+    val email: String = "",
+    val supplierName: String = "",
+    val category: String = SupplierCategories.LOADING_PARTY,
+    val routeLocation: String = "",
+    val distanceKm: Double = 0.0,
+    val tripDriverKharcha: Double = 0.0,
+    val salaryDriverKharcha: Double = 0.0,
+    val status: String = AccessStatus.APPROVED,
+    val statusNote: String = "",
+    val supplierUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SupplierEntry(
+    @DocumentId val id: String = "",
+    val ownerId: String = "",
+    val truckId: String = "",
+    val truckNumber: String = "Overall Fleet",
+    val itemTitle: String = "",
+    val entryType: String = SupplierEntryTypes.BILL,
+    val amount: Double = 0.0,
+    val originalAmount: Double = 0.0,
+    val dateIso: String = "",
+    val dateMillis: Long = 0L,
+    val billNumber: String = "",
+    val note: String = "",
+    val parchiPhotoBase64: String = "",
+    val supplierUid: String = "",
+    val supplierEmail: String = "",
+    val supplierName: String = "",
+    val status: String = SupplierEntryStatus.PENDING,
+    val ownerEdited: Boolean = false,
+    val ownerEditNote: String = "",
+    val rejectionReason: String = "",
+    val reviewedByName: String = "",
+    val reviewedAtMillis: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+// --- COMPUTED DASHBOARD & AUDIT MODELS ---
+
 enum class DateFilterMode(val label: String) {
+    ALL_TIME("All Time"),
     CURRENT_MONTH("Is Mahine"),
     LAST_MONTH("Pichhla Mahina"),
     CUSTOM_RANGE("Custom Date")
 }
 
-enum class LedgerTypeFilter(val label: String) {
-    ALL("All"),
-    TRIPS_ONLY("Trips Only"),
-    EXPENSES_ONLY("Expenses Only")
+enum class OwnerTab(val label: String) {
+    TRUCKS("Gaadi"),
+    APPROVALS("Approvals"),
+    LEDGER("Ledger"),
+    MANAGE("Manage")
 }
 
-enum class BottomTab(val label: String) {
-    DASHBOARD("Dashboard"),
-    ADD_TRIP("+ Trip"),
-    ADD_KHARCHA("+ Kharcha"),
-    HISAB_PDF("Hisab / PDF")
+enum class StaffTab(val label: String) {
+    HOME("Home"),
+    HANDOVER("Bhada/Cash"),
+    MY_ENTRIES("My Kharcha")
 }
 
-sealed interface LedgerItem {
+enum class SupplierTab(val label: String) {
+    HISAB("My Hisab"),
+    SUMMARY("Summary")
+}
+
+enum class ManageSection(val label: String) {
+    STAFF("Staff"),
+    SUPPLIERS("Suppliers"),
+    PARTNERS("Partners"),
+    NIKASI("Nikasi")
+}
+
+data class TruckStats(
+    val truck: Truck,
+    val totalBhada: Double,
+    val totalApprovedExpenses: Double,
+    val pendingExpenseCount: Int,
+    val pendingExpenseAmount: Double,
+    val netProfit: Double
+)
+
+data class StaffCashSummary(
+    val staffEmail: String,
+    val staffName: String,
+    val designation: String,
+    val status: String,
+    val salaryType: String = SalaryTypes.MONTHLY,
+    val baseSalaryAmount: Double = 0.0,
+    val commissionPercent: Double = 0.0,
+    val defaultRouteKharcha: Double = 0.0,
+    val salaryNote: String = "",
+    val tripCount: Int = 0,
+    val totalBhadaHandled: Double = 0.0,
+    val commissionEarned: Double = 0.0,
+    val routeKharchaEarned: Double = 0.0,
+    val estimatedSalaryEarned: Double = 0.0,
+    val nagadBhadaCollected: Double,
+    val approvedExpensesPaid: Double,
+    val pendingExpensesAmount: Double,
+    val approvedHandoverGiven: Double,
+    val pendingHandoverAmount: Double,
+    val cashInHand: Double // Positive => Malik ko dena baaki; Negative => Staff advance/due
+)
+
+data class PartnerProfitBreakdown(
+    val partner: PartnerRecord,
+    val scopeBhada: Double,
+    val scopeApprovedExpenses: Double,
+    val scopeNetProfit: Double,
+    val partnerProfitShare: Double
+)
+
+data class FleetSummary(
+    val totalBhada: Double = 0.0,
+    val totalApprovedExpenses: Double = 0.0,
+    val pendingExpenseCount: Int = 0,
+    val pendingExpenseAmount: Double = 0.0,
+    val pendingHandoverCount: Int = 0,
+    val pendingHandoverAmount: Double = 0.0,
+    val pendingSupplierCount: Int = 0,
+    val pendingSupplierAmount: Double = 0.0,
+    val netOperatingProfit: Double = 0.0,
+    val totalCashReceivedByOwner: Double = 0.0,
+    val totalStaffCashInHand: Double = 0.0,
+    val totalOwnerNikasi: Double = 0.0,
+    val truckStats: List<TruckStats> = emptyList(),
+    val staffCashSummaries: List<StaffCashSummary> = emptyList(),
+    val partnerBreakdowns: List<PartnerProfitBreakdown> = emptyList()
+)
+
+sealed interface AuditLedgerEntry {
     val id: String
     val dateIso: String
-    val dateMillis: Long
-    val sortTimestampMillis: Long
-    val addedBy: String
-    val vehicleNumber: String
+    val sortMillis: Long
 
-    data class TripItem(val trip: Trip) : LedgerItem {
-        override val id: String get() = "trip_${trip.id}"
-        override val dateIso: String get() = trip.dateIso
-        override val dateMillis: Long get() = trip.dateMillis
-        override val sortTimestampMillis: Long
-            get() = trip.createdAt?.toDate()?.time ?: trip.dateMillis
-        override val addedBy: String get() = trip.addedBy
-        override val vehicleNumber: String get() = trip.vehicleNumber
-    }
-
-    data class ExpenseItem(val expense: Expense) : LedgerItem {
+    data class ExpenseEntry(val expense: TruckExpense) : AuditLedgerEntry {
         override val id: String get() = "exp_${expense.id}"
         override val dateIso: String get() = expense.dateIso
-        override val dateMillis: Long get() = expense.dateMillis
-        override val sortTimestampMillis: Long
-            get() = expense.createdAt?.toDate()?.time ?: expense.dateMillis
-        override val addedBy: String get() = expense.addedBy
-        override val vehicleNumber: String get() = expense.vehicleNumber
+        override val sortMillis: Long get() = expense.createdAt?.toDate()?.time ?: expense.dateMillis
+    }
+
+    data class BhadaItem(val bhada: BhadaEntry) : AuditLedgerEntry {
+        override val id: String get() = "bhada_${bhada.id}"
+        override val dateIso: String get() = bhada.dateIso
+        override val sortMillis: Long get() = bhada.createdAt?.toDate()?.time ?: bhada.dateMillis
+    }
+
+    data class HandoverItem(val handover: CashHandover) : AuditLedgerEntry {
+        override val id: String get() = "handover_${handover.id}"
+        override val dateIso: String get() = handover.dateIso
+        override val sortMillis: Long get() = handover.createdAt?.toDate()?.time ?: handover.dateMillis
+    }
+
+    data class SupplierItem(val entry: SupplierEntry) : AuditLedgerEntry {
+        override val id: String get() = "supplier_${entry.id}"
+        override val dateIso: String get() = entry.dateIso
+        override val sortMillis: Long get() = entry.createdAt?.toDate()?.time ?: entry.dateMillis
     }
 }
 
-data class PartnerSettlementRow(
-    val partnerKey: String,
-    val displayName: String,
-    val collectedBhada: Double,
-    val paidKharcha: Double,
-    val netCashHeld: Double,
-    val equalShare: Double,
-    val settlementDelta: Double // Positive => Partner gives money; Negative => Partner receives money
-)
-
-data class SettlementTransfer(
-    val fromPartnerKey: String,
-    val fromName: String,
-    val toPartnerKey: String,
-    val toName: String,
-    val amount: Double
-)
-
-data class CategoryBreakdownRow(
-    val category: ExpenseCategory,
-    val totalAmount: Double,
-    val count: Int,
-    val totalLitres: Double,
-    val includesWalletOnly: Boolean,
-    val percentageOfTotal: Float
-)
-
-data class DashboardSummary(
-    val tripCount: Int = 0,
-    val expenseCount: Int = 0,
-    val totalBhada: Double = 0.0,
-    val totalCollectedCash: Double = 0.0,
-    val totalPendingBhada: Double = 0.0,
-    val totalKharcha: Double = 0.0,
-    val netProfit: Double = 0.0,
-    val perPartnerShare: Double = 0.0,
-    val fastagBalanceAllTime: Double = 0.0,
-    val fastagRechargeInPeriod: Double = 0.0,
-    val fastagTollCutInPeriod: Double = 0.0,
-    val truckBankNet: Double = 0.0,
-    val driverCashPaid: Double = 0.0,
-    val partnerRows: List<PartnerSettlementRow> = emptyList(),
-    val transfers: List<SettlementTransfer> = emptyList(),
-    val categoryBreakdown: List<CategoryBreakdownRow> = emptyList()
-)
+sealed interface SessionResolution {
+    data object Loading : SessionResolution
+    data object ChooseRole : SessionResolution
+    data object OwnerOnboarding : SessionResolution
+    data class OwnerReady(val ownerId: String) : SessionResolution
+    data class StaffApproved(val access: StaffAccess) : SessionResolution
+    data class StaffPending(val access: StaffAccess) : SessionResolution
+    data class StaffDenied(val access: StaffAccess) : SessionResolution
+    data class StaffNotAdded(val userEmail: String) : SessionResolution
+    data class SupplierApproved(val access: SupplierAccess) : SessionResolution
+    data class SupplierPending(val access: SupplierAccess) : SessionResolution
+    data class SupplierDenied(val access: SupplierAccess) : SessionResolution
+    data class SupplierNotAdded(val userEmail: String) : SessionResolution
+    data class Error(val message: String) : SessionResolution
+}
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>

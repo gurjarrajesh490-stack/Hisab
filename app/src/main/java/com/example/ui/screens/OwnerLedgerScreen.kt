@@ -1,0 +1,729 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FilterAltOff
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.model.ApprovalStatus
+import com.example.model.AuditLedgerEntry
+import com.example.model.CollectionTypes
+import com.example.model.DateFilterMode
+import com.example.model.PartnerRecord
+import com.example.model.StaffAccess
+import com.example.model.SupplierEntry
+import com.example.model.SupplierEntryStatus
+import com.example.model.SupplierEntryTypes
+import com.example.model.Truck
+import com.example.model.TruckExpense
+import com.example.ui.theme.LocalTruckSemanticColors
+import com.example.util.DateUtils
+import com.example.util.ExpenseCodeHelper
+import com.example.util.InrFormatter
+import com.example.util.LocalAppLanguage
+import com.example.util.LocalAppStrings
+import com.example.viewmodel.AuditFilterState
+
+@Composable
+fun OwnerLedgerScreen(
+    entries: List<AuditLedgerEntry>,
+    trucks: List<Truck>,
+    staffList: List<StaffAccess>,
+    partners: List<PartnerRecord>,
+    expenseItems: List<String>,
+    filters: AuditFilterState,
+    isBusy: Boolean,
+    onSelectDateMode: (DateFilterMode) -> Unit,
+    onOpenCustomDate: () -> Unit,
+    onSelectTruck: (String?) -> Unit,
+    onSelectStaff: (String?) -> Unit,
+    onSelectPartner: (String?) -> Unit,
+    onSelectExpenseItem: (String?) -> Unit,
+    onSelectStatus: (String) -> Unit,
+    onResetFilters: () -> Unit,
+    onExportPdf: () -> Unit,
+    onViewParchiPhoto: (title: String, base64: String) -> Unit,
+    onApproveExpense: (TruckExpense) -> Unit,
+    onRejectExpense: (TruckExpense) -> Unit,
+    onDeleteExpense: (String) -> Unit,
+    onDeleteBhada: (String) -> Unit,
+    onApproveSupplierEntry: (SupplierEntry) -> Unit,
+    onEditSupplierEntry: (SupplierEntry) -> Unit,
+    onRejectSupplierEntry: (SupplierEntry) -> Unit,
+    onDeleteSupplierEntry: (String) -> Unit
+) {
+    val semantic = LocalTruckSemanticColors.current
+    val language = LocalAppLanguage.current
+    val strings = LocalAppStrings.current
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Header + PDF Export
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${strings.ledgerHeading} (${entries.size})",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = DateUtils.periodLabel(filters.dateFilterMode, filters.customStartIso, filters.customEndIso),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Button(
+                    onClick = onExportPdf,
+                    enabled = !isBusy,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = semantic.heroStart, contentColor = Color.White),
+                    modifier = Modifier.height(44.dp).testTag("export_audit_pdf_button")
+                ) {
+                    Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("PDF Share")
+                }
+            }
+        }
+
+        // Filter Panel Card
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Filters", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        TextButton(onClick = onResetFilters, modifier = Modifier.testTag("reset_ledger_filters_button")) {
+                            Icon(Icons.Filled.FilterAltOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Reset")
+                        }
+                    }
+
+                    // 1. Date Range
+                    FilterRowLabel("Date Range")
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        DateFilterMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = filters.dateFilterMode == mode,
+                                onClick = {
+                                    if (mode == DateFilterMode.CUSTOM_RANGE) onOpenCustomDate()
+                                    else onSelectDateMode(mode)
+                                },
+                                label = { Text(mode.label, style = MaterialTheme.typography.labelMedium) }
+                            )
+                        }
+                    }
+
+                    // 2. Approval Status
+                    FilterRowLabel("Approval Status")
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            "ALL" to "All",
+                            ApprovalStatus.PENDING to "Pending",
+                            ApprovalStatus.APPROVED to "Approved",
+                            SupplierEntryStatus.EDITED to "Edited",
+                            ApprovalStatus.REJECTED to "Rejected"
+                        ).forEach { (code, label) ->
+                            FilterChip(
+                                selected = filters.selectedStatus == code,
+                                onClick = { onSelectStatus(code) },
+                                label = { Text(label, style = MaterialTheme.typography.labelMedium) }
+                            )
+                        }
+                    }
+
+                    // 3. Truck Filter
+                    if (trucks.isNotEmpty()) {
+                        FilterRowLabel("Truck Number")
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(
+                                selected = filters.selectedTruckId == null,
+                                onClick = { onSelectTruck(null) },
+                                label = { Text("Sabhi Trucks") }
+                            )
+                            trucks.forEach { t ->
+                                FilterChip(
+                                    selected = filters.selectedTruckId == t.id,
+                                    onClick = { onSelectTruck(t.id) },
+                                    label = { Text(t.truckNumber) }
+                                )
+                            }
+                        }
+                    }
+
+                    // 4. Staff Filter
+                    if (staffList.isNotEmpty()) {
+                        FilterRowLabel("Staff")
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(
+                                selected = filters.selectedStaffEmail == null,
+                                onClick = { onSelectStaff(null) },
+                                label = { Text("All Staff") }
+                            )
+                            staffList.forEach { st ->
+                                FilterChip(
+                                    selected = filters.selectedStaffEmail.equals(st.email, ignoreCase = true),
+                                    onClick = { onSelectStaff(st.email) },
+                                    label = { Text(st.staffName) }
+                                )
+                            }
+                        }
+                    }
+
+                    // 5. Partner Filter
+                    if (partners.isNotEmpty()) {
+                        FilterRowLabel("Partner Scope")
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(
+                                selected = filters.selectedPartnerId == null,
+                                onClick = { onSelectPartner(null) },
+                                label = { Text("All Partners") }
+                            )
+                            partners.forEach { p ->
+                                FilterChip(
+                                    selected = filters.selectedPartnerId == p.id,
+                                    onClick = { onSelectPartner(p.id) },
+                                    label = { Text("${p.partnerName} (${p.linkedTruckNumber})") }
+                                )
+                            }
+                        }
+                    }
+
+                    // 6. Expense Item Filter
+                    FilterRowLabel("Expense Item")
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = filters.selectedExpenseItem == null,
+                            onClick = { onSelectExpenseItem(null) },
+                            label = { Text("All Entries") }
+                        )
+                        expenseItems.forEachIndexed { idx, item ->
+                            FilterChip(
+                                selected = filters.selectedExpenseItem == item,
+                                onClick = { onSelectExpenseItem(item) },
+                                label = { Text(ExpenseCodeHelper.formatCodedLabel(idx + 1, item, language)) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (entries.isEmpty()) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Selected filters mein koi entry nahi mili.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(24.dp)
+                    )
+                }
+            }
+        } else {
+            items(entries, key = { it.id }) { entry ->
+                when (entry) {
+                    is AuditLedgerEntry.ExpenseEntry -> {
+                        val e = entry.expense
+                        val codedExpName = ExpenseCodeHelper.formatExpenseWithCode(e.expenseName, expenseItems, language)
+                        LedgerExpenseCard(
+                            expense = e,
+                            codedExpenseName = codedExpName,
+                            onViewPhoto = {
+                                if (e.parchiPhotoBase64.isNotBlank()) {
+                                    onViewParchiPhoto("${e.truckNumber} • $codedExpName", e.parchiPhotoBase64)
+                                }
+                            },
+                            onApprove = { onApproveExpense(e) },
+                            onReject = { onRejectExpense(e) },
+                            onDelete = { onDeleteExpense(e.id) }
+                        )
+                    }
+                    is AuditLedgerEntry.BhadaItem -> {
+                        val b = entry.bhada
+                        Card(
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "BHADA • ${b.truckNumber}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = semantic.profit,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(b.partyName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = "+${InrFormatter.format(b.amount)}",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = semantic.profit
+                                        )
+                                        IconButton(onClick = { onDeleteBhada(b.id) }) {
+                                            Icon(Icons.Filled.Delete, contentDescription = "Delete Bhada", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                                if (b.routeNote.isNotBlank()) {
+                                    Text(b.routeNote, style = MaterialTheme.typography.bodySmall)
+                                }
+                                val typeLabel = if (b.collectionType == CollectionTypes.NAGAD_CASH) "Nagad Cash" else "Bank/Billing"
+                                val ts = DateUtils.formatTimestamp(b.createdAt, b.dateMillis)
+                                Text(
+                                    text = "${DateUtils.formatDisplayDate(b.dateIso)} • $typeLabel • By ${b.collectedByName} (${b.collectedByRole}) • $ts",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    is AuditLedgerEntry.HandoverItem -> {
+                        val h = entry.handover
+                        Card(
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "CASH HANDOVER (${h.mode}) • ${h.truckNumber}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = semantic.fastag,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(h.staffName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            text = InrFormatter.format(h.amount),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = semantic.fastag
+                                        )
+                                        StatusBadge(status = h.status)
+                                    }
+                                }
+                                if (h.note.isNotBlank()) Text(h.note, style = MaterialTheme.typography.bodySmall)
+                                if (h.status == ApprovalStatus.REJECTED && h.rejectionReason.isNotBlank()) {
+                                    Text("Reason: ${h.rejectionReason}", style = MaterialTheme.typography.bodySmall, color = semantic.kharcha)
+                                }
+                                val reviewInfo = if (h.reviewedAtMillis > 0L) {
+                                    " • Reviewed by ${h.reviewedByName} (${DateUtils.formatMillis(h.reviewedAtMillis)})"
+                                } else ""
+                                Text(
+                                    text = "${DateUtils.formatDisplayDate(h.dateIso)} • Logged ${DateUtils.formatTimestamp(h.createdAt, h.dateMillis)}$reviewInfo",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    is AuditLedgerEntry.SupplierItem -> {
+                        val s = entry.entry
+                        LedgerSupplierCard(
+                            entry = s,
+                            onViewPhoto = {
+                                if (s.parchiPhotoBase64.isNotBlank()) {
+                                    onViewParchiPhoto("${s.supplierName} • ${s.itemTitle}", s.parchiPhotoBase64)
+                                }
+                            },
+                            onApprove = { onApproveSupplierEntry(s) },
+                            onEdit = { onEditSupplierEntry(s) },
+                            onReject = { onRejectSupplierEntry(s) },
+                            onDelete = { onDeleteSupplierEntry(s.id) }
+                        )
+                    }
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun FilterRowLabel(text: String) {
+    Text(text, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun LedgerExpenseCard(
+    expense: TruckExpense,
+    codedExpenseName: String,
+    onViewPhoto: () -> Unit,
+    onApprove: () -> Unit,
+    onReject: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val semantic = LocalTruckSemanticColors.current
+    val shownAmt = if (expense.status == ApprovalStatus.APPROVED) expense.approvedAmount else expense.amount
+
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "${expense.truckNumber} • $codedExpenseName",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (expense.status == ApprovalStatus.APPROVED) {
+                            Icon(Icons.Filled.Lock, contentDescription = "Locked", tint = semantic.profit, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                    Text(
+                        text = "${DateUtils.formatDisplayDate(expense.dateIso)} • By ${expense.submittedByName} (${expense.submittedByRole})",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = "-${InrFormatter.format(shownAmt)}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = semantic.kharcha
+                    )
+                    StatusBadge(status = expense.status)
+                }
+            }
+
+            if (expense.status == ApprovalStatus.APPROVED && expense.approvedAmount != expense.amount) {
+                Text(
+                    text = "Submitted: ${InrFormatter.format(expense.amount)} → Approved: ${InrFormatter.format(expense.approvedAmount)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = semantic.amberAccent
+                )
+            }
+            if (expense.note.isNotBlank()) {
+                Text(expense.note, style = MaterialTheme.typography.bodySmall)
+            }
+            if (expense.status == ApprovalStatus.REJECTED && expense.rejectionReason.isNotBlank()) {
+                Text("Reject Reason: ${expense.rejectionReason}", style = MaterialTheme.typography.bodySmall, color = semantic.kharcha)
+            }
+
+            val createdStr = DateUtils.formatTimestamp(expense.createdAt, expense.dateMillis)
+            val reviewStr = if (expense.reviewedAtMillis > 0L) {
+                " • ${expense.status} by ${expense.reviewedByName} (${DateUtils.formatMillis(expense.reviewedAtMillis)})"
+            } else ""
+            Text(
+                text = "Audit: $createdStr$reviewStr",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (expense.parchiPhotoBase64.isNotBlank()) {
+                        OutlinedButton(onClick = onViewPhoto, modifier = Modifier.height(38.dp), contentPadding = PaddingValues(horizontal = 10.dp)) {
+                            Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Parchi", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    if (expense.status == ApprovalStatus.PENDING) {
+                        Button(
+                            onClick = onApprove,
+                            colors = ButtonDefaults.buttonColors(containerColor = semantic.profit, contentColor = Color.White),
+                            modifier = Modifier.height(38.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp)
+                        ) { Text("Approve", style = MaterialTheme.typography.labelSmall) }
+                        OutlinedButton(
+                            onClick = onReject,
+                            border = BorderStroke(1.dp, semantic.kharcha),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.kharcha),
+                            modifier = Modifier.height(38.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp)
+                        ) { Text("Reject", style = MaterialTheme.typography.labelSmall) }
+                    }
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Filled.Delete, contentDescription = "Delete Expense", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LedgerSupplierCard(
+    entry: SupplierEntry,
+    onViewPhoto: () -> Unit,
+    onApprove: () -> Unit,
+    onEdit: () -> Unit,
+    onReject: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val semantic = LocalTruckSemanticColors.current
+    val typeLabel = if (entry.entryType == SupplierEntryTypes.PAYMENT) "SUPPLIER PAYMENT" else "SUPPLIER BILL"
+
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier.fillMaxWidth().testTag("ledger_supplier_card_${entry.id}")
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "$typeLabel • ${entry.truckNumber}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = semantic.profit,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = entry.itemTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${DateUtils.formatDisplayDate(entry.dateIso)} • Supplier: ${entry.supplierName}" +
+                            if (entry.billNumber.isNotBlank()) " • Bill #${entry.billNumber}" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = InrFormatter.format(entry.amount),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (entry.entryType == SupplierEntryTypes.PAYMENT) semantic.fastag else semantic.kharcha
+                    )
+                    StatusBadge(status = entry.status)
+                }
+            }
+
+            if (entry.ownerEdited) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = semantic.fastagContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Original: ${InrFormatter.format(entry.originalAmount)} → Owner Edited: ${InrFormatter.format(entry.amount)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = semantic.onFastagContainer
+                        )
+                        if (entry.ownerEditNote.isNotBlank()) {
+                            Text(
+                                text = "Edit Note: ${entry.ownerEditNote}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = semantic.onFastagContainer
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (entry.note.isNotBlank()) {
+                Text(entry.note, style = MaterialTheme.typography.bodySmall)
+            }
+
+            if (entry.status == SupplierEntryStatus.REJECTED && entry.rejectionReason.isNotBlank()) {
+                Text("Reject Reason: ${entry.rejectionReason}", style = MaterialTheme.typography.bodySmall, color = semantic.kharcha)
+            }
+
+            val createdStr = DateUtils.formatTimestamp(entry.createdAt, entry.dateMillis)
+            val reviewStr = if (entry.reviewedAtMillis > 0L) {
+                " • ${entry.status} by ${entry.reviewedByName} (${DateUtils.formatMillis(entry.reviewedAtMillis)})"
+            } else ""
+            Text(
+                text = "Audit: $createdStr$reviewStr",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (entry.parchiPhotoBase64.isNotBlank()) {
+                        OutlinedButton(onClick = onViewPhoto, modifier = Modifier.height(38.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
+                            Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Bill", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onEdit,
+                        border = BorderStroke(1.dp, semantic.fastag),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.fastag),
+                        modifier = Modifier.height(38.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp)
+                    ) {
+                        Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Edit", style = MaterialTheme.typography.labelSmall)
+                    }
+                    if (entry.status == SupplierEntryStatus.PENDING || entry.status == SupplierEntryStatus.EDITED) {
+                        Button(
+                            onClick = onApprove,
+                            colors = ButtonDefaults.buttonColors(containerColor = semantic.profit, contentColor = Color.White),
+                            modifier = Modifier.height(38.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp)
+                        ) { Text("Approve", style = MaterialTheme.typography.labelSmall) }
+                    }
+                    if (entry.status == SupplierEntryStatus.PENDING) {
+                        OutlinedButton(
+                            onClick = onReject,
+                            border = BorderStroke(1.dp, semantic.kharcha),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.kharcha),
+                            modifier = Modifier.height(38.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp)
+                        ) { Text("Reject", style = MaterialTheme.typography.labelSmall) }
+                    }
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Filled.Delete, contentDescription = "Delete Supplier Entry", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun StatusBadge(status: String) {
+    val semantic = LocalTruckSemanticColors.current
+    val strings = LocalAppStrings.current
+    val (bg, fg, label) = when (status) {
+        ApprovalStatus.APPROVED -> Triple(semantic.profitContainer, semantic.onProfitContainer, strings.approvedLabel)
+        SupplierEntryStatus.EDITED -> Triple(semantic.fastagContainer, semantic.onFastagContainer, strings.editedByOwnerLabel)
+        ApprovalStatus.REJECTED -> Triple(semantic.kharchaContainer, semantic.onKharchaContainer, strings.rejectedLabel)
+        else -> Triple(semantic.amberContainer, semantic.onAmberContainer, strings.pendingLabel)
+    }
+    Surface(shape = RoundedCornerShape(6.dp), color = bg) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = fg,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+    }
+}
+

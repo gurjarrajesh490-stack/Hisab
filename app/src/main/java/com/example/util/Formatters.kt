@@ -1,338 +1,629 @@
 package com.example.util
 
-import com.example.model.CategoryBreakdownRow
-import com.example.model.DashboardSummary
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import com.example.model.ApprovalStatus
+import com.example.model.AuditLedgerEntry
+import com.example.model.BhadaEntry
+import com.example.model.CashHandover
+import com.example.model.CollectionTypes
 import com.example.model.DateFilterMode
-import com.example.model.Expense
-import com.example.model.ExpenseCategory
-import com.example.model.Fleet
-import com.example.model.PartnerKeys
-import com.example.model.PartnerSettlementRow
-import com.example.model.SettlementTransfer
-import com.example.model.Trip
+import com.example.model.FleetSummary
+import com.example.model.OwnerWithdrawal
+import com.example.model.PartnerProfitBreakdown
+import com.example.model.PartnerRecord
+import com.example.model.SalaryTypes
+import com.example.model.StaffAccess
+import com.example.model.StaffCashSummary
+import com.example.model.StaffDesignations
+import com.example.model.SupplierEntry
+import com.example.model.SupplierEntryStatus
+import com.example.model.Truck
+import com.example.model.TruckExpense
+import com.example.model.TruckStats
+import com.example.model.UserRoles
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.text.DecimalFormat
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.roundToLong
 
 object InrFormatter {
-    /**
-     * Formats numbers using Indian numbering system: e.g., 125450 -> "₹1,25,450",
-     * -4500.5 -> "-₹4,500.50"
-     */
-    fun format(amount: Double, showDecimals: Boolean = false): String {
-        val negative = amount < -0.004
-        val absVal = abs(amount)
-        val rounded = if (showDecimals) {
-            (absVal * 100.0).roundToLong() / 100.0
-        } else {
-            absVal.roundToLong().toDouble()
+    fun format(amount: Double, includeSign: Boolean = false): String {
+        val rounded = amount.roundToLong()
+        val isNeg = rounded < 0L
+        val absVal = abs(rounded)
+        val formattedNumber = formatIndianLong(absVal)
+        return when {
+            isNeg -> "-₹$formattedNumber"
+            includeSign && rounded > 0L -> "+₹$formattedNumber"
+            else -> "₹$formattedNumber"
         }
-
-        val wholePart = rounded.toLong()
-        val fracPart = ((rounded - wholePart) * 100.0).roundToLong()
-        val formattedWhole = formatIndianInteger(wholePart)
-
-        val numberStr = if (showDecimals && fracPart > 0) {
-            "$formattedWhole.${fracPart.toString().padStart(2, '0')}"
-        } else if (showDecimals) {
-            "$formattedWhole.00"
-        } else {
-            formattedWhole
-        }
-        return if (negative) "-₹$numberStr" else "₹$numberStr"
     }
 
-    /** Formats ASCII-safe INR for PDFs when rupee glyph may vary across OEM PDF fonts */
-    fun formatPdf(amount: Double): String {
-        val negative = amount < -0.004
-        val wholePart = abs(amount).roundToLong()
-        val formattedWhole = formatIndianInteger(wholePart)
-        return if (negative) "-Rs. $formattedWhole" else "Rs. $formattedWhole"
-    }
-
-    private fun formatIndianInteger(number: Long): String {
-        val digits = number.toString()
-        if (digits.length <= 3) return digits
-        val lastThree = digits.substring(digits.length - 3)
-        val remaining = digits.substring(0, digits.length - 3)
+    fun formatIndianLong(value: Long): String {
+        val str = value.toString()
+        if (str.length <= 3) return str
+        val lastThree = str.takeLast(3)
+        val rest = str.dropLast(3)
         val sb = StringBuilder()
-        var rem = remaining
-        while (rem.length > 2) {
-            sb.insert(0, "," + rem.substring(rem.length - 2))
-            rem = rem.substring(0, rem.length - 2)
+        var i = rest.length
+        while (i > 0) {
+            val start = max(0, i - 2)
+            if (sb.isNotEmpty()) sb.insert(0, ",")
+            sb.insert(0, rest.substring(start, i))
+            i = start
         }
-        if (rem.isNotEmpty()) {
-            sb.insert(0, rem)
-        }
-        sb.append(",").append(lastThree)
-        return sb.toString()
+        return "$sb,$lastThree"
     }
 
-    fun formatDecimal(value: Double): String {
-        val df = DecimalFormat("#,##0.##")
-        return df.format(value)
+    fun formatPercent(pct: Double): String {
+        val df = DecimalFormat("#.##")
+        return "${df.format(pct)}%"
     }
 }
 
 object DateUtils {
-    private val isoFormat = ThreadLocal.withInitial {
-        SimpleDateFormat("yyyy-MM-dd", Locale.US)
-    }
-    private val displayDateFormat = ThreadLocal.withInitial {
-        SimpleDateFormat("dd MMM yyyy", Locale("en", "IN"))
-    }
-    private val shortDateTimeFormat = ThreadLocal.withInitial {
-        SimpleDateFormat("dd MMM, hh:mm a", Locale("en", "IN"))
-    }
-    private val monthYearFormat = ThreadLocal.withInitial {
-        SimpleDateFormat("MMMM yyyy", Locale("en", "IN"))
-    }
+    private val isoFormat: SimpleDateFormat
+        get() = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 
-    fun todayIso(): String = isoFormat.get()!!.format(Date())
+    private val displayDateFormat: SimpleDateFormat
+        get() = SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH)
 
-    fun millisToIso(millis: Long): String = isoFormat.get()!!.format(Date(millis))
+    private val displayDateTimeFormat: SimpleDateFormat
+        get() = SimpleDateFormat("dd MMM, hh:mm a", Locale.ENGLISH)
+
+    private val monthYearFormat: SimpleDateFormat
+        get() = SimpleDateFormat("MMMM yyyy", Locale.ENGLISH)
+
+    fun todayIso(): String = isoFormat.format(Date())
+
+    fun todayMillis(): Long = isoToMillis(todayIso())
+
+    fun millisToIso(millis: Long): String = isoFormat.format(Date(millis))
 
     fun isoToMillis(iso: String): Long {
         return try {
-            isoFormat.get()!!.parse(iso)?.time ?: System.currentTimeMillis()
+            isoFormat.parse(iso)?.time ?: System.currentTimeMillis()
         } catch (_: Exception) {
             System.currentTimeMillis()
         }
     }
 
-    fun formatIsoDisplay(iso: String): String {
+    fun formatDisplayDate(iso: String): String {
+        if (iso.isBlank()) return "--"
         return try {
-            val date = isoFormat.get()!!.parse(iso) ?: return iso
-            displayDateFormat.get()!!.format(date)
+            val date = isoFormat.parse(iso) ?: return iso
+            displayDateFormat.format(date)
         } catch (_: Exception) {
             iso
         }
     }
 
-    fun formatTimestamp(timestamp: Timestamp?, fallbackIso: String): String {
-        val date = timestamp?.toDate()
-        return if (date != null) {
-            shortDateTimeFormat.get()!!.format(date)
-        } else {
-            formatIsoDisplay(fallbackIso)
+    fun formatTimestamp(timestamp: Timestamp?, fallbackMillis: Long = 0L): String {
+        val millis = timestamp?.toDate()?.time ?: fallbackMillis
+        if (millis <= 0L) return ""
+        return displayDateTimeFormat.format(Date(millis))
+    }
+
+    fun formatMillis(millis: Long): String {
+        if (millis <= 0L) return ""
+        return displayDateTimeFormat.format(Date(millis))
+    }
+
+    /**
+     * Returns (startIso, endIso) inclusive. Null pair means All Time.
+     */
+    fun resolveRange(
+        mode: DateFilterMode,
+        customStartIso: String,
+        customEndIso: String
+    ): Pair<String?, String?> {
+        val cal = Calendar.getInstance()
+        return when (mode) {
+            DateFilterMode.ALL_TIME -> null to null
+            DateFilterMode.CURRENT_MONTH -> {
+                cal.set(Calendar.DAY_OF_MONTH, 1)
+                val start = isoFormat.format(cal.time)
+                cal.set(Calendar.DAY_OF_MONTH, cal.getActualMaximum(Calendar.DAY_OF_MONTH))
+                val end = isoFormat.format(cal.time)
+                start to end
+            }
+            DateFilterMode.LAST_MONTH -> {
+                cal.add(Calendar.MONTH, -1)
+                cal.set(Calendar.DAY_OF_MONTH, 1)
+                val start = isoFormat.format(cal.time)
+                cal.set(Calendar.DAY_OF_MONTH, cal.getActualMaximum(Calendar.DAY_OF_MONTH))
+                val end = isoFormat.format(cal.time)
+                start to end
+            }
+            DateFilterMode.CUSTOM_RANGE -> {
+                val s = customStartIso.ifBlank { todayIso() }
+                val e = customEndIso.ifBlank { todayIso() }
+                if (s <= e) s to e else e to s
+            }
         }
     }
 
-    fun currentMonthRange(): Pair<String, String> {
-        val cal = Calendar.getInstance()
-        cal.set(Calendar.DAY_OF_MONTH, 1)
-        val start = isoFormat.get()!!.format(cal.time)
-        cal.set(Calendar.DAY_OF_MONTH, cal.getActualMaximum(Calendar.DAY_OF_MONTH))
-        val end = isoFormat.get()!!.format(cal.time)
-        return start to end
+    fun inRange(dateIso: String, range: Pair<String?, String?>): Boolean {
+        val (start, end) = range
+        if (start == null || end == null) return true
+        if (dateIso.isBlank()) return false
+        return dateIso >= start && dateIso <= end
     }
 
-    fun lastMonthRange(): Pair<String, String> {
+    fun periodLabel(mode: DateFilterMode, customStartIso: String, customEndIso: String): String {
         val cal = Calendar.getInstance()
-        cal.add(Calendar.MONTH, -1)
-        cal.set(Calendar.DAY_OF_MONTH, 1)
-        val start = isoFormat.get()!!.format(cal.time)
-        cal.set(Calendar.DAY_OF_MONTH, cal.getActualMaximum(Calendar.DAY_OF_MONTH))
-        val end = isoFormat.get()!!.format(cal.time)
-        return start to end
-    }
-
-    fun periodLabel(mode: DateFilterMode, startIso: String, endIso: String): String {
         return when (mode) {
-            DateFilterMode.CURRENT_MONTH -> {
-                val cal = Calendar.getInstance()
-                "Is Mahine (${monthYearFormat.get()!!.format(cal.time)})"
-            }
+            DateFilterMode.ALL_TIME -> "All Time"
+            DateFilterMode.CURRENT_MONTH -> monthYearFormat.format(cal.time)
             DateFilterMode.LAST_MONTH -> {
-                val cal = Calendar.getInstance()
                 cal.add(Calendar.MONTH, -1)
-                "Pichhla Mahina (${monthYearFormat.get()!!.format(cal.time)})"
+                monthYearFormat.format(cal.time)
             }
             DateFilterMode.CUSTOM_RANGE -> {
-                "${formatIsoDisplay(startIso)} - ${formatIsoDisplay(endIso)}"
+                val (s, e) = resolveRange(mode, customStartIso, customEndIso)
+                "${formatDisplayDate(s.orEmpty())} - ${formatDisplayDate(e.orEmpty())}"
             }
         }
     }
 }
 
-object HisabCalculator {
+object ParchiPhotoHelper {
+    private const val MAX_BASE64_CHARS = 180_000
+    private const val MAX_DIMENSION_PX = 720
 
-    /**
-     * Computes full financial summary, FASTag wallet balance (all-time for selected vehicle(s)),
-     * Category-wise breakdown (including Diesel litres), and 3-Partner 1/3rd Equal Settlement.
-     */
-    fun calculate(
-        fleet: Fleet?,
-        allVehicleExpenses: List<Expense>,
-        filteredTrips: List<Trip>,
-        filteredExpenses: List<Expense>
-    ): DashboardSummary {
-        // 1. Gross Bhada, Cash Collected & Pending
-        val totalBhada = filteredTrips.sumOf { it.totalBhada }
-        val totalCollectedCash = filteredTrips.sumOf { it.cashCollectedSoFar() }
-        val totalPendingBhada = filteredTrips.sumOf {
-            if (it.paymentStatus == "Paid") 0.0 else it.balancePending
+    suspend fun compressUriToBase64(context: Context, uri: Uri): Result<String> =
+        withContext(Dispatchers.IO) {
+            try {
+                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, boundsOpts)
+                } ?: return@withContext Result.failure(IllegalStateException("Photo open nahi ho payi"))
+
+                var sampleSize = 1
+                val maxSide = max(boundsOpts.outWidth, boundsOpts.outHeight)
+                while (maxSide / sampleSize > MAX_DIMENSION_PX * 2) {
+                    sampleSize *= 2
+                }
+
+                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                val decoded = context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, decodeOpts)
+                } ?: return@withContext Result.failure(IllegalStateException("Photo read nahi ho payi"))
+
+                val scaled = scaleDownIfNeeded(decoded, MAX_DIMENSION_PX)
+                if (scaled !== decoded) decoded.recycle()
+
+                val qualities = listOf(68, 52, 40, 28, 20)
+                var encoded = ""
+                for (q in qualities) {
+                    val out = ByteArrayOutputStream()
+                    scaled.compress(Bitmap.CompressFormat.JPEG, q, out)
+                    val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                    if (b64.length <= MAX_BASE64_CHARS) {
+                        encoded = b64
+                        break
+                    }
+                }
+                if (encoded.isBlank()) {
+                    val tiny = scaleDownIfNeeded(scaled, 420)
+                    val out = ByteArrayOutputStream()
+                    tiny.compress(Bitmap.CompressFormat.JPEG, 25, out)
+                    encoded = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                    if (tiny !== scaled) tiny.recycle()
+                }
+                scaled.recycle()
+
+                if (encoded.length > MAX_BASE64_CHARS) {
+                    Result.failure(IllegalStateException("Parchi photo bahut badi hai, chhoti photo select karein"))
+                } else {
+                    Result.success(encoded)
+                }
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
         }
 
-        // 2. Total Kharcha (Cash outflow: excludes Toll Cut paid via FASTag Wallet so Recharge + Cut aren't double-counted)
-        val totalKharcha = filteredExpenses
-            .filter {
-                !(it.category == ExpenseCategory.TOLL_FASTAG_CUT.label &&
-                    it.paidBy == PartnerKeys.FASTAG_WALLET)
-            }
-            .sumOf { it.amount }
+    private fun scaleDownIfNeeded(bitmap: Bitmap, maxDim: Int): Bitmap {
+        val w = bitmap.width
+        val h = bitmap.height
+        val longest = max(w, h)
+        if (longest <= maxDim || longest <= 0) return bitmap
+        val ratio = maxDim.toFloat() / longest.toFloat()
+        val newW = (w * ratio).toInt().coerceAtLeast(1)
+        val newH = (h * ratio).toInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(bitmap, newW, newH, true)
+    }
 
-        val netProfit = totalBhada - totalKharcha
-        val perPartnerShare = netProfit / 3.0
+    fun decodeBase64ToImageBitmap(base64: String): ImageBitmap? {
+        if (base64.isBlank()) return null
+        return try {
+            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        } catch (_: Exception) {
+            null
+        }
+    }
+}
 
-        // 3. FASTag Wallet Balance (All-time for selected truck(s))
-        val allTimeRecharge = allVehicleExpenses
-            .filter { it.category == ExpenseCategory.FASTAG_RECHARGE.label }
-            .sumOf { it.amount }
-        val allTimeFastagCut = allVehicleExpenses
-            .filter {
-                it.category == ExpenseCategory.TOLL_FASTAG_CUT.label &&
-                    it.paidBy == PartnerKeys.FASTAG_WALLET
-            }
-            .sumOf { it.amount }
-        val fastagBalanceAllTime = allTimeRecharge - allTimeFastagCut
+object FleetCalculator {
 
-        val fastagRechargeInPeriod = filteredExpenses
-            .filter { it.category == ExpenseCategory.FASTAG_RECHARGE.label }
-            .sumOf { it.amount }
-        val fastagTollCutInPeriod = filteredExpenses
-            .filter {
-                it.category == ExpenseCategory.TOLL_FASTAG_CUT.label &&
-                    it.paidBy == PartnerKeys.FASTAG_WALLET
-            }
-            .sumOf { it.amount }
+    fun computeFleetSummary(
+        trucks: List<Truck>,
+        expenses: List<TruckExpense>,
+        bhadaEntries: List<BhadaEntry>,
+        handovers: List<CashHandover>,
+        staffList: List<StaffAccess>,
+        partners: List<PartnerRecord>,
+        withdrawals: List<OwnerWithdrawal>,
+        supplierEntries: List<SupplierEntry> = emptyList(),
+        dateRange: Pair<String?, String?> = null to null,
+        selectedTruckId: String? = null
+    ): FleetSummary {
+        val scopedTrucks = if (selectedTruckId.isNullOrBlank()) {
+            trucks
+        } else {
+            trucks.filter { it.id == selectedTruckId }
+        }
+        val scopedExpenses = if (selectedTruckId.isNullOrBlank()) {
+            expenses
+        } else {
+            expenses.filter { it.truckId == selectedTruckId }
+        }
+        val scopedBhada = if (selectedTruckId.isNullOrBlank()) {
+            bhadaEntries
+        } else {
+            bhadaEntries.filter { it.truckId == selectedTruckId }
+        }
+        val scopedHandovers = if (selectedTruckId.isNullOrBlank()) {
+            handovers
+        } else {
+            handovers.filter { it.truckId == selectedTruckId }
+        }
+        val scopedSuppliers = if (selectedTruckId.isNullOrBlank()) {
+            supplierEntries
+        } else {
+            supplierEntries.filter { it.truckId == selectedTruckId }
+        }
 
-        // 4. Truck Bank Account & Driver Cash tracking
-        val bankCollected = filteredTrips
-            .filter { it.receivedBy == PartnerKeys.TRUCK_BANK }
-            .sumOf { it.cashCollectedSoFar() }
-        val bankPaid = filteredExpenses
-            .filter { it.paidBy == PartnerKeys.TRUCK_BANK }
-            .sumOf { it.amount }
-        val truckBankNet = bankCollected - bankPaid
+        val periodExpenses = scopedExpenses.filter { DateUtils.inRange(it.dateIso, dateRange) }
+        val periodBhada = scopedBhada.filter { DateUtils.inRange(it.dateIso, dateRange) }
+        val periodHandovers = scopedHandovers.filter { DateUtils.inRange(it.dateIso, dateRange) }
+        val periodWithdrawals = withdrawals.filter { DateUtils.inRange(it.dateIso, dateRange) }
 
-        val driverCashPaid = filteredExpenses
-            .filter { it.paidBy == PartnerKeys.DRIVER_CASH }
-            .sumOf { it.amount }
+        val truckStats = scopedTrucks.map { truck ->
+            val tBhada = periodBhada.filter { it.truckId == truck.id }.sumOf { it.amount }
+            val tExpList = periodExpenses.filter { it.truckId == truck.id }
+            val tApproved = tExpList.filter { it.status == ApprovalStatus.APPROVED }
+                .sumOf { it.effectiveApprovedAmount() }
+            val tPendingList = tExpList.filter { it.status == ApprovalStatus.PENDING }
+            TruckStats(
+                truck = truck,
+                totalBhada = tBhada,
+                totalApprovedExpenses = tApproved,
+                pendingExpenseCount = tPendingList.size,
+                pendingExpenseAmount = tPendingList.sumOf { it.amount },
+                netProfit = tBhada - tApproved
+            )
+        }
 
-        // 5. Partner-wise 1/3rd Equal Settlement
-        // Each partner's actual pocket position = cash collected - pocket expenses paid.
-        // Settling every partner to the mean partner cash position equalizes all 3 partners' 1/3rd share fairly!
-        val partnerNetList = PartnerKeys.PARTNER_ONLY.map { key ->
-            val collected = filteredTrips
-                .filter { it.receivedBy == key }
-                .sumOf { it.cashCollectedSoFar() }
-            val paid = filteredExpenses
-                .filter { it.paidBy == key }
+        val totalBhada = periodBhada.sumOf { it.amount }
+        val totalApprovedExpenses = periodExpenses
+            .filter { it.status == ApprovalStatus.APPROVED }
+            .sumOf { it.effectiveApprovedAmount() }
+
+        val pendingExpenseList = scopedExpenses.filter { it.status == ApprovalStatus.PENDING }
+        val pendingHandoverList = scopedHandovers.filter { it.status == ApprovalStatus.PENDING }
+        val pendingSupplierList = scopedSuppliers.filter { it.status == SupplierEntryStatus.PENDING }
+
+        // Staff Cash-in-Hand is always lifetime / running balance across scoped records
+        val staffSummaries = computeStaffCashSummaries(
+            staffList = staffList,
+            bhadaEntries = scopedBhada,
+            expenses = scopedExpenses,
+            handovers = scopedHandovers
+        )
+
+        val totalCashReceivedByOwner = periodHandovers
+            .filter { it.status == ApprovalStatus.APPROVED }
+            .sumOf { it.amount } +
+            periodBhada
+                .filter { it.collectedByRole == UserRoles.OWNER }
                 .sumOf { it.amount }
-            Triple(key, collected, paid)
+
+        val totalStaffCashInHand = staffSummaries.sumOf { it.cashInHand }
+        val totalOwnerNikasi = periodWithdrawals.sumOf { it.amount }
+
+        val scopedPartners = if (selectedTruckId.isNullOrBlank()) {
+            partners
+        } else {
+            partners.filter { it.linkedTruckId.isBlank() || it.linkedTruckId == selectedTruckId }
         }
 
-        val totalPartnerNetCash = partnerNetList.sumOf { (_, collected, paid) -> collected - paid }
-        val equalPartnerCashShare = totalPartnerNetCash / 3.0
-
-        val partnerRows = partnerNetList.map { (key, collected, paid) ->
-            val netHeld = collected - paid
-            val delta = netHeld - equalPartnerCashShare
-            PartnerSettlementRow(
-                partnerKey = key,
-                displayName = fleet?.displayNameForKey(key) ?: key,
-                collectedBhada = collected,
-                paidKharcha = paid,
-                netCashHeld = netHeld,
-                equalShare = equalPartnerCashShare,
-                settlementDelta = delta
+        val partnerBreakdowns = scopedPartners.map { partner ->
+            val isFleetWide = partner.linkedTruckId.isBlank()
+            val scopeBhada = if (isFleetWide || !selectedTruckId.isNullOrBlank()) {
+                totalBhada
+            } else {
+                periodBhada.filter { it.truckId == partner.linkedTruckId }.sumOf { it.amount }
+            }
+            val scopeApprovedExp = if (isFleetWide || !selectedTruckId.isNullOrBlank()) {
+                totalApprovedExpenses
+            } else {
+                periodExpenses
+                    .filter { it.truckId == partner.linkedTruckId && it.status == ApprovalStatus.APPROVED }
+                    .sumOf { it.effectiveApprovedAmount() }
+            }
+            val scopeNet = scopeBhada - scopeApprovedExp
+            PartnerProfitBreakdown(
+                partner = partner,
+                scopeBhada = scopeBhada,
+                scopeApprovedExpenses = scopeApprovedExp,
+                scopeNetProfit = scopeNet,
+                partnerProfitShare = scopeNet * (partner.sharePercent / 100.0)
             )
         }
 
-        val transfers = computeMinimalTransfers(partnerRows)
-
-        // 6. Category-wise Expense Breakdown (all non-zero categories sorted highest first)
-        val totalCategoryDisplaySum = filteredExpenses.sumOf { it.amount }.coerceAtLeast(1.0)
-        val categoryBreakdown = ExpenseCategory.entries.mapNotNull { cat ->
-            val rows = filteredExpenses.filter { it.category == cat.label }
-            if (rows.isEmpty()) return@mapNotNull null
-            val sum = rows.sumOf { it.amount }
-            val litres = rows.sumOf { it.litres ?: 0.0 }
-            val walletOnly = cat == ExpenseCategory.TOLL_FASTAG_CUT &&
-                rows.all { it.paidBy == PartnerKeys.FASTAG_WALLET }
-            CategoryBreakdownRow(
-                category = cat,
-                totalAmount = sum,
-                count = rows.size,
-                totalLitres = litres,
-                includesWalletOnly = walletOnly,
-                percentageOfTotal = (sum / totalCategoryDisplaySum).toFloat().coerceIn(0f, 1f)
-            )
-        }.sortedByDescending { it.totalAmount }
-
-        return DashboardSummary(
-            tripCount = filteredTrips.size,
-            expenseCount = filteredExpenses.size,
+        return FleetSummary(
             totalBhada = totalBhada,
-            totalCollectedCash = totalCollectedCash,
-            totalPendingBhada = totalPendingBhada,
-            totalKharcha = totalKharcha,
-            netProfit = netProfit,
-            perPartnerShare = perPartnerShare,
-            fastagBalanceAllTime = fastagBalanceAllTime,
-            fastagRechargeInPeriod = fastagRechargeInPeriod,
-            fastagTollCutInPeriod = fastagTollCutInPeriod,
-            truckBankNet = truckBankNet,
-            driverCashPaid = driverCashPaid,
-            partnerRows = partnerRows,
-            transfers = transfers,
-            categoryBreakdown = categoryBreakdown
+            totalApprovedExpenses = totalApprovedExpenses,
+            pendingExpenseCount = pendingExpenseList.size,
+            pendingExpenseAmount = pendingExpenseList.sumOf { it.amount },
+            pendingHandoverCount = pendingHandoverList.size,
+            pendingHandoverAmount = pendingHandoverList.sumOf { it.amount },
+            pendingSupplierCount = pendingSupplierList.size,
+            pendingSupplierAmount = pendingSupplierList.sumOf { it.amount },
+            netOperatingProfit = totalBhada - totalApprovedExpenses,
+            totalCashReceivedByOwner = totalCashReceivedByOwner,
+            totalStaffCashInHand = totalStaffCashInHand,
+            totalOwnerNikasi = totalOwnerNikasi,
+            truckStats = truckStats,
+            staffCashSummaries = staffSummaries,
+            partnerBreakdowns = partnerBreakdowns
         )
     }
 
-    private fun computeMinimalTransfers(rows: List<PartnerSettlementRow>): List<SettlementTransfer> {
-        data class Balance(val key: String, val name: String, var amount: Double)
-
-        val givers = rows.filter { it.settlementDelta > 1.0 }
-            .map { Balance(it.partnerKey, it.displayName, it.settlementDelta) }
-            .sortedByDescending { it.amount }
-            .toMutableList()
-
-        val receivers = rows.filter { it.settlementDelta < -1.0 }
-            .map { Balance(it.partnerKey, it.displayName, abs(it.settlementDelta)) }
-            .sortedByDescending { it.amount }
-            .toMutableList()
-
-        val transfers = mutableListOf<SettlementTransfer>()
-        var gIdx = 0
-        var rIdx = 0
-
-        while (gIdx < givers.size && rIdx < receivers.size) {
-            val giver = givers[gIdx]
-            val receiver = receivers[rIdx]
-            val settled = minOf(giver.amount, receiver.amount)
-            if (settled >= 1.0) {
-                transfers.add(
-                    SettlementTransfer(
-                        fromPartnerKey = giver.key,
-                        fromName = giver.name,
-                        toPartnerKey = receiver.key,
-                        toName = receiver.name,
-                        amount = settled
-                    )
-                )
-            }
-            giver.amount -= settled
-            receiver.amount -= settled
-            if (giver.amount < 1.0) gIdx++
-            if (receiver.amount < 1.0) rIdx++
+    fun computeStaffCashSummaries(
+        staffList: List<StaffAccess>,
+        bhadaEntries: List<BhadaEntry>,
+        expenses: List<TruckExpense>,
+        handovers: List<CashHandover>
+    ): List<StaffCashSummary> {
+        val knownEmails = linkedMapOf<String, StaffAccess>()
+        staffList.forEach { st ->
+            knownEmails[st.email.lowercase()] = st
         }
-        return transfers
+        // Include any staff email present in historical transactions even if removed
+        bhadaEntries.filter { it.collectedByRole == UserRoles.STAFF && it.collectedByEmail.isNotBlank() }
+            .forEach { b ->
+                val e = b.collectedByEmail.lowercase()
+                if (!knownEmails.containsKey(e)) {
+                    knownEmails[e] = StaffAccess(email = e, staffName = b.collectedByName, designation = StaffDesignations.DRIVER)
+                }
+            }
+        expenses.filter { it.submittedByRole == UserRoles.STAFF && it.submittedByEmail.isNotBlank() }
+            .forEach { ex ->
+                val e = ex.submittedByEmail.lowercase()
+                if (!knownEmails.containsKey(e)) {
+                    knownEmails[e] = StaffAccess(email = e, staffName = ex.submittedByName, designation = StaffDesignations.DRIVER)
+                }
+            }
+        handovers.filter { it.staffEmail.isNotBlank() }
+            .forEach { h ->
+                val e = h.staffEmail.lowercase()
+                if (!knownEmails.containsKey(e)) {
+                    knownEmails[e] = StaffAccess(email = e, staffName = h.staffName, designation = StaffDesignations.DRIVER)
+                }
+            }
+
+        return knownEmails.values.map { staff ->
+            val email = staff.email.lowercase()
+            val staffTripEntries = bhadaEntries.filter { b ->
+                b.driverEmail.equals(email, ignoreCase = true) ||
+                    (b.driverEmail.isBlank() && b.collectedByEmail.equals(email, ignoreCase = true))
+            }
+            val tripCount = staffTripEntries.size
+            val totalBhadaHandled = staffTripEntries.sumOf { it.amount }
+            val nagadCollected = bhadaEntries
+                .filter {
+                    it.collectedByRole == UserRoles.STAFF &&
+                        it.collectedByEmail.equals(email, ignoreCase = true) &&
+                        it.collectionType == CollectionTypes.NAGAD_CASH
+                }
+                .sumOf { it.amount }
+
+            val staffExpenses = expenses.filter {
+                it.submittedByRole == UserRoles.STAFF &&
+                    it.submittedByEmail.equals(email, ignoreCase = true)
+            }
+            val approvedExpPaid = staffExpenses
+                .filter { it.status == ApprovalStatus.APPROVED }
+                .sumOf { it.effectiveApprovedAmount() }
+            val pendingExpAmt = staffExpenses
+                .filter { it.status == ApprovalStatus.PENDING }
+                .sumOf { it.amount }
+
+            val staffHandovers = handovers.filter { it.staffEmail.equals(email, ignoreCase = true) }
+            val approvedHandover = staffHandovers
+                .filter { it.status == ApprovalStatus.APPROVED }
+                .sumOf { it.amount }
+            val pendingHandover = staffHandovers
+                .filter { it.status == ApprovalStatus.PENDING }
+                .sumOf { it.amount }
+
+            val commissionAmount = totalBhadaHandled * (staff.commissionPercent.coerceIn(0.0, 100.0) / 100.0)
+            val routeKharchaEarned = when (staff.salaryType) {
+                SalaryTypes.PER_TRIP -> staffTripEntries.sumOf { trip ->
+                    if (trip.driverKharchaAmount > 0.0) trip.driverKharchaAmount else staff.baseSalaryAmount
+                }
+                else -> staffTripEntries.sumOf { trip ->
+                    if (trip.driverKharchaAmount > 0.0) trip.driverKharchaAmount else staff.defaultRouteKharcha
+                }
+            }
+            val estimatedSalary = when (staff.salaryType) {
+                SalaryTypes.PER_TRIP -> routeKharchaEarned + commissionAmount
+                SalaryTypes.COMMISSION -> commissionAmount + staff.baseSalaryAmount + routeKharchaEarned
+                else -> staff.baseSalaryAmount + commissionAmount + routeKharchaEarned
+            }
+
+            StaffCashSummary(
+                staffEmail = email,
+                staffName = staff.staffName.ifBlank { email.substringBefore("@") },
+                designation = staff.designation,
+                status = staff.status,
+                salaryType = staff.salaryType,
+                baseSalaryAmount = staff.baseSalaryAmount,
+                commissionPercent = staff.commissionPercent,
+                defaultRouteKharcha = staff.defaultRouteKharcha,
+                salaryNote = staff.salaryNote,
+                tripCount = tripCount,
+                totalBhadaHandled = totalBhadaHandled,
+                commissionEarned = commissionAmount,
+                routeKharchaEarned = routeKharchaEarned,
+                estimatedSalaryEarned = estimatedSalary,
+                nagadBhadaCollected = nagadCollected,
+                approvedExpensesPaid = approvedExpPaid,
+                pendingExpensesAmount = pendingExpAmt,
+                approvedHandoverGiven = approvedHandover,
+                pendingHandoverAmount = pendingHandover,
+                cashInHand = nagadCollected - approvedExpPaid - approvedHandover
+            )
+        }
+    }
+
+    fun computeSingleStaffCashSummary(
+        staffAccess: StaffAccess,
+        fallbackEmail: String,
+        fallbackName: String,
+        bhadaEntries: List<BhadaEntry>,
+        expenses: List<TruckExpense>,
+        handovers: List<CashHandover>
+    ): StaffCashSummary {
+        val normalizedEmail = staffAccess.email.ifBlank { fallbackEmail }.lowercase()
+        val normalizedName = staffAccess.staffName.ifBlank { fallbackName }
+        val resolvedStaff = staffAccess.copy(email = normalizedEmail, staffName = normalizedName)
+        val list = computeStaffCashSummaries(
+            staffList = listOf(resolvedStaff),
+            bhadaEntries = bhadaEntries,
+            expenses = expenses,
+            handovers = handovers
+        )
+        return list.firstOrNull { it.staffEmail.equals(normalizedEmail, ignoreCase = true) }
+            ?: StaffCashSummary(
+                staffEmail = normalizedEmail,
+                staffName = normalizedName,
+                designation = staffAccess.designation,
+                status = staffAccess.status,
+                salaryType = staffAccess.salaryType,
+                baseSalaryAmount = staffAccess.baseSalaryAmount,
+                commissionPercent = staffAccess.commissionPercent,
+                defaultRouteKharcha = staffAccess.defaultRouteKharcha,
+                salaryNote = staffAccess.salaryNote,
+                nagadBhadaCollected = 0.0,
+                approvedExpensesPaid = 0.0,
+                pendingExpensesAmount = 0.0,
+                approvedHandoverGiven = 0.0,
+                pendingHandoverAmount = 0.0,
+                cashInHand = 0.0
+            )
+    }
+
+    fun filterAuditLedger(
+        expenses: List<TruckExpense>,
+        bhadaEntries: List<BhadaEntry>,
+        handovers: List<CashHandover>,
+        supplierEntries: List<SupplierEntry> = emptyList(),
+        selectedTruckId: String?,
+        selectedStaffEmail: String?,
+        selectedPartner: PartnerRecord?,
+        selectedExpenseItem: String?,
+        selectedStatus: String?, // null or "ALL", else PENDING/APPROVED/EDITED/REJECTED
+        dateRange: Pair<String?, String?>
+    ): List<AuditLedgerEntry> {
+        val effectiveTruckId = when {
+            !selectedTruckId.isNullOrBlank() -> selectedTruckId
+            selectedPartner != null && selectedPartner.linkedTruckId.isNotBlank() -> selectedPartner.linkedTruckId
+            else -> null
+        }
+
+        val items = mutableListOf<AuditLedgerEntry>()
+
+        // Expenses
+        expenses.forEach { exp ->
+            if (!DateUtils.inRange(exp.dateIso, dateRange)) return@forEach
+            if (effectiveTruckId != null && exp.truckId != effectiveTruckId) return@forEach
+            if (!selectedStaffEmail.isNullOrBlank() &&
+                !exp.submittedByEmail.equals(selectedStaffEmail, ignoreCase = true)
+            ) return@forEach
+            if (!selectedExpenseItem.isNullOrBlank() &&
+                !exp.expenseName.equals(selectedExpenseItem, ignoreCase = true)
+            ) return@forEach
+            if (!selectedStatus.isNullOrBlank() && selectedStatus != "ALL" && exp.status != selectedStatus) {
+                return@forEach
+            }
+            items.add(AuditLedgerEntry.ExpenseEntry(exp))
+        }
+
+        // If filtering by specific expense item, skip bhada, handovers & supplier entries
+        if (selectedExpenseItem.isNullOrBlank()) {
+            // Bhada entries are always treated as APPROVED/active entries
+            if (selectedStatus.isNullOrBlank() || selectedStatus == "ALL" || selectedStatus == ApprovalStatus.APPROVED) {
+                bhadaEntries.forEach { bhada ->
+                    if (!DateUtils.inRange(bhada.dateIso, dateRange)) return@forEach
+                    if (effectiveTruckId != null && bhada.truckId != effectiveTruckId) return@forEach
+                    if (!selectedStaffEmail.isNullOrBlank() &&
+                        !bhada.collectedByEmail.equals(selectedStaffEmail, ignoreCase = true)
+                    ) return@forEach
+                    items.add(AuditLedgerEntry.BhadaItem(bhada))
+                }
+            }
+
+            // Cash Handovers
+            handovers.forEach { handover ->
+                if (!DateUtils.inRange(handover.dateIso, dateRange)) return@forEach
+                if (effectiveTruckId != null && handover.truckId.isNotBlank() && handover.truckId != effectiveTruckId) {
+                    return@forEach
+                }
+                if (!selectedStaffEmail.isNullOrBlank() &&
+                    !handover.staffEmail.equals(selectedStaffEmail, ignoreCase = true)
+                ) return@forEach
+                if (!selectedStatus.isNullOrBlank() && selectedStatus != "ALL" && handover.status != selectedStatus) {
+                    return@forEach
+                }
+                items.add(AuditLedgerEntry.HandoverItem(handover))
+            }
+
+            // Supplier Hisab Entries (skip when filtering by a specific Staff email)
+            if (selectedStaffEmail.isNullOrBlank()) {
+                supplierEntries.forEach { se ->
+                    if (!DateUtils.inRange(se.dateIso, dateRange)) return@forEach
+                    if (effectiveTruckId != null && se.truckId.isNotBlank() && se.truckId != effectiveTruckId) {
+                        return@forEach
+                    }
+                    if (!selectedStatus.isNullOrBlank() && selectedStatus != "ALL" && se.status != selectedStatus) {
+                        return@forEach
+                    }
+                    items.add(AuditLedgerEntry.SupplierItem(se))
+                }
+            }
+        }
+
+        return items.sortedWith(
+            compareByDescending<AuditLedgerEntry> { it.dateIso }
+                .thenByDescending { it.sortMillis }
+        )
     }
 }

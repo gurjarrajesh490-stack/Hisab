@@ -56,16 +56,20 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.GoogleAuthHelper
+import com.example.ui.components.LanguageSwitcherPill
 import com.example.ui.theme.LocalTruckSemanticColors
+import com.example.util.LocalAppStrings
 
 @Composable
 fun AuthScreen(
+    onOpenLanguagePicker: () -> Unit,
     onAuthSuccess: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val semantic = LocalTruckSemanticColors.current
+    val strings = LocalAppStrings.current
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -101,37 +105,48 @@ fun AuthScreen(
                 .padding(horizontal = 20.dp, vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Brand Header
+            // Brand Header + Language Switcher
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = semantic.amberAccent
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.LocalShipping,
-                        contentDescription = "Truck Hisab Logo",
-                        tint = Color.White,
-                        modifier = Modifier
-                            .padding(10.dp)
-                            .size(28.dp)
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = semantic.amberAccent
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.LocalShipping,
+                            contentDescription = "Truck Hisab Logo",
+                            tint = Color.White,
+                            modifier = Modifier
+                                .padding(10.dp)
+                                .size(28.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = strings.appTitle,
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "Truck Fleet Expense, Billing & Cash Handover",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
+                    }
                 }
-                Spacer(Modifier.width(12.dp))
-                Column {
-                    Text(
-                        text = "Truck Hisab",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = Color.White
-                    )
-                    Text(
-                        text = "3-Partner Commercial Fleet Ledger",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.8f)
-                    )
-                }
+                Spacer(Modifier.width(8.dp))
+                LanguageSwitcherPill(
+                    onClick = onOpenLanguagePicker,
+                    onDarkBackground = true
+                )
             }
 
             Spacer(Modifier.height(16.dp))
@@ -154,7 +169,7 @@ fun AuthScreen(
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
-                                    colors = listOf(Color.Transparent, semantic.heroStart.copy(alpha = 0.84f))
+                                    colors = listOf(Color.Transparent, semantic.heroStart.copy(alpha = 0.86f))
                                 )
                             )
                     )
@@ -164,12 +179,12 @@ fun AuthScreen(
                             .padding(16.dp)
                     ) {
                         Text(
-                            text = "100% Partner Transparency",
+                            text = "Owner & Staff Control",
                             style = MaterialTheme.typography.titleLarge,
                             color = Color.White
                         )
                         Text(
-                            text = "Bhada, Diesel, FASTag aur 1/3rd Profit Settlement — sabhi partners ke phone par live.",
+                            text = "Gaadi ka Bhada, Parchi photo kharcha approval, Nagad Cash-in-Hand aur Owner verification — sab ek jagah.",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.92f)
                         )
@@ -246,7 +261,7 @@ fun AuthScreen(
                             )
                             Spacer(Modifier.width(10.dp))
                             Text(
-                                text = "Logging in...",
+                                text = strings.loggingIn,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
@@ -267,7 +282,7 @@ fun AuthScreen(
                             }
                             Spacer(Modifier.width(12.dp))
                             Text(
-                                text = "Login with Google",
+                                text = strings.loginWithGoogle,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
@@ -275,7 +290,7 @@ fun AuthScreen(
                     }
 
                     Text(
-                        text = "Login ke baad naya fleet banayein ya apne Partner ka Invite Code daal kar live sync shuru karein.",
+                        text = "3-Role Login: Owner apna Transport setup karein; Staff (Driver/Munim) aur Supplier apne Owner-approved Email ID se login karein.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -285,20 +300,20 @@ fun AuthScreen(
                     FeatureHighlightRow(
                         icon = Icons.Filled.Groups,
                         tint = semantic.amberAccent,
-                        title = "3-Partner Equal (1/3rd) Settlement",
-                        subtitle = "Kis partner ne kitna bhada liya aur kitna kharcha diya — exact hisab automatic."
+                        title = "Owner, Staff & Supplier Login",
+                        subtitle = "Staff aur Supplier dono ko Email ID se Approve, Reject ya Block kabhi bhi karein."
                     )
                     FeatureHighlightRow(
                         icon = Icons.Filled.AccountBalanceWallet,
                         tint = semantic.fastag,
-                        title = "FASTag Wallet & 12 Transport Categories",
-                        subtitle = "Diesel litres, Toll cut, Driver bhatta, RTO, Repair, EMI — sab alag-alag track karein."
+                        title = "Supplier Hisab: Approve, Edit & Reject",
+                        subtitle = "Supplier apna hisab daalein — Owner Approve, Reject ya Edit karein, aur Supplier ko live status dikhe."
                     )
                     FeatureHighlightRow(
                         icon = Icons.Filled.PictureAsPdf,
                         tint = semantic.profit,
-                        title = "Monthly A4 PDF & WhatsApp Share",
-                        subtitle = "Ek tap mein monthly report banayein aur WhatsApp par partners ko bhejein."
+                        title = "Parchi Photo, Partners & Audit PDF",
+                        subtitle = "Bill/Parchi photo approval, Partner share hisab aur Owner Nikasi alag ledger mein."
                     )
                 }
             }

@@ -1,571 +1,1221 @@
 package com.example.viewmodel
 
+import android.content.Context
+import android.net.Uri
 import android.util.Log
-import com.example.data.TruckHisabRepository
-import com.example.model.BottomTab
-import com.example.model.DashboardSummary
-import com.example.model.DateFilterMode
-import com.example.model.Expense
-import com.example.model.ExpenseCategory
-import com.example.model.Fleet
-import com.example.model.LedgerItem
-import com.example.model.LedgerTypeFilter
-import com.example.model.Trip
-import com.example.model.UiState
-import com.example.model.Vehicle
-import com.example.util.DateUtils
-import com.example.util.HisabCalculator
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.ai.AiParchiScannerService
+import com.example.ai.ScannedExpenseDraft
+import com.example.data.InitialPartnerDraft
+import com.example.data.InitialStaffDraft
+import com.example.data.TruckHisabRepository
+import com.example.model.AccessStatus
+import com.example.model.ApprovalStatus
+import com.example.model.AuditLedgerEntry
+import com.example.model.BhadaEntry
+import com.example.model.CashHandover
+import com.example.model.DateFilterMode
+import com.example.model.DefaultExpenseItems
+import com.example.model.FleetSummary
+import com.example.model.FleetWorkspace
+import com.example.model.OwnerWithdrawal
+import com.example.model.PartnerRecord
+import com.example.model.SalaryTypes
+import com.example.model.SessionResolution
+import com.example.model.StaffAccess
+import com.example.model.StaffCashSummary
+import com.example.model.SupplierAccess
+import com.example.model.SupplierEntry
+import com.example.model.SupplierRoutePreset
+import com.example.model.Truck
+import com.example.model.TruckExpense
+import com.example.model.UserRoles
+import com.example.pdf.MonthlyPdfGenerator
+import com.example.ui.components.AiScanUiState
+import com.example.util.DateUtils
+import com.example.util.FleetCalculator
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-data class TruckHisabUiData(
-    val fleet: Fleet? = null,
-    val vehicles: List<Vehicle> = emptyList(),
-    val selectedVehicleId: String? = null, // null => All Trucks (defaults to first truck when available)
-    val dateFilterMode: DateFilterMode = DateFilterMode.CURRENT_MONTH,
-    val customStartIso: String = DateUtils.currentMonthRange().first,
-    val customEndIso: String = DateUtils.currentMonthRange().second,
-    val periodLabel: String = DateUtils.periodLabel(
-        DateFilterMode.CURRENT_MONTH,
-        DateUtils.currentMonthRange().first,
-        DateUtils.currentMonthRange().second
-    ),
-    val filteredTrips: List<Trip> = emptyList(),
-    val filteredExpenses: List<Expense> = emptyList(),
-    val summary: DashboardSummary = DashboardSummary(),
-    val ledgerItems: List<LedgerItem> = emptyList(),
-    val ledgerTypeFilter: LedgerTypeFilter = LedgerTypeFilter.ALL,
-    val ledgerCategoryFilter: String? = null,
-    val ledgerPartnerFilter: String? = null,
-    val currentPartnerName: String = "Partner 1",
-    val currentPartnerSlot: String = "Partner 1"
+data class AuditFilterState(
+    val selectedTruckId: String? = null,
+    val selectedStaffEmail: String? = null,
+    val selectedPartnerId: String? = null,
+    val selectedExpenseItem: String? = null,
+    val selectedStatus: String = "ALL",
+    val dateFilterMode: DateFilterMode = DateFilterMode.ALL_TIME,
+    val customStartIso: String = DateUtils.todayIso(),
+    val customEndIso: String = DateUtils.todayIso()
 )
 
-data class FilterState(
-    val selectedVehicleId: String? = null,
-    val userClearedVehicleSelection: Boolean = false,
-    val dateFilterMode: DateFilterMode = DateFilterMode.CURRENT_MONTH,
-    val customStartIso: String = DateUtils.currentMonthRange().first,
-    val customEndIso: String = DateUtils.currentMonthRange().second,
-    val ledgerTypeFilter: LedgerTypeFilter = LedgerTypeFilter.ALL,
-    val ledgerCategoryFilter: String? = null,
-    val ledgerPartnerFilter: String? = null
-)
-
-@OptIn(ExperimentalCoroutinesApi::class)
 class TruckHisabViewModel(
-    private val repository: TruckHisabRepository,
-    val currentUserId: String,
-    private val userDisplayName: String,
-    private val userEmail: String
+    private val repository: TruckHisabRepository
 ) : ViewModel() {
 
-    private val _activeFleetId = MutableStateFlow<String?>(null)
-    private val _initError = MutableStateFlow<String?>(null)
+    private val auth = Firebase.auth
 
-    private val _activeTab = MutableStateFlow(BottomTab.DASHBOARD)
-    val activeTab: StateFlow<BottomTab> = _activeTab.asStateFlow()
+    val currentUid: String get() = auth.currentUser?.uid.orEmpty()
+    val currentEmail: String get() = auth.currentUser?.email?.trim()?.lowercase().orEmpty()
+    val currentDisplayName: String
+        get() = auth.currentUser?.displayName?.takeIf { it.isNotBlank() }
+            ?: currentEmail.substringBefore("@").ifBlank { "User" }
 
-    private val _editingTrip = MutableStateFlow<Trip?>(null)
-    val editingTrip: StateFlow<Trip?> = _editingTrip.asStateFlow()
+    private val _session = MutableStateFlow<SessionResolution>(SessionResolution.Loading)
+    val session: StateFlow<SessionResolution> = _session.asStateFlow()
 
-    private val _editingExpense = MutableStateFlow<Expense?>(null)
-    val editingExpense: StateFlow<Expense?> = _editingExpense.asStateFlow()
+    private val _workspace = MutableStateFlow<FleetWorkspace?>(null)
+    val workspace: StateFlow<FleetWorkspace?> = _workspace.asStateFlow()
 
-    private val _prefillExpenseCategory = MutableStateFlow<ExpenseCategory?>(null)
-    val prefillExpenseCategory: StateFlow<ExpenseCategory?> = _prefillExpenseCategory.asStateFlow()
+    private val _trucks = MutableStateFlow<List<Truck>>(emptyList())
+    val trucks: StateFlow<List<Truck>> = _trucks.asStateFlow()
 
-    private val _isSaving = MutableStateFlow(false)
-    val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
+    private val _expenses = MutableStateFlow<List<TruckExpense>>(emptyList())
+    val expenses: StateFlow<List<TruckExpense>> = _expenses.asStateFlow()
 
-    private val _snackbarMessage = MutableStateFlow<String?>(null)
-    val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
+    private val _bhadaEntries = MutableStateFlow<List<BhadaEntry>>(emptyList())
+    val bhadaEntries: StateFlow<List<BhadaEntry>> = _bhadaEntries.asStateFlow()
 
-    private val _filterState = MutableStateFlow(FilterState())
+    private val _cashHandovers = MutableStateFlow<List<CashHandover>>(emptyList())
+    val cashHandovers: StateFlow<List<CashHandover>> = _cashHandovers.asStateFlow()
 
-    private val fleetFlow = _activeFleetId.flatMapLatest { fleetId ->
-        if (fleetId.isNullOrBlank()) flowOf(null)
-        else repository.observeFleet(fleetId)
-    }
+    private val _staffList = MutableStateFlow<List<StaffAccess>>(emptyList())
+    val staffList: StateFlow<List<StaffAccess>> = _staffList.asStateFlow()
 
-    private val vehiclesFlow = _activeFleetId.flatMapLatest { fleetId ->
-        if (fleetId.isNullOrBlank()) flowOf(emptyList())
-        else repository.observeVehicles(fleetId)
-    }
+    private val _currentStaffAccess = MutableStateFlow<StaffAccess?>(null)
+    val currentStaffAccess: StateFlow<StaffAccess?> = _currentStaffAccess.asStateFlow()
 
-    private val tripsFlow = _activeFleetId.flatMapLatest { fleetId ->
-        if (fleetId.isNullOrBlank()) flowOf(emptyList())
-        else repository.observeTrips(fleetId)
-    }
+    private val _partners = MutableStateFlow<List<PartnerRecord>>(emptyList())
+    val partners: StateFlow<List<PartnerRecord>> = _partners.asStateFlow()
 
-    private val expensesFlow = _activeFleetId.flatMapLatest { fleetId ->
-        if (fleetId.isNullOrBlank()) flowOf(emptyList())
-        else repository.observeExpenses(fleetId)
-    }
+    private val _ownerWithdrawals = MutableStateFlow<List<OwnerWithdrawal>>(emptyList())
+    val ownerWithdrawals: StateFlow<List<OwnerWithdrawal>> = _ownerWithdrawals.asStateFlow()
 
-    // Tracks last memberUids count synced so we only run sync once when a new partner joins
-    private var lastSyncedMembersKey: String = ""
+    private val _supplierList = MutableStateFlow<List<SupplierAccess>>(emptyList())
+    val supplierList: StateFlow<List<SupplierAccess>> = _supplierList.asStateFlow()
 
-    private data class RawDataBundle(
-        val fleet: Fleet?,
-        val vehicles: List<Vehicle>,
-        val trips: List<Trip>,
-        val expenses: List<Expense>,
-        val filters: FilterState
-    )
+    private val _supplierEntries = MutableStateFlow<List<SupplierEntry>>(emptyList())
+    val supplierEntries: StateFlow<List<SupplierEntry>> = _supplierEntries.asStateFlow()
 
-    val uiState: StateFlow<UiState<TruckHisabUiData>> = combine(
-        combine(fleetFlow, vehiclesFlow, tripsFlow, expensesFlow, _filterState) { fleet, vehicles, trips, expenses, filters ->
-            RawDataBundle(fleet, vehicles, trips, expenses, filters)
-        },
-        _activeFleetId,
-        _initError
-    ) { bundle, fleetId, initError ->
-        if (initError != null) {
-            return@combine UiState.Error(initError)
-        }
-        if (fleetId.isNullOrBlank() || bundle.fleet == null) {
-            return@combine UiState.Loading
-        }
+    private val _filters = MutableStateFlow(AuditFilterState())
+    val filters: StateFlow<AuditFilterState> = _filters.asStateFlow()
 
-        val fleet = bundle.fleet
-        val vehicles = bundle.vehicles
-        val trips = bundle.trips
-        val expenses = bundle.expenses
-        val filters = bundle.filters
+    private val _isBusy = MutableStateFlow(false)
+    val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
-        // Auto-propagate newly joined partner UIDs to existing fleet docs
-        val membersKey = "${fleet.id}:${fleet.memberUids.sorted().joinToString(",")}"
-        if (fleet.memberUids.size > 1 && membersKey != lastSyncedMembersKey) {
-            val needsSync = vehicles.any { it.memberUids.toSet() != fleet.memberUids.toSet() } ||
-                trips.any { it.memberUids.toSet() != fleet.memberUids.toSet() } ||
-                expenses.any { it.memberUids.toSet() != fleet.memberUids.toSet() }
-            if (needsSync) {
-                lastSyncedMembersKey = membersKey
-                viewModelScope.launch {
-                    repository.syncMemberUidsAcrossFleet(
-                        fleetId = fleet.id,
-                        targetMemberUids = fleet.memberUids,
-                        vehicles = vehicles,
-                        trips = trips,
-                        expenses = expenses
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
+
+    private val _streamError = MutableStateFlow<String?>(null)
+    val streamError: StateFlow<String?> = _streamError.asStateFlow()
+
+    private val aiScannerService = AiParchiScannerService()
+    private val _aiScanState = MutableStateFlow<AiScanUiState>(AiScanUiState.Idle)
+    val aiScanState: StateFlow<AiScanUiState> = _aiScanState.asStateFlow()
+
+    private var observerJobs: List<Job> = emptyList()
+
+    val activeTruck: StateFlow<Truck?> = combine(_trucks, _filters) { list, f ->
+        f.selectedTruckId?.let { id -> list.firstOrNull { it.id == id } }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val scopedExpenses: StateFlow<List<TruckExpense>> = combine(_expenses, _filters) { list, f ->
+        val tid = f.selectedTruckId
+        if (tid.isNullOrBlank()) list else list.filter { it.truckId == tid }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val scopedBhadaEntries: StateFlow<List<BhadaEntry>> = combine(_bhadaEntries, _filters) { list, f ->
+        val tid = f.selectedTruckId
+        if (tid.isNullOrBlank()) list else list.filter { it.truckId == tid }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val scopedCashHandovers: StateFlow<List<CashHandover>> = combine(_cashHandovers, _filters) { list, f ->
+        val tid = f.selectedTruckId
+        if (tid.isNullOrBlank()) list else list.filter { it.truckId == tid }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val scopedSupplierEntries: StateFlow<List<SupplierEntry>> = combine(_supplierEntries, _filters) { list, f ->
+        val tid = f.selectedTruckId
+        if (tid.isNullOrBlank()) list else list.filter { it.truckId == tid }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val fleetSummary: StateFlow<FleetSummary> = combine(
+        combine(_trucks, _expenses, _bhadaEntries, _cashHandovers) { t, e, b, h -> Quad(t, e, b, h) },
+        combine(_staffList, _partners, _ownerWithdrawals, _filters) { s, p, w, f -> Quad(s, p, w, f) },
+        _supplierEntries
+    ) { left, right, supEntries ->
+        val range = DateUtils.resolveRange(
+            right.d.dateFilterMode,
+            right.d.customStartIso,
+            right.d.customEndIso
+        )
+        FleetCalculator.computeFleetSummary(
+            trucks = left.a,
+            expenses = left.b,
+            bhadaEntries = left.c,
+            handovers = left.d,
+            staffList = right.a,
+            partners = right.b,
+            withdrawals = right.c,
+            supplierEntries = supEntries,
+            dateRange = range,
+            selectedTruckId = right.d.selectedTruckId
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FleetSummary())
+
+    val filteredAuditLedger: StateFlow<List<AuditLedgerEntry>> = combine(
+        combine(_expenses, _bhadaEntries, _cashHandovers, _supplierEntries) { e, b, h, se -> Quad(e, b, h, se) },
+        _partners,
+        _filters
+    ) { left, partners, f ->
+        val selectedPartner = partners.firstOrNull { it.id == f.selectedPartnerId }
+        val range = DateUtils.resolveRange(f.dateFilterMode, f.customStartIso, f.customEndIso)
+        FleetCalculator.filterAuditLedger(
+            expenses = left.a,
+            bhadaEntries = left.b,
+            handovers = left.c,
+            supplierEntries = left.d,
+            selectedTruckId = f.selectedTruckId,
+            selectedStaffEmail = f.selectedStaffEmail,
+            selectedPartner = selectedPartner,
+            selectedExpenseItem = f.selectedExpenseItem,
+            selectedStatus = f.selectedStatus,
+            dateRange = range
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val currentStaffCashSummary: StateFlow<StaffCashSummary?> = combine(
+        _session,
+        _currentStaffAccess,
+        scopedBhadaEntries,
+        scopedExpenses,
+        scopedCashHandovers
+    ) { sess, liveAccess, bhada, expenses, handovers ->
+        val approved = sess as? SessionResolution.StaffApproved ?: return@combine null
+        val activeAccess = liveAccess ?: approved.access
+        FleetCalculator.computeSingleStaffCashSummary(
+            staffAccess = activeAccess,
+            fallbackEmail = currentEmail,
+            fallbackName = currentDisplayName,
+            bhadaEntries = bhada,
+            expenses = expenses,
+            handovers = handovers
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val quickExpenseItems: StateFlow<List<String>> = combine(_workspace) { arr ->
+        val ws = arr[0]
+        val raw = ws?.expenseItems?.takeIf { it.isNotEmpty() } ?: DefaultExpenseItems.INITIAL
+        DefaultExpenseItems.upgradeLegacyItems(raw)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DefaultExpenseItems.INITIAL)
+
+    val activeSupplierRoutes: StateFlow<List<SupplierRoutePreset>> = combine(
+        _supplierList,
+        _workspace
+    ) { suppliers, ws ->
+        if (suppliers.isNotEmpty()) {
+            suppliers
+                .filter { it.status == AccessStatus.APPROVED }
+                .map { s ->
+                    SupplierRoutePreset(
+                        supplierId = s.id,
+                        supplierName = s.supplierName,
+                        routeLocation = s.routeLocation,
+                        distanceKm = s.distanceKm,
+                        tripDriverKharcha = s.tripDriverKharcha,
+                        salaryDriverKharcha = s.salaryDriverKharcha
                     )
                 }
-            }
-        }
-
-        // Default to first truck if user hasn't explicitly chosen "All Trucks"
-        val effectiveVehicleId = when {
-            filters.selectedVehicleId != null && vehicles.any { it.id == filters.selectedVehicleId } ->
-                filters.selectedVehicleId
-            !filters.userClearedVehicleSelection && vehicles.isNotEmpty() ->
-                vehicles.first().id
-            else -> null
-        }
-
-        val (startIso, endIso) = when (filters.dateFilterMode) {
-            DateFilterMode.CURRENT_MONTH -> DateUtils.currentMonthRange()
-            DateFilterMode.LAST_MONTH -> DateUtils.lastMonthRange()
-            DateFilterMode.CUSTOM_RANGE -> {
-                if (filters.customStartIso <= filters.customEndIso) {
-                    filters.customStartIso to filters.customEndIso
-                } else {
-                    filters.customEndIso to filters.customStartIso
-                }
-            }
-        }
-
-        val vehicleTrips = if (effectiveVehicleId == null) trips
-        else trips.filter { it.vehicleId == effectiveVehicleId }
-
-        val vehicleExpensesAllTime = if (effectiveVehicleId == null) expenses
-        else expenses.filter { it.vehicleId == effectiveVehicleId }
-
-        val filteredTrips = vehicleTrips.filter { it.dateIso in startIso..endIso }
-        val filteredExpenses = vehicleExpensesAllTime.filter { it.dateIso in startIso..endIso }
-
-        val summary = HisabCalculator.calculate(
-            fleet = fleet,
-            allVehicleExpenses = vehicleExpensesAllTime,
-            filteredTrips = filteredTrips,
-            filteredExpenses = filteredExpenses
-        )
-
-        // Build filtered chronological combined ledger
-        val tripLedger = if (filters.ledgerTypeFilter != LedgerTypeFilter.EXPENSES_ONLY && filters.ledgerCategoryFilter == null) {
-            filteredTrips
-                .filter { trip ->
-                    filters.ledgerPartnerFilter == null || trip.receivedBy == filters.ledgerPartnerFilter
-                }
-                .map { LedgerItem.TripItem(it) }
         } else {
-            emptyList()
+            ws?.supplierRoutes.orEmpty()
         }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-        val expenseLedger = if (filters.ledgerTypeFilter != LedgerTypeFilter.TRIPS_ONLY) {
-            filteredExpenses
-                .filter { exp ->
-                    (filters.ledgerCategoryFilter == null || exp.category == filters.ledgerCategoryFilter) &&
-                        (filters.ledgerPartnerFilter == null || exp.paidBy == filters.ledgerPartnerFilter)
-                }
-                .map { LedgerItem.ExpenseItem(it) }
-        } else {
-            emptyList()
-        }
-
-        val combinedLedger = (tripLedger + expenseLedger).sortedWith(
-            compareByDescending<LedgerItem> { it.dateIso }
-                .thenByDescending { it.sortTimestampMillis }
-        )
-
-        val currentPartnerName = fleet.currentPartnerDisplayName(currentUserId, userDisplayName)
-        val currentPartnerSlot = fleet.partnerSlotForUid(currentUserId)
-
-        UiState.Success(
-            TruckHisabUiData(
-                fleet = fleet,
-                vehicles = vehicles,
-                selectedVehicleId = effectiveVehicleId,
-                dateFilterMode = filters.dateFilterMode,
-                customStartIso = startIso,
-                customEndIso = endIso,
-                periodLabel = DateUtils.periodLabel(filters.dateFilterMode, startIso, endIso),
-                filteredTrips = filteredTrips,
-                filteredExpenses = filteredExpenses,
-                summary = summary,
-                ledgerItems = combinedLedger,
-                ledgerTypeFilter = filters.ledgerTypeFilter,
-                ledgerCategoryFilter = filters.ledgerCategoryFilter,
-                ledgerPartnerFilter = filters.ledgerPartnerFilter,
-                currentPartnerName = currentPartnerName,
-                currentPartnerSlot = currentPartnerSlot
-            )
-        )
-    }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing fleet streams", rootError)
-            emit(UiState.Error(rootError.message ?: "Data load karne mein problem aayi."))
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000L),
-            initialValue = UiState.Loading
-        )
+    private var legacyUpgradeAttemptedForOwnerId: String? = null
 
     init {
-        initializeSession()
+        refreshSession()
     }
 
-    fun initializeSession() {
+    fun consumeMessage() {
+        _message.value = null
+    }
+
+    fun clearStreamError() {
+        _streamError.value = null
+    }
+
+    fun refreshSession(preferredRole: String? = null) {
         viewModelScope.launch {
-            _initError.value = null
-            val result = repository.ensureUserAndActiveFleet(
-                displayName = userDisplayName.ifBlank { "Partner 1" },
-                email = userEmail
-            )
-            result.onSuccess { fleetId ->
-                _activeFleetId.value = fleetId
-            }.onFailure { err ->
-                _initError.value = err.message ?: "Fleet setup nahi ho paya. Dobara retry karein."
-            }
-        }
-    }
-
-    fun selectTab(tab: BottomTab) {
-        if (tab != BottomTab.ADD_TRIP) _editingTrip.value = null
-        if (tab != BottomTab.ADD_KHARCHA) {
-            _editingExpense.value = null
-            _prefillExpenseCategory.value = null
-        }
-        _activeTab.value = tab
-    }
-
-    fun openFastagRecharge() {
-        _editingExpense.value = null
-        _prefillExpenseCategory.value = ExpenseCategory.FASTAG_RECHARGE
-        _activeTab.value = BottomTab.ADD_KHARCHA
-    }
-
-    fun startEditTrip(trip: Trip) {
-        _editingTrip.value = trip
-        _activeTab.value = BottomTab.ADD_TRIP
-    }
-
-    fun startEditExpense(expense: Expense) {
-        _prefillExpenseCategory.value = null
-        _editingExpense.value = expense
-        _activeTab.value = BottomTab.ADD_KHARCHA
-    }
-
-    fun cancelEdit() {
-        _editingTrip.value = null
-        _editingExpense.value = null
-        _prefillExpenseCategory.value = null
-        _activeTab.value = BottomTab.HISAB_PDF
-    }
-
-    fun selectVehicle(vehicleId: String?) {
-        _filterState.value = _filterState.value.copy(
-            selectedVehicleId = vehicleId,
-            userClearedVehicleSelection = (vehicleId == null)
-        )
-    }
-
-    fun setDateFilterMode(mode: DateFilterMode) {
-        _filterState.value = _filterState.value.copy(dateFilterMode = mode)
-    }
-
-    fun setCustomDateRange(startIso: String, endIso: String) {
-        _filterState.value = _filterState.value.copy(
-            dateFilterMode = DateFilterMode.CUSTOM_RANGE,
-            customStartIso = startIso,
-            customEndIso = endIso
-        )
-    }
-
-    fun setLedgerTypeFilter(type: LedgerTypeFilter) {
-        _filterState.value = _filterState.value.copy(ledgerTypeFilter = type)
-    }
-
-    fun setLedgerCategoryFilter(categoryLabel: String?) {
-        _filterState.value = _filterState.value.copy(ledgerCategoryFilter = categoryLabel)
-    }
-
-    fun setLedgerPartnerFilter(partnerKey: String?) {
-        _filterState.value = _filterState.value.copy(ledgerPartnerFilter = partnerKey)
-    }
-
-    fun consumeSnackbar() {
-        _snackbarMessage.value = null
-    }
-
-    fun showMessage(message: String) {
-        _snackbarMessage.value = message
-    }
-
-    // --- MUTATIONS ---
-
-    fun addVehicle(vehicleNumber: String, modelName: String, driverName: String, onDone: () -> Unit) {
-        val currentData = (uiState.value as? UiState.Success)?.data ?: return
-        val fleet = currentData.fleet ?: return
-        viewModelScope.launch {
-            _isSaving.value = true
-            val res = repository.addVehicle(
-                fleet = fleet,
-                vehicleNumber = vehicleNumber,
-                modelName = modelName,
-                driverName = driverName,
-                addedBy = currentData.currentPartnerName
-            )
-            _isSaving.value = false
-            res.onSuccess { newId ->
-                selectVehicle(newId)
-                _snackbarMessage.value = "Naya truck ${vehicleNumber.trim().uppercase()} add ho gaya!"
-                onDone()
-            }.onFailure { err ->
-                _snackbarMessage.value = err.message ?: "Truck add nahi ho paya"
-            }
-        }
-    }
-
-    fun updateVehicle(vehicleId: String, vehicleNumber: String, modelName: String, driverName: String, onDone: () -> Unit) {
-        val fleetId = _activeFleetId.value ?: return
-        viewModelScope.launch {
-            _isSaving.value = true
-            val res = repository.updateVehicle(fleetId, vehicleId, vehicleNumber, modelName, driverName)
-            _isSaving.value = false
-            res.onSuccess {
-                _snackbarMessage.value = "Truck details update ho gayi!"
-                onDone()
-            }.onFailure { err ->
-                _snackbarMessage.value = err.message ?: "Truck update nahi ho paya"
-            }
-        }
-    }
-
-    fun updateFleetSettings(
-        fleetName: String,
-        partner1Name: String,
-        partner2Name: String,
-        partner3Name: String,
-        onDone: () -> Unit
-    ) {
-        val fleetId = _activeFleetId.value ?: return
-        viewModelScope.launch {
-            _isSaving.value = true
-            val res = repository.updateFleetSettings(fleetId, fleetName, partner1Name, partner2Name, partner3Name)
-            _isSaving.value = false
-            res.onSuccess {
-                _snackbarMessage.value = "Partner & Fleet details save ho gayi!"
-                onDone()
-            }.onFailure { err ->
-                _snackbarMessage.value = err.message ?: "Settings save nahi hui"
-            }
-        }
-    }
-
-    fun joinSharedFleet(inviteCode: String, onDone: () -> Unit) {
-        viewModelScope.launch {
-            _isSaving.value = true
-            val res = repository.joinFleetByInviteCode(
-                rawCode = inviteCode,
-                partnerDisplayName = userDisplayName.ifBlank { "Partner" },
-                email = userEmail
-            )
-            _isSaving.value = false
-            res.onSuccess { joinedFleetId ->
-                _activeFleetId.value = joinedFleetId
-                _snackbarMessage.value = "Shared Fleet join ho gayi! Live sync chalu hai."
-                onDone()
-            }.onFailure { err ->
-                _snackbarMessage.value = err.message ?: "Fleet join nahi ho payi"
-            }
-        }
-    }
-
-    fun saveTrip(
-        vehicle: Vehicle,
-        dateIso: String,
-        partyName: String,
-        fromLocation: String,
-        toLocation: String,
-        weightTons: Double,
-        ratePerTon: Double,
-        totalBhada: Double,
-        advanceReceived: Double,
-        balancePending: Double,
-        paymentStatus: String,
-        receivedBy: String,
-        notes: String
-    ) {
-        val currentData = (uiState.value as? UiState.Success)?.data ?: return
-        val fleet = currentData.fleet ?: return
-        val editingId = _editingTrip.value?.id
-
-        viewModelScope.launch {
-            _isSaving.value = true
-            val res = repository.saveTrip(
-                fleet = fleet,
-                existingTripId = editingId,
-                vehicle = vehicle,
-                dateIso = dateIso,
-                dateMillis = DateUtils.isoToMillis(dateIso),
-                partyName = partyName,
-                fromLocation = fromLocation,
-                toLocation = toLocation,
-                weightTons = weightTons,
-                ratePerTon = ratePerTon,
-                totalBhada = totalBhada,
-                advanceReceived = advanceReceived,
-                balancePending = balancePending,
-                paymentStatus = paymentStatus,
-                receivedBy = receivedBy,
-                notes = notes,
-                addedBy = currentData.currentPartnerName
-            )
-            _isSaving.value = false
-            res.onSuccess {
-                _editingTrip.value = null
-                _snackbarMessage.value = if (editingId == null) {
-                    "Trip save ho gayi! Sabhi partners ko live dikhegi."
-                } else {
-                    "Trip update ho gayi!"
+            _session.value = SessionResolution.Loading
+            _streamError.value = null
+            stopObservers()
+            repository.resolveUserSession(preferredRole).fold(
+                onSuccess = { res ->
+                    _session.value = res
+                    when (res) {
+                        is SessionResolution.OwnerReady -> {
+                            _currentStaffAccess.value = null
+                            startRealtimeStreams(res.ownerId, role = UserRoles.OWNER, userEmail = "")
+                        }
+                        is SessionResolution.StaffApproved -> {
+                            _currentStaffAccess.value = res.access
+                            startRealtimeStreams(
+                                ownerId = res.access.ownerId,
+                                role = UserRoles.STAFF,
+                                userEmail = res.access.email.ifBlank { currentEmail },
+                                staffDocId = res.access.id
+                            )
+                        }
+                        is SessionResolution.SupplierApproved -> {
+                            _currentStaffAccess.value = null
+                            startRealtimeStreams(
+                                ownerId = res.access.ownerId,
+                                role = UserRoles.SUPPLIER,
+                                userEmail = res.access.email.ifBlank { currentEmail }
+                            )
+                        }
+                        else -> _currentStaffAccess.value = null
+                    }
+                },
+                onFailure = { err ->
+                    _session.value = SessionResolution.Error(err.localizedMessage ?: "Session load error")
                 }
-                _activeTab.value = BottomTab.DASHBOARD
-            }.onFailure { err ->
-                _snackbarMessage.value = err.message ?: "Trip save nahi ho payi"
+            )
+        }
+    }
+
+    fun chooseOwnerRole() {
+        refreshSession(preferredRole = UserRoles.OWNER)
+    }
+
+    fun chooseStaffRole() {
+        refreshSession(preferredRole = UserRoles.STAFF)
+    }
+
+    fun chooseSupplierRole() {
+        refreshSession(preferredRole = UserRoles.SUPPLIER)
+    }
+
+    fun backToRoleChooser() {
+        stopObservers()
+        _session.value = SessionResolution.ChooseRole
+    }
+
+    private fun stopObservers() {
+        observerJobs.forEach { it.cancel() }
+        observerJobs = emptyList()
+    }
+
+    private fun startRealtimeStreams(
+        ownerId: String,
+        role: String,
+        userEmail: String,
+        staffDocId: String = ""
+    ) {
+        stopObservers()
+        val jobs = mutableListOf<Job>()
+
+        fun <T> collectSafe(flow: kotlinx.coroutines.flow.Flow<T>, onValue: (T) -> Unit): Job {
+            return viewModelScope.launch {
+                flow.catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    _streamError.value = firestoreError?.localizedMessage
+                        ?: error.localizedMessage
+                        ?: "Live sync mein samasya aayi"
+                }.collect { value ->
+                    onValue(value)
+                }
+            }
+        }
+
+        jobs += collectSafe(repository.observeFleet(ownerId)) { ws ->
+            _workspace.value = ws
+            if (role == UserRoles.OWNER &&
+                ws != null &&
+                legacyUpgradeAttemptedForOwnerId != ws.ownerId &&
+                DefaultExpenseItems.needsLegacyUpgrade(ws.expenseItems)
+            ) {
+                legacyUpgradeAttemptedForOwnerId = ws.ownerId
+                viewModelScope.launch {
+                    repository.upgradeLegacyExpenseItemsIfNeeded(ws)
+                }
+            }
+        }
+        jobs += collectSafe(repository.observeTrucks(ownerId, role, userEmail)) { list ->
+            _trucks.value = list
+        }
+
+        when (role) {
+            UserRoles.OWNER -> {
+                jobs += collectSafe(repository.observeExpenses(ownerId, isOwner = true, staffEmail = "")) { _expenses.value = it }
+                jobs += collectSafe(repository.observeBhadaEntries(ownerId, isOwner = true, staffEmail = "")) { _bhadaEntries.value = it }
+                jobs += collectSafe(repository.observeCashHandovers(ownerId, isOwner = true, staffEmail = "")) { _cashHandovers.value = it }
+                jobs += collectSafe(repository.observeOwnerStaffList(ownerId)) { _staffList.value = it }
+                jobs += collectSafe(repository.observeOwnerSupplierList(ownerId)) { _supplierList.value = it }
+                jobs += collectSafe(repository.observeSupplierEntries(ownerId, isOwner = true, supplierEmail = "")) { _supplierEntries.value = it }
+                jobs += collectSafe(repository.observePartners(ownerId)) { _partners.value = it }
+                jobs += collectSafe(repository.observeOwnerWithdrawals(ownerId)) { _ownerWithdrawals.value = it }
+            }
+            UserRoles.STAFF -> {
+                jobs += collectSafe(repository.observeExpenses(ownerId, isOwner = false, staffEmail = userEmail)) { _expenses.value = it }
+                jobs += collectSafe(repository.observeBhadaEntries(ownerId, isOwner = false, staffEmail = userEmail)) { _bhadaEntries.value = it }
+                jobs += collectSafe(repository.observeCashHandovers(ownerId, isOwner = false, staffEmail = userEmail)) { _cashHandovers.value = it }
+                if (staffDocId.isNotBlank()) {
+                    jobs += collectSafe(repository.observeStaffAccessDoc(staffDocId)) { doc ->
+                        if (doc != null) _currentStaffAccess.value = doc
+                    }
+                }
+                _staffList.value = emptyList()
+                _supplierList.value = emptyList()
+                _supplierEntries.value = emptyList()
+                _partners.value = emptyList()
+                _ownerWithdrawals.value = emptyList()
+            }
+            UserRoles.SUPPLIER -> {
+                jobs += collectSafe(repository.observeSupplierEntries(ownerId, isOwner = false, supplierEmail = userEmail)) { _supplierEntries.value = it }
+                _expenses.value = emptyList()
+                _bhadaEntries.value = emptyList()
+                _cashHandovers.value = emptyList()
+                _staffList.value = emptyList()
+                _supplierList.value = emptyList()
+                _partners.value = emptyList()
+                _ownerWithdrawals.value = emptyList()
+            }
+        }
+
+        observerJobs = jobs
+    }
+
+    // --- FILTERS ---
+
+    fun updateTruckFilter(truckId: String?) {
+        _filters.value = _filters.value.copy(selectedTruckId = truckId)
+    }
+
+    fun updateStaffFilter(staffEmail: String?) {
+        _filters.value = _filters.value.copy(selectedStaffEmail = staffEmail)
+    }
+
+    fun updatePartnerFilter(partnerId: String?) {
+        _filters.value = _filters.value.copy(selectedPartnerId = partnerId)
+    }
+
+    fun updateExpenseItemFilter(itemName: String?) {
+        _filters.value = _filters.value.copy(selectedExpenseItem = itemName)
+    }
+
+    fun updateStatusFilter(status: String) {
+        _filters.value = _filters.value.copy(selectedStatus = status)
+    }
+
+    fun updateDateFilter(mode: DateFilterMode, customStart: String? = null, customEnd: String? = null) {
+        _filters.value = _filters.value.copy(
+            dateFilterMode = mode,
+            customStartIso = customStart ?: _filters.value.customStartIso,
+            customEndIso = customEnd ?: _filters.value.customEndIso
+        )
+    }
+
+    fun resetFilters() {
+        _filters.value = AuditFilterState()
+    }
+
+    // --- ONE-TIME OWNER SETUP ---
+
+    fun completeOwnerSetup(
+        firmName: String,
+        ownerName: String,
+        truckNumbers: List<String>,
+        expenseItems: List<String>,
+        initialStaff: List<InitialStaffDraft>,
+        initialPartners: List<InitialPartnerDraft>
+    ) {
+        runAction(successMsg = "Transport Fleet setup complete!") {
+            repository.completeOwnerSetup(
+                ownerName = ownerName.ifBlank { currentDisplayName },
+                ownerEmail = currentEmail,
+                firmName = firmName,
+                truckNumbers = truckNumbers,
+                expenseItems = expenseItems,
+                initialStaff = initialStaff,
+                initialPartners = initialPartners
+            ).also { res ->
+                if (res.isSuccess) {
+                    refreshSession(preferredRole = UserRoles.OWNER)
+                }
             }
         }
     }
 
-    fun deleteTrip(tripId: String) {
-        val fleetId = _activeFleetId.value ?: return
-        viewModelScope.launch {
-            val res = repository.deleteTrip(fleetId, tripId)
-            res.onSuccess {
-                _snackbarMessage.value = "Trip entry delete ho gayi."
-            }.onFailure { err ->
-                _snackbarMessage.value = err.message ?: "Delete fail ho gaya"
-            }
+    // --- TRUCKS & PERMANENT EXPENSE ITEMS ---
+
+    fun addTruck(truckNumber: String, modelName: String, driverName: String) {
+        val ws = _workspace.value ?: return
+        runAction("Gaadi $truckNumber add ho gayi") {
+            repository.addTruck(ws, truckNumber, modelName, driverName)
         }
     }
 
-    fun saveExpense(
-        vehicle: Vehicle,
-        dateIso: String,
-        category: ExpenseCategory,
+    fun updateTruck(truckId: String, truckNumber: String, modelName: String, driverName: String) {
+        val ws = _workspace.value ?: return
+        runAction("Gaadi update ho gayi") {
+            repository.updateTruck(ws.ownerId, truckId, truckNumber, modelName, driverName)
+        }
+    }
+
+    fun addCustomExpenseItem(name: String) {
+        val ws = _workspace.value ?: return
+        runAction("'$name' permanent expense list mein add ho gaya") {
+            repository.addCustomExpenseItem(ws, name)
+        }
+    }
+
+    // --- STAFF EMAIL ACCESS CONTROL ---
+
+    fun addStaffMember(
+        email: String,
+        name: String,
+        designation: String,
+        autoApprove: Boolean,
+        salaryType: String = SalaryTypes.MONTHLY,
+        baseSalaryAmount: Double = 0.0,
+        commissionPercent: Double = 0.0,
+        defaultRouteKharcha: Double = 0.0,
+        salaryNote: String = ""
+    ) {
+        val ws = _workspace.value ?: return
+        val status = if (autoApprove) AccessStatus.APPROVED else AccessStatus.PENDING
+        runAction("Staff $name ($status) सैलरी प्लान के साथ सेव हो गया") {
+            repository.addStaffMember(
+                workspace = ws,
+                email = email,
+                staffName = name,
+                designation = designation,
+                salaryType = salaryType,
+                baseSalaryAmount = baseSalaryAmount,
+                commissionPercent = commissionPercent,
+                defaultRouteKharcha = defaultRouteKharcha,
+                salaryNote = salaryNote,
+                initialStatus = status,
+                trucks = _trucks.value,
+                expenses = _expenses.value,
+                bhadaEntries = _bhadaEntries.value,
+                handovers = _cashHandovers.value
+            )
+        }
+    }
+
+    fun updateStaffSalaryAndProfile(
+        staff: StaffAccess,
+        name: String,
+        designation: String,
+        salaryType: String,
+        baseSalaryAmount: Double,
+        commissionPercent: Double,
+        defaultRouteKharcha: Double = 0.0,
+        salaryNote: String
+    ) {
+        val ws = _workspace.value ?: return
+        runAction("$name की सैलरी / विवरण अपडेट हो गया") {
+            repository.updateStaffSalaryAndProfile(
+                workspace = ws,
+                staff = staff,
+                staffName = name,
+                designation = designation,
+                salaryType = salaryType,
+                baseSalaryAmount = baseSalaryAmount,
+                commissionPercent = commissionPercent,
+                defaultRouteKharcha = defaultRouteKharcha,
+                salaryNote = salaryNote
+            )
+        }
+    }
+
+    fun updateStaffAccessStatus(staff: StaffAccess, newStatus: String, statusNote: String = "") {
+        val ws = _workspace.value ?: return
+        runAction("${staff.staffName} ka access '$newStatus' update ho gaya") {
+            repository.updateStaffAccessStatus(
+                workspace = ws,
+                staff = staff,
+                newStatus = newStatus,
+                statusNote = statusNote,
+                allStaff = _staffList.value,
+                trucks = _trucks.value,
+                expenses = _expenses.value,
+                bhadaEntries = _bhadaEntries.value,
+                handovers = _cashHandovers.value
+            )
+        }
+    }
+
+    // --- EXPENSES ---
+
+    fun submitExpense(
+        truck: Truck,
+        expenseName: String,
         amount: Double,
-        litres: Double?,
-        paidBy: String,
-        notes: String
+        dateIso: String,
+        note: String,
+        parchiPhotoBase64: String
     ) {
-        val currentData = (uiState.value as? UiState.Success)?.data ?: return
-        val fleet = currentData.fleet ?: return
-        val editingId = _editingExpense.value?.id
-
-        viewModelScope.launch {
-            _isSaving.value = true
-            val res = repository.saveExpense(
-                fleet = fleet,
-                existingExpenseId = editingId,
-                vehicle = vehicle,
+        val ws = _workspace.value ?: return
+        val isOwner = _session.value is SessionResolution.OwnerReady
+        val submitterName = when (val s = _session.value) {
+            is SessionResolution.OwnerReady -> ws.ownerName.ifBlank { currentDisplayName }
+            is SessionResolution.StaffApproved -> s.access.staffName.ifBlank { currentDisplayName }
+            else -> currentDisplayName
+        }
+        val msg = if (isOwner) "Kharcha save aur approve ho gaya" else "Kharcha Owner approval ke liye bhej diya gaya"
+        runAction(msg) {
+            repository.submitExpense(
+                workspace = ws,
+                truck = truck,
+                expenseName = expenseName,
+                amount = amount,
                 dateIso = dateIso,
                 dateMillis = DateUtils.isoToMillis(dateIso),
-                category = category,
-                amount = amount,
-                litres = litres,
-                paidBy = paidBy,
-                notes = notes,
-                addedBy = currentData.currentPartnerName
+                note = note,
+                parchiPhotoBase64 = parchiPhotoBase64,
+                isOwner = isOwner,
+                submitterName = submitterName
             )
-            _isSaving.value = false
-            res.onSuccess {
-                _editingExpense.value = null
-                _prefillExpenseCategory.value = null
-                _snackbarMessage.value = if (editingId == null) {
-                    "Kharcha (${category.shortLabel}) save ho gaya!"
-                } else {
-                    "Kharcha update ho gaya!"
-                }
-                _activeTab.value = BottomTab.DASHBOARD
-            }.onFailure { err ->
-                _snackbarMessage.value = err.message ?: "Kharcha save nahi ho paya"
+        }
+    }
+
+    // --- AI HANDWRITTEN PAGE & CODE SCANNER ---
+
+    fun resetAiScanState() {
+        _aiScanState.value = AiScanUiState.Idle
+    }
+
+    fun scanHandwrittenPage(context: Context, imageUri: Uri?, typedText: String) {
+        viewModelScope.launch {
+            _aiScanState.value = AiScanUiState.Scanning
+            try {
+                val result = aiScannerService.scanPageAndExtract(
+                    context = context,
+                    imageUri = imageUri,
+                    typedText = typedText,
+                    expenseItems = quickExpenseItems.value
+                )
+                _aiScanState.value = AiScanUiState.Success(result)
+            } catch (e: TimeoutCancellationException) {
+                Log.e("TruckHisabVM", "AI page scan timed out after fallback attempt", e)
+                _aiScanState.value = AiScanUiState.Error("AI scan timed out. Kripya internet check karke dubara koshish karein.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("TruckHisabVM", "AI handwritten page scan failed", e)
+                _aiScanState.value = AiScanUiState.Error(e.localizedMessage ?: "AI scan fail hua. Dubara koshish karein.")
             }
+        }
+    }
+
+    fun submitScannedExpenses(
+        truck: Truck,
+        entries: List<ScannedExpenseDraft>,
+        parchiPhotoBase64: String
+    ) {
+        val ws = _workspace.value ?: return
+        if (entries.isEmpty()) return
+        val isOwner = _session.value is SessionResolution.OwnerReady
+        val submitterName = when (val s = _session.value) {
+            is SessionResolution.OwnerReady -> ws.ownerName.ifBlank { currentDisplayName }
+            is SessionResolution.StaffApproved -> s.access.staffName.ifBlank { currentDisplayName }
+            else -> currentDisplayName
+        }
+
+        viewModelScope.launch {
+            _isBusy.value = true
+            var savedCount = 0
+            var firstError: String? = null
+            try {
+                entries.forEachIndexed { idx, draft ->
+                    val res = repository.submitExpense(
+                        workspace = ws,
+                        truck = truck,
+                        expenseName = draft.canonicalExpenseName,
+                        amount = draft.amount,
+                        dateIso = draft.dateIso,
+                        dateMillis = DateUtils.isoToMillis(draft.dateIso),
+                        note = if (draft.note.isNotBlank()) "[AI Scan] ${draft.note}" else "[AI Scan] Code (${draft.codeNumber})",
+                        parchiPhotoBase64 = if (idx == 0) parchiPhotoBase64 else "",
+                        isOwner = isOwner,
+                        submitterName = submitterName
+                    )
+                    res.fold(
+                        onSuccess = { savedCount++ },
+                        onFailure = { err -> if (firstError == null) firstError = err.localizedMessage }
+                    )
+                }
+                _message.value = when {
+                    savedCount == entries.size && isOwner -> "$savedCount खर्चे AI से ऑटो सेव हो गए!"
+                    savedCount == entries.size -> "$savedCount खर्चे AI से मालिक की मंजूरी के लिए भेज दिए गए!"
+                    savedCount > 0 -> "$savedCount/${entries.size} खर्चे सेव हुए (${firstError.orEmpty()})"
+                    else -> firstError ?: "खर्चे सेव नहीं हो पाए"
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun approveExpense(expenseId: String, approvedAmount: Double) {
+        val ws = _workspace.value ?: return
+        runAction("Kharcha Approve ho gaya") {
+            repository.approveExpense(
+                ownerId = ws.ownerId,
+                expenseId = expenseId,
+                approvedAmount = approvedAmount,
+                reviewerName = ws.ownerName.ifBlank { currentDisplayName }
+            )
+        }
+    }
+
+    fun rejectExpense(expenseId: String, reason: String) {
+        val ws = _workspace.value ?: return
+        runAction("Kharcha Reject kiya gaya") {
+            repository.rejectExpense(
+                ownerId = ws.ownerId,
+                expenseId = expenseId,
+                reason = reason,
+                reviewerName = ws.ownerName.ifBlank { currentDisplayName }
+            )
+        }
+    }
+
+    fun resubmitRejectedExpense(
+        expenseId: String,
+        truck: Truck,
+        expenseName: String,
+        amount: Double,
+        dateIso: String,
+        note: String,
+        parchiPhotoBase64: String
+    ) {
+        val ws = _workspace.value ?: return
+        runAction("Kharcha dobara Owner approval ke liye bhej diya gaya") {
+            repository.resubmitRejectedExpense(
+                ownerId = ws.ownerId,
+                expenseId = expenseId,
+                truck = truck,
+                expenseName = expenseName,
+                amount = amount,
+                dateIso = dateIso,
+                dateMillis = DateUtils.isoToMillis(dateIso),
+                note = note,
+                parchiPhotoBase64 = parchiPhotoBase64
+            )
         }
     }
 
     fun deleteExpense(expenseId: String) {
-        val fleetId = _activeFleetId.value ?: return
-        viewModelScope.launch {
-            val res = repository.deleteExpense(fleetId, expenseId)
-            res.onSuccess {
-                _snackbarMessage.value = "Kharcha entry delete ho gayi."
-            }.onFailure { err ->
-                _snackbarMessage.value = err.message ?: "Delete fail ho gaya"
+        val ws = _workspace.value ?: return
+        runAction("Expense entry delete ho gayi") {
+            repository.deleteExpense(ws.ownerId, expenseId)
+        }
+    }
+
+    // --- NAGAD BHADA / FREIGHT BILLING ---
+
+    fun addBhadaEntry(
+        truck: Truck,
+        partyName: String,
+        routeNote: String,
+        amount: Double,
+        collectionType: String,
+        dateIso: String,
+        supplierId: String = "",
+        supplierName: String = "",
+        driverEmail: String = "",
+        driverKharchaAmount: Double = 0.0,
+        driverSalaryType: String = SalaryTypes.MONTHLY,
+        autoAddDriverKharchaExpense: Boolean = false
+    ) {
+        val ws = _workspace.value ?: return
+        val isOwner = _session.value is SessionResolution.OwnerReady
+        val collectorName = when (val s = _session.value) {
+            is SessionResolution.OwnerReady -> ws.ownerName.ifBlank { currentDisplayName }
+            is SessionResolution.StaffApproved -> s.access.staffName.ifBlank { currentDisplayName }
+            else -> currentDisplayName
+        }
+        val successText = if (autoAddDriverKharchaExpense && driverKharchaAmount > 0.0) {
+            "भाड़ा और ड्राइवर ट्रिप खर्चा दोनों सेव हो गए!"
+        } else {
+            "Bhada entry save ho gayi"
+        }
+        runAction(successText) {
+            val dateMillis = DateUtils.isoToMillis(dateIso)
+            val bhadaRes = repository.addBhadaEntry(
+                workspace = ws,
+                truck = truck,
+                partyName = partyName,
+                routeNote = routeNote,
+                amount = amount,
+                collectionType = collectionType,
+                dateIso = dateIso,
+                dateMillis = dateMillis,
+                isOwner = isOwner,
+                collectorName = collectorName,
+                supplierId = supplierId,
+                supplierName = supplierName,
+                driverEmail = driverEmail,
+                driverKharchaAmount = driverKharchaAmount
+            )
+            if (bhadaRes.isSuccess && autoAddDriverKharchaExpense && driverKharchaAmount > 0.0) {
+                val expName = if (driverSalaryType == SalaryTypes.PER_TRIP) "Driver Salary" else "Driver Bhatta"
+                val routeLabel = buildString {
+                    append(supplierName.ifBlank { partyName })
+                    if (routeNote.isNotBlank()) append(" • $routeNote")
+                    if (driverEmail.isNotBlank()) {
+                        val driverObj = _staffList.value.firstOrNull { it.email.equals(driverEmail, ignoreCase = true) }
+                        val dName = driverObj?.staffName?.ifBlank { driverEmail.substringBefore("@") } ?: driverEmail.substringBefore("@")
+                        append(" (Driver: $dName)")
+                    }
+                }
+                repository.submitExpense(
+                    workspace = ws,
+                    truck = truck,
+                    expenseName = expName,
+                    amount = driverKharchaAmount,
+                    dateIso = dateIso,
+                    dateMillis = dateMillis,
+                    note = routeLabel,
+                    parchiPhotoBase64 = "",
+                    isOwner = isOwner,
+                    submitterName = collectorName
+                )
+            } else {
+                bhadaRes
             }
         }
     }
 
-    private companion object {
-        const val TAG = "TruckHisabVM"
+    fun deleteBhadaEntry(entryId: String) {
+        val ws = _workspace.value ?: return
+        runAction("Bhada entry delete ho gayi") {
+            repository.deleteBhadaEntry(ws.ownerId, entryId)
+        }
+    }
+
+    // --- CASH HANDOVER TO OWNER ---
+
+    fun submitCashHandover(
+        truck: Truck?,
+        amount: Double,
+        mode: String,
+        dateIso: String,
+        note: String
+    ) {
+        val ws = _workspace.value ?: return
+        val staffName = (_session.value as? SessionResolution.StaffApproved)
+            ?.access?.staffName?.ifBlank { currentDisplayName }
+            ?: currentDisplayName
+        runAction("Cash Handover Owner verification ke liye bhej diya gaya") {
+            repository.submitCashHandover(
+                workspace = ws,
+                truck = truck,
+                amount = amount,
+                mode = mode,
+                dateIso = dateIso,
+                dateMillis = DateUtils.isoToMillis(dateIso),
+                note = note,
+                staffName = staffName
+            )
+        }
+    }
+
+    fun approveCashHandover(handoverId: String) {
+        val ws = _workspace.value ?: return
+        runAction("Paisa Mil Gaya — Cash Handover Verify ho gaya") {
+            repository.approveCashHandover(
+                ownerId = ws.ownerId,
+                handoverId = handoverId,
+                reviewerName = ws.ownerName.ifBlank { currentDisplayName }
+            )
+        }
+    }
+
+    fun rejectCashHandover(handoverId: String, reason: String) {
+        val ws = _workspace.value ?: return
+        runAction("Cash Handover Reject kiya gaya") {
+            repository.rejectCashHandover(
+                ownerId = ws.ownerId,
+                handoverId = handoverId,
+                reason = reason,
+                reviewerName = ws.ownerName.ifBlank { currentDisplayName }
+            )
+        }
+    }
+
+    fun resubmitRejectedHandover(
+        handoverId: String,
+        truck: Truck?,
+        amount: Double,
+        mode: String,
+        dateIso: String,
+        note: String
+    ) {
+        val ws = _workspace.value ?: return
+        runAction("Cash Handover dobara verification ke liye bheja gaya") {
+            repository.resubmitRejectedHandover(
+                ownerId = ws.ownerId,
+                handoverId = handoverId,
+                truck = truck,
+                amount = amount,
+                mode = mode,
+                dateIso = dateIso,
+                dateMillis = DateUtils.isoToMillis(dateIso),
+                note = note
+            )
+        }
+    }
+
+    // --- PARTNERS & OWNER SALARY / PERSONAL NIKASI ---
+
+    fun addPartner(
+        partnerName: String,
+        contactInfo: String,
+        linkedTruck: Truck?,
+        sharePercent: Double,
+        investmentAmount: Double,
+        notes: String
+    ) {
+        val ws = _workspace.value ?: return
+        runAction("Partner $partnerName add ho gaya") {
+            repository.addPartner(
+                ownerId = ws.ownerId,
+                partnerName = partnerName,
+                contactInfo = contactInfo,
+                linkedTruck = linkedTruck,
+                sharePercent = sharePercent,
+                investmentAmount = investmentAmount,
+                notes = notes
+            )
+        }
+    }
+
+    fun deletePartner(partnerId: String) {
+        val ws = _workspace.value ?: return
+        runAction("Partner hataya gaya") {
+            repository.deletePartner(ws.ownerId, partnerId)
+        }
+    }
+
+    fun addOwnerWithdrawal(
+        amount: Double,
+        dateIso: String,
+        mode: String,
+        category: String,
+        note: String
+    ) {
+        val ws = _workspace.value ?: return
+        runAction("Owner Nikasi record save ho gaya") {
+            repository.addOwnerWithdrawal(
+                ownerId = ws.ownerId,
+                amount = amount,
+                dateIso = dateIso,
+                dateMillis = DateUtils.isoToMillis(dateIso),
+                mode = mode,
+                category = category,
+                note = note
+            )
+        }
+    }
+
+    fun updateOwnerWithdrawal(
+        withdrawalId: String,
+        amount: Double,
+        dateIso: String,
+        mode: String,
+        category: String,
+        note: String
+    ) {
+        val ws = _workspace.value ?: return
+        runAction("Owner Salary / Nikasi अपडेट हो गई") {
+            repository.updateOwnerWithdrawal(
+                ownerId = ws.ownerId,
+                withdrawalId = withdrawalId,
+                amount = amount,
+                dateIso = dateIso,
+                dateMillis = DateUtils.isoToMillis(dateIso),
+                mode = mode,
+                category = category,
+                note = note
+            )
+        }
+    }
+
+    fun deleteOwnerWithdrawal(withdrawalId: String) {
+        val ws = _workspace.value ?: return
+        runAction("Owner Nikasi record delete ho gaya") {
+            repository.deleteOwnerWithdrawal(ws.ownerId, withdrawalId)
+        }
+    }
+
+    // --- OWNER: SUPPLIER ACCESS MANAGEMENT ---
+
+    fun addSupplierMember(
+        email: String,
+        name: String,
+        category: String,
+        routeLocation: String = "",
+        distanceKm: Double = 0.0,
+        tripDriverKharcha: Double = 0.0,
+        salaryDriverKharcha: Double = 0.0,
+        autoApprove: Boolean = true
+    ) {
+        val ws = _workspace.value ?: return
+        val status = if (autoApprove) AccessStatus.APPROVED else AccessStatus.PENDING
+        runAction("Supplier $name ($status) और ड्राइवर खर्चा रेट सेव हो गया") {
+            repository.addSupplierMember(
+                workspace = ws,
+                email = email,
+                supplierName = name,
+                category = category,
+                routeLocation = routeLocation,
+                distanceKm = distanceKm,
+                tripDriverKharcha = tripDriverKharcha,
+                salaryDriverKharcha = salaryDriverKharcha,
+                initialStatus = status,
+                allSuppliers = _supplierList.value,
+                trucks = _trucks.value
+            )
+        }
+    }
+
+    fun updateSupplierDetails(
+        supplier: SupplierAccess,
+        name: String,
+        category: String,
+        routeLocation: String,
+        distanceKm: Double,
+        tripDriverKharcha: Double,
+        salaryDriverKharcha: Double
+    ) {
+        val ws = _workspace.value ?: return
+        runAction("$name का सप्लायर व ड्राइवर खर्चा रेट अपडेट हो गया") {
+            repository.updateSupplierDetails(
+                workspace = ws,
+                supplier = supplier,
+                supplierName = name,
+                category = category,
+                routeLocation = routeLocation,
+                distanceKm = distanceKm,
+                tripDriverKharcha = tripDriverKharcha,
+                salaryDriverKharcha = salaryDriverKharcha,
+                allSuppliers = _supplierList.value,
+                trucks = _trucks.value
+            )
+        }
+    }
+
+    fun updateSupplierAccessStatus(supplier: SupplierAccess, newStatus: String, statusNote: String = "") {
+        val ws = _workspace.value ?: return
+        runAction("${supplier.supplierName} ka access '$newStatus' update ho gaya") {
+            repository.updateSupplierAccessStatus(
+                workspace = ws,
+                supplier = supplier,
+                newStatus = newStatus,
+                statusNote = statusNote,
+                allSuppliers = _supplierList.value,
+                trucks = _trucks.value
+            )
+        }
+    }
+
+    // --- SUPPLIER HISAB: SUBMIT, APPROVE, REJECT, OWNER EDIT, RESUBMIT ---
+
+    fun submitSupplierEntry(
+        truck: Truck?,
+        itemTitle: String,
+        entryType: String,
+        amount: Double,
+        dateIso: String,
+        billNumber: String,
+        note: String,
+        parchiBase64: String
+    ) {
+        val approved = _session.value as? SessionResolution.SupplierApproved ?: return
+        runAction("Hisab Owner ke review ke liye bhej diya gaya") {
+            repository.submitSupplierEntry(
+                ownerId = approved.access.ownerId,
+                truck = truck,
+                itemTitle = itemTitle,
+                entryType = entryType,
+                amount = amount,
+                dateIso = dateIso,
+                dateMillis = DateUtils.isoToMillis(dateIso),
+                billNumber = billNumber,
+                note = note,
+                parchiPhotoBase64 = parchiBase64,
+                supplierName = approved.access.supplierName.ifBlank { currentDisplayName }
+            )
+        }
+    }
+
+    fun approveSupplierEntry(entryId: String) {
+        val ws = _workspace.value ?: return
+        runAction("Supplier Hisab Approve ho gaya") {
+            repository.approveSupplierEntry(
+                ownerId = ws.ownerId,
+                entryId = entryId,
+                reviewerName = ws.ownerName.ifBlank { currentDisplayName }
+            )
+        }
+    }
+
+    fun rejectSupplierEntry(entryId: String, reason: String) {
+        val ws = _workspace.value ?: return
+        runAction("Supplier Hisab Reject kiya gaya") {
+            repository.rejectSupplierEntry(
+                ownerId = ws.ownerId,
+                entryId = entryId,
+                reason = reason,
+                reviewerName = ws.ownerName.ifBlank { currentDisplayName }
+            )
+        }
+    }
+
+    fun editSupplierEntryByOwner(
+        entryId: String,
+        truck: Truck?,
+        itemTitle: String,
+        entryType: String,
+        newAmount: Double,
+        dateIso: String,
+        billNumber: String,
+        note: String,
+        editNote: String,
+        markApproved: Boolean
+    ) {
+        val ws = _workspace.value ?: return
+        val msg = if (markApproved) "Supplier Hisab Edit aur Approve ho gaya" else "Supplier Hisab Edit ho gaya — Supplier ko dikh jayega"
+        runAction(msg) {
+            repository.editSupplierEntryByOwner(
+                ownerId = ws.ownerId,
+                entryId = entryId,
+                truck = truck,
+                itemTitle = itemTitle,
+                entryType = entryType,
+                newAmount = newAmount,
+                dateIso = dateIso,
+                dateMillis = DateUtils.isoToMillis(dateIso),
+                billNumber = billNumber,
+                note = note,
+                editNote = editNote,
+                markApproved = markApproved,
+                reviewerName = ws.ownerName.ifBlank { currentDisplayName }
+            )
+        }
+    }
+
+    fun resubmitRejectedSupplierEntry(
+        entryId: String,
+        truck: Truck?,
+        itemTitle: String,
+        entryType: String,
+        amount: Double,
+        dateIso: String,
+        billNumber: String,
+        note: String,
+        parchiBase64: String
+    ) {
+        val approved = _session.value as? SessionResolution.SupplierApproved ?: return
+        runAction("Hisab dobara Owner ke approval ke liye bhej diya gaya") {
+            repository.resubmitRejectedSupplierEntry(
+                ownerId = approved.access.ownerId,
+                entryId = entryId,
+                truck = truck,
+                itemTitle = itemTitle,
+                entryType = entryType,
+                amount = amount,
+                dateIso = dateIso,
+                dateMillis = DateUtils.isoToMillis(dateIso),
+                billNumber = billNumber,
+                note = note,
+                parchiPhotoBase64 = parchiBase64
+            )
+        }
+    }
+
+    fun deleteSupplierEntry(entryId: String) {
+        val ws = _workspace.value ?: return
+        runAction("Supplier Hisab entry delete ho gayi") {
+            repository.deleteSupplierEntry(ws.ownerId, entryId)
+        }
+    }
+
+    // --- PDF EXPORT ---
+
+    fun exportAuditPdf(context: Context, onReady: (Uri) -> Unit) {
+        val ws = _workspace.value ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val f = _filters.value
+            val periodLabel = DateUtils.periodLabel(f.dateFilterMode, f.customStartIso, f.customEndIso)
+            val truckLabel = _trucks.value.firstOrNull { it.id == f.selectedTruckId }?.truckNumber ?: "All Trucks"
+            val filterSummary = "Truck: $truckLabel | Status: ${f.selectedStatus}"
+            val range = DateUtils.resolveRange(f.dateFilterMode, f.customStartIso, f.customEndIso)
+            val periodWithdrawals = _ownerWithdrawals.value.filter { DateUtils.inRange(it.dateIso, range) }
+
+            val res = MonthlyPdfGenerator.generateAndGetUri(
+                context = context,
+                workspace = ws,
+                periodLabel = periodLabel,
+                filterSummary = filterSummary,
+                summary = fleetSummary.value,
+                ledgerEntries = filteredAuditLedger.value,
+                ownerWithdrawals = periodWithdrawals
+            )
+            _isBusy.value = false
+            res.fold(
+                onSuccess = { uri -> onReady(uri) },
+                onFailure = { err -> _message.value = err.localizedMessage ?: "PDF banane mein error aaya" }
+            )
+        }
+    }
+
+    private fun runAction(successMsg: String, block: suspend () -> Result<Unit>) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = block()
+            _isBusy.value = false
+            res.fold(
+                onSuccess = { _message.value = successMsg },
+                onFailure = { err -> _message.value = err.localizedMessage ?: "Action fail ho gaya" }
+            )
+        }
+    }
+
+    override fun onCleared() {
+        stopObservers()
+        super.onCleared()
+    }
+
+    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+
+    class Factory(private val context: Context) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return TruckHisabViewModel(TruckHisabRepository(context.applicationContext)) as T
+        }
     }
 }

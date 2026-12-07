@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -16,17 +17,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AddCircle
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Assessment
-import androidx.compose.material.icons.filled.Dashboard
-import androidx.compose.material.icons.filled.LocalGasStation
-import androidx.compose.material.icons.outlined.AddCircleOutline
-import androidx.compose.material.icons.outlined.Assessment
-import androidx.compose.material.icons.outlined.Dashboard
-import androidx.compose.material.icons.outlined.LocalGasStation
+import androidx.compose.material.icons.filled.FactCheck
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LocalShipping
+import androidx.compose.material.icons.filled.ManageAccounts
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -35,11 +36,13 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,6 +50,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,34 +59,72 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
-import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.auth.GoogleAuthHelper
-import com.example.data.TruckHisabRepository
-import com.example.model.BottomTab
-import com.example.model.UiState
-import com.example.model.Vehicle
+import com.example.model.AccessStatus
+import com.example.model.CashHandover
+import com.example.model.DateFilterMode
+import com.example.model.FleetWorkspace
+import com.example.model.OwnerTab
+import com.example.model.OwnerWithdrawal
+import com.example.model.SalaryTypes
+import com.example.model.SessionResolution
+import com.example.model.StaffAccess
+import com.example.model.StaffTab
+import com.example.model.SupplierAccess
+import com.example.model.SupplierEntry
+import com.example.model.SupplierTab
+import com.example.model.Truck
+import com.example.model.TruckExpense
+import com.example.ui.components.ActiveGaadiSwitcherBar
+import com.example.ui.components.AddBhadaDialog
+import com.example.ui.components.AddExpenseNameDialog
+import com.example.ui.components.AddOrEditOwnerNikasiDialog
+import com.example.ui.components.AddOrEditStaffDialog
+import com.example.ui.components.AddOrEditSupplierDialog
 import com.example.ui.components.AddOrEditTruckDialog
+import com.example.ui.components.AddPartnerDialog
+import com.example.ui.components.AiParchiScannerDialog
+import com.example.ui.components.ApproveExpenseDialog
+import com.example.ui.components.CashHandoverDialog
 import com.example.ui.components.CustomDateRangeDialog
-import com.example.ui.components.PartnerFleetSettingsDialog
+import com.example.ui.components.LanguagePickerDialog
+import com.example.ui.components.LanguageSelectionScreen
+import com.example.ui.components.OwnerEditSupplierEntryDialog
+import com.example.ui.components.ParchiPhotoViewerDialog
+import com.example.ui.components.QuickExpenseEntryDialog
+import com.example.ui.components.RejectReasonDialog
+import com.example.ui.components.SupplierHisabEntryDialog
 import com.example.ui.screens.AuthScreen
-import com.example.ui.screens.DashboardScreen
-import com.example.ui.screens.HisabLedgerScreen
-import com.example.ui.screens.KharchaEntryScreen
-import com.example.ui.screens.TripEntryScreen
+import com.example.ui.screens.OwnerApprovalsScreen
+import com.example.ui.screens.OwnerLedgerScreen
+import com.example.ui.screens.OwnerManageScreen
+import com.example.ui.screens.OwnerOnboardingScreen
+import com.example.ui.screens.OwnerTrucksScreen
+import com.example.ui.screens.RoleChoiceScreen
+import com.example.ui.screens.StaffAccessGateScreen
+import com.example.ui.screens.StaffBhadaHandoverScreen
+import com.example.ui.screens.StaffHomeScreen
+import com.example.ui.screens.StaffMyExpensesScreen
+import com.example.ui.screens.SupplierHisabScreen
+import com.example.ui.screens.SupplierSummaryScreen
 import com.example.ui.theme.TruckHisabTheme
+import com.example.util.LanguagePrefs
+import com.example.util.LocalAppLanguage
+import com.example.util.LocalAppStrings
+import com.example.util.configureAppCheck
+import com.example.util.stringsFor
 import com.example.viewmodel.TruckHisabViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Configure Firebase App Check with launch intent before any UI, ViewModel, or Firebase calls
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         setContent {
             TruckHisabTheme {
@@ -94,330 +136,1093 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun AppContent() {
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    val context = LocalContext.current
+    val auth = Firebase.auth
+    var currentUser by remember { mutableStateOf(auth.currentUser) }
+    var selectedLanguage by remember { mutableStateOf(LanguagePrefs.getSavedLanguage(context)) }
+    var hasChosenLanguage by remember { mutableStateOf(LanguagePrefs.hasChosenLanguage(context)) }
+    var showLanguagePicker by remember { mutableStateOf(false) }
 
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
+    DisposableEffect(auth) {
+        val listener = FirebaseAuth.AuthStateListener { fa ->
+            currentUser = fa.currentUser
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+        auth.addAuthStateListener(listener)
+        onDispose { auth.removeAuthStateListener(listener) }
     }
 
-    val user = currentUser
-    if (user == null) {
-        AuthScreen(
-            onAuthSuccess = {
-                currentUser = Firebase.auth.currentUser
-            }
-        )
-    } else {
-        val uid = user.uid
-        val displayName = user.displayName.orEmpty().ifBlank {
-            user.email?.substringBefore("@").orEmpty().ifBlank { "Partner 1" }
-        }
-        val email = user.email.orEmpty()
-
-        // Key composition AND ViewModel by uid so signing out or switching partners cleanly resets listeners
-        key(uid) {
-            val viewModel: TruckHisabViewModel = viewModel(
-                key = uid,
-                factory = viewModelFactory {
-                    initializer {
-                        val app = checkNotNull(this[APPLICATION_KEY]) {
-                            "APPLICATION_KEY missing from CreationExtras"
-                        }
-                        val databaseId = app.getString(R.string.firestore_database_id)
-                        val db = FirebaseFirestore.getInstance(databaseId)
-                        TruckHisabViewModel(
-                            repository = TruckHisabRepository(db),
-                            currentUserId = uid,
-                            userDisplayName = displayName,
-                            userEmail = email
-                        )
-                    }
+    CompositionLocalProvider(
+        LocalAppLanguage provides selectedLanguage,
+        LocalAppStrings provides stringsFor(selectedLanguage)
+    ) {
+        val user = currentUser
+        if (user == null) {
+            AuthScreen(
+                onOpenLanguagePicker = { showLanguagePicker = true },
+                onAuthSuccess = { currentUser = auth.currentUser }
+            )
+        } else if (!hasChosenLanguage) {
+            // Immediately ask user for their preferred Indian language right after login
+            LanguageSelectionScreen(
+                currentLanguage = selectedLanguage,
+                onConfirmLanguage = { lang ->
+                    selectedLanguage = lang
+                    hasChosenLanguage = true
+                    LanguagePrefs.saveLanguage(context, lang, markChosen = true)
                 }
             )
-            TruckHisabShell(viewModel = viewModel)
+        } else {
+            key(user.uid) {
+                AuthenticatedRoot(
+                    uid = user.uid,
+                    onOpenLanguagePicker = { showLanguagePicker = true }
+                )
+            }
+        }
+
+        if (showLanguagePicker) {
+            LanguagePickerDialog(
+                currentLanguage = selectedLanguage,
+                onDismiss = { showLanguagePicker = false },
+                onSelectLanguage = { lang ->
+                    selectedLanguage = lang
+                    hasChosenLanguage = true
+                    LanguagePrefs.saveLanguage(context, lang, markChosen = true)
+                }
+            )
         }
     }
-}
-
-private fun tabIcons(tab: BottomTab): Pair<ImageVector, ImageVector> = when (tab) {
-    BottomTab.DASHBOARD -> Icons.Filled.Dashboard to Icons.Outlined.Dashboard
-    BottomTab.ADD_TRIP -> Icons.Filled.AddCircle to Icons.Outlined.AddCircleOutline
-    BottomTab.ADD_KHARCHA -> Icons.Filled.LocalGasStation to Icons.Outlined.LocalGasStation
-    BottomTab.HISAB_PDF -> Icons.Filled.Assessment to Icons.Outlined.Assessment
 }
 
 @Composable
-private fun TruckHisabShell(viewModel: TruckHisabViewModel) {
+private fun AuthenticatedRoot(
+    uid: String,
+    onOpenLanguagePicker: () -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val vm: TruckHisabViewModel = viewModel(
+        key = uid,
+        factory = TruckHisabViewModel.Factory(context)
+    )
 
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val activeTab by viewModel.activeTab.collectAsStateWithLifecycle()
-    val editingTrip by viewModel.editingTrip.collectAsStateWithLifecycle()
-    val editingExpense by viewModel.editingExpense.collectAsStateWithLifecycle()
-    val prefillCategory by viewModel.prefillExpenseCategory.collectAsStateWithLifecycle()
-    val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
-    val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
+    val session by vm.session.collectAsStateWithLifecycle()
+    val workspace by vm.workspace.collectAsStateWithLifecycle()
+    val isBusy by vm.isBusy.collectAsStateWithLifecycle()
+    val message by vm.message.collectAsStateWithLifecycle()
+    val streamError by vm.streamError.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var showAddTruckDialog by remember { mutableStateOf(false) }
-    var editingVehicle by remember { mutableStateOf<Vehicle?>(null) }
-    var showPartnerSettings by remember { mutableStateOf(false) }
-    var showCustomDateDialog by remember { mutableStateOf(false) }
-
-    LaunchedEffect(snackbarMessage) {
-        val msg = snackbarMessage
-        if (msg != null) {
-            snackbarHostState.showSnackbar(msg)
-            viewModel.consumeSnackbar()
+    LaunchedEffect(message) {
+        message?.let {
+            snackbarHostState.showSnackbar(it)
+            vm.consumeMessage()
         }
     }
 
-    // BackHandler returns from secondary tabs or active edits back to Dashboard/Ledger
-    BackHandler(enabled = activeTab != BottomTab.DASHBOARD) {
-        if (editingTrip != null || editingExpense != null) {
-            viewModel.cancelEdit()
-        } else {
-            viewModel.selectTab(BottomTab.DASHBOARD)
+    LaunchedEffect(streamError) {
+        streamError?.let {
+            snackbarHostState.showSnackbar(it)
+            vm.clearStreamError()
         }
     }
 
-    val successData = (uiState as? UiState.Success)?.data
-
-    // Modals
-    if (showAddTruckDialog && successData != null) {
-        AddOrEditTruckDialog(
-            existingVehicle = null,
-            isSaving = isSaving,
-            onDismiss = { showAddTruckDialog = false },
-            onSave = { number, model, driver ->
-                viewModel.addVehicle(number, model, driver) {
-                    showAddTruckDialog = false
-                }
-            }
-        )
+    val performSignOut: () -> Unit = {
+        GoogleAuthHelper.signOut(credentialManager, scope) {}
     }
 
-    if (editingVehicle != null && successData != null) {
-        val target = editingVehicle!!
-        AddOrEditTruckDialog(
-            existingVehicle = target,
-            isSaving = isSaving,
-            onDismiss = { editingVehicle = null },
-            onSave = { number, model, driver ->
-                viewModel.updateVehicle(target.id, number, model, driver) {
-                    editingVehicle = null
+    when (val sess = session) {
+        SessionResolution.Loading -> {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    CircularProgressIndicator()
+                    Text("Account check ho raha hai...", style = MaterialTheme.typography.bodyMedium)
                 }
             }
-        )
+        }
+
+        is SessionResolution.Error -> {
+            Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Load Error", style = MaterialTheme.typography.headlineSmall)
+                    Text(sess.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                    Button(onClick = { vm.refreshSession() }) { Text("Retry") }
+                    OutlinedButton(onClick = performSignOut) { Text("Sign Out") }
+                }
+            }
+        }
+
+        SessionResolution.ChooseRole -> {
+            RoleChoiceScreen(
+                userEmail = vm.currentEmail,
+                userName = vm.currentDisplayName,
+                onSelectOwner = { vm.chooseOwnerRole() },
+                onSelectStaff = { vm.chooseStaffRole() },
+                onSelectSupplier = { vm.chooseSupplierRole() },
+                onOpenLanguagePicker = onOpenLanguagePicker,
+                onSignOut = performSignOut
+            )
+        }
+
+        SessionResolution.OwnerOnboarding -> {
+            OwnerOnboardingScreen(
+                ownerEmail = vm.currentEmail,
+                defaultOwnerName = vm.currentDisplayName,
+                isBusy = isBusy,
+                onBackToRoleChoice = { vm.backToRoleChooser() },
+                onCompleteSetup = { firm, ownerName, trucks, items, staff, partners ->
+                    vm.completeOwnerSetup(firm, ownerName, trucks, items, staff, partners)
+                }
+            )
+        }
+
+        is SessionResolution.StaffPending,
+        is SessionResolution.StaffDenied,
+        is SessionResolution.StaffNotAdded -> {
+            StaffAccessGateScreen(
+                state = sess,
+                userEmail = vm.currentEmail,
+                onRefreshStatus = { vm.chooseStaffRole() },
+                onSwitchToOwnerSetup = { vm.backToRoleChooser() },
+                onSignOut = performSignOut
+            )
+        }
+
+        is SessionResolution.SupplierPending,
+        is SessionResolution.SupplierDenied,
+        is SessionResolution.SupplierNotAdded -> {
+            StaffAccessGateScreen(
+                state = sess,
+                userEmail = vm.currentEmail,
+                onRefreshStatus = { vm.chooseSupplierRole() },
+                onSwitchToOwnerSetup = { vm.backToRoleChooser() },
+                onSignOut = performSignOut
+            )
+        }
+
+        is SessionResolution.OwnerReady -> {
+            val ws = workspace ?: FleetWorkspace(ownerId = sess.ownerId, ownerEmail = vm.currentEmail, ownerName = vm.currentDisplayName)
+            OwnerAppShell(
+                vm = vm,
+                workspace = ws,
+                snackbarHostState = snackbarHostState,
+                onOpenLanguagePicker = onOpenLanguagePicker,
+                onSignOut = performSignOut
+            )
+        }
+
+        is SessionResolution.StaffApproved -> {
+            StaffAppShell(
+                vm = vm,
+                workspace = workspace,
+                staffAccess = sess.access,
+                snackbarHostState = snackbarHostState,
+                onOpenLanguagePicker = onOpenLanguagePicker,
+                onSignOut = performSignOut
+            )
+        }
+
+        is SessionResolution.SupplierApproved -> {
+            SupplierAppShell(
+                vm = vm,
+                workspace = workspace,
+                supplierAccess = sess.access,
+                snackbarHostState = snackbarHostState,
+                onOpenLanguagePicker = onOpenLanguagePicker,
+                onSignOut = performSignOut
+            )
+        }
+    }
+}
+
+private data class QuickExpenseLaunch(
+    val expenseName: String,
+    val truckId: String? = null,
+    val initialAmount: Double? = null,
+    val initialNote: String = ""
+)
+
+@Composable
+private fun OwnerAppShell(
+    vm: TruckHisabViewModel,
+    workspace: FleetWorkspace,
+    snackbarHostState: SnackbarHostState,
+    onOpenLanguagePicker: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    val context = LocalContext.current
+    val strings = LocalAppStrings.current
+    var currentTab by rememberSaveable { mutableStateOf(OwnerTab.TRUCKS) }
+
+    BackHandler(enabled = currentTab != OwnerTab.TRUCKS) {
+        currentTab = OwnerTab.TRUCKS
     }
 
-    if (showPartnerSettings && successData?.fleet != null) {
-        PartnerFleetSettingsDialog(
-            fleet = successData.fleet,
-            isSaving = isSaving,
-            onDismiss = { showPartnerSettings = false },
-            onSaveSettings = { fleetName, p1, p2, p3 ->
-                viewModel.updateFleetSettings(fleetName, p1, p2, p3) {
-                    showPartnerSettings = false
-                }
-            },
-            onJoinFleet = { code ->
-                viewModel.joinSharedFleet(code) {
-                    showPartnerSettings = false
-                }
-            },
-            onCopiedInviteCode = {
-                viewModel.showMessage("Invite code copy ho gaya! WhatsApp par share karein.")
-            },
-            onSignOut = {
-                showPartnerSettings = false
-                GoogleAuthHelper.signOut(credentialManager, scope)
-            }
-        )
-    }
+    val trucks by vm.trucks.collectAsStateWithLifecycle()
+    val activeTruck by vm.activeTruck.collectAsStateWithLifecycle()
+    val expenses by vm.scopedExpenses.collectAsStateWithLifecycle()
+    val handovers by vm.scopedCashHandovers.collectAsStateWithLifecycle()
+    val staffList by vm.staffList.collectAsStateWithLifecycle()
+    val supplierList by vm.supplierList.collectAsStateWithLifecycle()
+    val supplierEntries by vm.scopedSupplierEntries.collectAsStateWithLifecycle()
+    val partners by vm.partners.collectAsStateWithLifecycle()
+    val withdrawals by vm.ownerWithdrawals.collectAsStateWithLifecycle()
+    val summary by vm.fleetSummary.collectAsStateWithLifecycle()
+    val auditLedger by vm.filteredAuditLedger.collectAsStateWithLifecycle()
+    val filters by vm.filters.collectAsStateWithLifecycle()
+    val expenseItems by vm.quickExpenseItems.collectAsStateWithLifecycle()
+    val supplierRoutes by vm.activeSupplierRoutes.collectAsStateWithLifecycle()
+    val aiScanState by vm.aiScanState.collectAsStateWithLifecycle()
+    val isBusy by vm.isBusy.collectAsStateWithLifecycle()
 
-    if (showCustomDateDialog && successData != null) {
-        CustomDateRangeDialog(
-            initialStartIso = successData.customStartIso,
-            initialEndIso = successData.customEndIso,
-            onDismiss = { showCustomDateDialog = false },
-            onApply = { startIso, endIso ->
-                viewModel.setCustomDateRange(startIso, endIso)
-                showCustomDateDialog = false
-            }
-        )
-    }
+    val pendingTotal = summary.pendingExpenseCount + summary.pendingHandoverCount + summary.pendingSupplierCount
+
+    // Dialog states
+    var showAddTruck by remember { mutableStateOf(false) }
+    var editingTruck by remember { mutableStateOf<Truck?>(null) }
+    var showAddExpenseName by remember { mutableStateOf(false) }
+    var quickExpenseTrigger by remember { mutableStateOf<QuickExpenseLaunch?>(null) }
+    var showAiScanner by remember { mutableStateOf(false) }
+    var bhadaTruckId by remember { mutableStateOf<String?>(null) }
+    var showAddBhada by remember { mutableStateOf(false) }
+    var approvingExpense by remember { mutableStateOf<TruckExpense?>(null) }
+    var rejectingExpense by remember { mutableStateOf<TruckExpense?>(null) }
+    var rejectingHandover by remember { mutableStateOf<CashHandover?>(null) }
+    var staffStatusRejectTarget by remember { mutableStateOf<Pair<StaffAccess, String>?>(null) }
+    var supplierStatusRejectTarget by remember { mutableStateOf<Pair<SupplierAccess, String>?>(null) }
+    var editingSupplierEntry by remember { mutableStateOf<SupplierEntry?>(null) }
+    var rejectingSupplierEntry by remember { mutableStateOf<SupplierEntry?>(null) }
+    var showAddStaff by remember { mutableStateOf(false) }
+    var editingStaff by remember { mutableStateOf<StaffAccess?>(null) }
+    var showAddSupplier by remember { mutableStateOf(false) }
+    var editingSupplier by remember { mutableStateOf<SupplierAccess?>(null) }
+    var showAddPartner by remember { mutableStateOf(false) }
+    var showAddNikasi by remember { mutableStateOf(false) }
+    var editingNikasi by remember { mutableStateOf<OwnerWithdrawal?>(null) }
+    var showCustomDate by remember { mutableStateOf(false) }
+    var viewingPhoto by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    val navItems = listOf(
+        Triple(OwnerTab.TRUCKS, strings.tabTrucks, Icons.Filled.LocalShipping),
+        Triple(OwnerTab.APPROVALS, strings.tabApprovals, Icons.Filled.FactCheck),
+        Triple(OwnerTab.LEDGER, strings.tabLedger, Icons.Filled.ReceiptLong),
+        Triple(OwnerTab.MANAGE, strings.tabManage, Icons.Filled.ManageAccounts)
+    )
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useRail = maxWidth >= 680.dp
+        val useRail = maxWidth >= 600.dp
 
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
                 if (!useRail) {
                     NavigationBar {
-                        BottomTab.entries.forEach { tab ->
-                            val selected = activeTab == tab
-                            val (filled, outlined) = tabIcons(tab)
+                        navItems.forEach { (tab, label, icon) ->
                             NavigationBarItem(
-                                selected = selected,
-                                onClick = { viewModel.selectTab(tab) },
+                                selected = currentTab == tab,
+                                onClick = { currentTab = tab },
                                 icon = {
-                                    Icon(
-                                        imageVector = if (selected) filled else outlined,
-                                        contentDescription = tab.label
-                                    )
+                                    OwnerTabIcon(icon = icon, label = label, badgeCount = if (tab == OwnerTab.APPROVALS) pendingTotal else 0)
                                 },
-                                label = { Text(tab.label, maxLines = 1) },
-                                modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                                label = { Text(label, maxLines = 1) },
+                                modifier = Modifier.testTag("owner_tab_${tab.name.lowercase()}")
                             )
                         }
                     }
                 }
             }
         ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
+            Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
                 if (useRail) {
                     NavigationRail {
-                        BottomTab.entries.forEach { tab ->
-                            val selected = activeTab == tab
-                            val (filled, outlined) = tabIcons(tab)
+                        Spacer(Modifier.height(12.dp))
+                        navItems.forEach { (tab, label, icon) ->
                             NavigationRailItem(
-                                selected = selected,
-                                onClick = { viewModel.selectTab(tab) },
+                                selected = currentTab == tab,
+                                onClick = { currentTab = tab },
                                 icon = {
-                                    Icon(
-                                        imageVector = if (selected) filled else outlined,
-                                        contentDescription = tab.label
-                                    )
+                                    OwnerTabIcon(icon = icon, label = label, badgeCount = if (tab == OwnerTab.APPROVALS) pendingTotal else 0)
                                 },
-                                label = { Text(tab.label) },
-                                modifier = Modifier.testTag("nav_rail_${tab.name.lowercase()}")
+                                label = { Text(label, maxLines = 1) },
+                                modifier = Modifier.testTag("owner_rail_${tab.name.lowercase()}")
                             )
                         }
                     }
                 }
 
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.TopCenter
-                ) {
-                    val contentModifier = Modifier
-                        .fillMaxSize()
-                        .widthIn(max = 760.dp)
+                Column(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    ActiveGaadiSwitcherBar(
+                        trucks = trucks,
+                        selectedTruckId = filters.selectedTruckId,
+                        onSelectTruck = { vm.updateTruckFilter(it) },
+                        onTapAddTruck = { showAddTruck = true }
+                    )
+                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    when (currentTab) {
+                        OwnerTab.TRUCKS -> OwnerTrucksScreen(
+                            workspace = workspace,
+                            summary = summary,
+                            expenseItems = expenseItems,
+                            filters = filters,
+                            activeTruck = activeTruck,
+                            onSelectTruck = { vm.updateTruckFilter(it) },
+                            onSelectDateMode = { vm.updateDateFilter(it) },
+                            onOpenCustomDate = { showCustomDate = true },
+                            onTapAddTruck = { showAddTruck = true },
+                            onTapEditTruck = { editingTruck = it },
+                            onTapAddExpenseName = { showAddExpenseName = true },
+                            onTapQuickExpense = { name, truckId ->
+                                quickExpenseTrigger = QuickExpenseLaunch(
+                                    expenseName = name,
+                                    truckId = truckId ?: activeTruck?.id
+                                )
+                            },
+                            onTapAddBhada = { truckId ->
+                                bhadaTruckId = truckId ?: activeTruck?.id
+                                showAddBhada = true
+                            },
+                            onOpenAiScanner = {
+                                vm.resetAiScanState()
+                                showAiScanner = true
+                            },
+                            onGoToApprovals = { currentTab = OwnerTab.APPROVALS },
+                            onOpenLanguagePicker = onOpenLanguagePicker
+                        )
 
-                    when (val state = uiState) {
-                        is UiState.Loading -> {
-                            Column(
-                                modifier = Modifier.fillMaxSize(),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                CircularProgressIndicator(modifier = Modifier.size(40.dp))
-                                Spacer(Modifier.height(14.dp))
-                                Text(
-                                    text = "Truck Hisab live sync ho raha hai...",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
+                        OwnerTab.APPROVALS -> OwnerApprovalsScreen(
+                            expenses = expenses,
+                            handovers = handovers,
+                            supplierEntries = supplierEntries,
+                            expenseItems = expenseItems,
+                            staffSummaries = summary.staffCashSummaries,
+                            onApproveExpenseClick = { approvingExpense = it },
+                            onRejectExpenseClick = { rejectingExpense = it },
+                            onApproveHandoverClick = { vm.approveCashHandover(it.id) },
+                            onRejectHandoverClick = { rejectingHandover = it },
+                            onApproveSupplierEntryClick = { vm.approveSupplierEntry(it.id) },
+                            onEditSupplierEntryClick = { editingSupplierEntry = it },
+                            onRejectSupplierEntryClick = { rejectingSupplierEntry = it },
+                            onViewParchiPhoto = { title, b64 -> viewingPhoto = title to b64 }
+                        )
 
-                        is UiState.Error -> {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                Text(
-                                    text = "Data Load Nahi Ho Paya",
-                                    style = MaterialTheme.typography.titleLarge
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    text = state.message,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.height(16.dp))
-                                Button(onClick = { viewModel.initializeSession() }) {
-                                    Text("Dobara Retry Karein")
+                        OwnerTab.LEDGER -> OwnerLedgerScreen(
+                            entries = auditLedger,
+                            trucks = trucks,
+                            staffList = staffList,
+                            partners = partners,
+                            expenseItems = expenseItems,
+                            filters = filters,
+                            isBusy = isBusy,
+                            onSelectDateMode = { vm.updateDateFilter(it) },
+                            onOpenCustomDate = { showCustomDate = true },
+                            onSelectTruck = { vm.updateTruckFilter(it) },
+                            onSelectStaff = { vm.updateStaffFilter(it) },
+                            onSelectPartner = { vm.updatePartnerFilter(it) },
+                            onSelectExpenseItem = { vm.updateExpenseItemFilter(it) },
+                            onSelectStatus = { vm.updateStatusFilter(it) },
+                            onResetFilters = { vm.resetFilters() },
+                            onExportPdf = {
+                                vm.exportAuditPdf(context) { uri ->
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "application/pdf"
+                                        putExtra(Intent.EXTRA_STREAM, uri)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    context.startActivity(Intent.createChooser(shareIntent, "Share Fleet Audit PDF"))
                                 }
-                            }
-                        }
+                            },
+                            onViewParchiPhoto = { title, b64 -> viewingPhoto = title to b64 },
+                            onApproveExpense = { approvingExpense = it },
+                            onRejectExpense = { rejectingExpense = it },
+                            onDeleteExpense = { vm.deleteExpense(it) },
+                            onDeleteBhada = { vm.deleteBhadaEntry(it) },
+                            onApproveSupplierEntry = { vm.approveSupplierEntry(it.id) },
+                            onEditSupplierEntry = { editingSupplierEntry = it },
+                            onRejectSupplierEntry = { rejectingSupplierEntry = it },
+                            onDeleteSupplierEntry = { vm.deleteSupplierEntry(it) }
+                        )
 
-                        is UiState.Success -> {
-                            val data = state.data
-                            when (activeTab) {
-                                BottomTab.DASHBOARD -> DashboardScreen(
-                                    data = data,
-                                    onSelectVehicle = { viewModel.selectVehicle(it) },
-                                    onAddTruckClick = { showAddTruckDialog = true },
-                                    onEditTruckClick = { editingVehicle = it },
-                                    onSelectDateMode = { viewModel.setDateFilterMode(it) },
-                                    onOpenCustomDatePicker = { showCustomDateDialog = true },
-                                    onRechargeFastagClick = { viewModel.openFastagRecharge() },
-                                    onOpenPartnerSettings = { showPartnerSettings = true },
-                                    modifier = contentModifier
+                        OwnerTab.MANAGE -> OwnerManageScreen(
+                            workspace = workspace,
+                            summary = summary,
+                            staffList = staffList,
+                            supplierList = supplierList,
+                            supplierEntries = supplierEntries,
+                            withdrawals = withdrawals,
+                            onTapAddStaff = { showAddStaff = true },
+                            onEditStaffSalary = { editingStaff = it },
+                            onPayStaffSalary = { staff, cash ->
+                                val suggested = cash?.estimatedSalaryEarned?.takeIf { it > 0.0 }
+                                    ?: staff.baseSalaryAmount.takeIf { it > 0.0 }
+                                val noteText = "${staff.staffName} (${SalaryTypes.shortLabel(staff.salaryType)})"
+                                quickExpenseTrigger = QuickExpenseLaunch(
+                                    expenseName = "Driver Salary",
+                                    truckId = activeTruck?.id,
+                                    initialAmount = suggested,
+                                    initialNote = noteText
                                 )
-
-                                BottomTab.ADD_TRIP -> TripEntryScreen(
-                                    data = data,
-                                    editingTrip = editingTrip,
-                                    isSaving = isSaving,
-                                    onSaveTrip = { vehicle, dateIso, party, from, to, weight, rate, total, advance, balance, status, receivedBy, notes ->
-                                        viewModel.saveTrip(
-                                            vehicle, dateIso, party, from, to, weight, rate, total,
-                                            advance, balance, status, receivedBy, notes
-                                        )
-                                    },
-                                    onCancelEdit = { viewModel.cancelEdit() },
-                                    modifier = contentModifier
-                                )
-
-                                BottomTab.ADD_KHARCHA -> KharchaEntryScreen(
-                                    data = data,
-                                    editingExpense = editingExpense,
-                                    prefillCategory = prefillCategory,
-                                    isSaving = isSaving,
-                                    onSaveExpense = { vehicle, dateIso, cat, amount, litres, paidBy, notes ->
-                                        viewModel.saveExpense(vehicle, dateIso, cat, amount, litres, paidBy, notes)
-                                    },
-                                    onCancelEdit = { viewModel.cancelEdit() },
-                                    modifier = contentModifier
-                                )
-
-                                BottomTab.HISAB_PDF -> HisabLedgerScreen(
-                                    data = data,
-                                    onSetTypeFilter = { viewModel.setLedgerTypeFilter(it) },
-                                    onSetCategoryFilter = { viewModel.setLedgerCategoryFilter(it) },
-                                    onSetPartnerFilter = { viewModel.setLedgerPartnerFilter(it) },
-                                    onEditTrip = { viewModel.startEditTrip(it) },
-                                    onDeleteTrip = { viewModel.deleteTrip(it) },
-                                    onEditExpense = { viewModel.startEditExpense(it) },
-                                    onDeleteExpense = { viewModel.deleteExpense(it) },
-                                    onShowMessage = { viewModel.showMessage(it) },
-                                    modifier = contentModifier
-                                )
-                            }
-                        }
+                            },
+                            onApproveStaff = { vm.updateStaffAccessStatus(it, AccessStatus.APPROVED, "") },
+                            onRejectStaff = { staffStatusRejectTarget = it to AccessStatus.REJECTED },
+                            onBlockStaff = { staffStatusRejectTarget = it to AccessStatus.BLOCKED },
+                            onTapAddSupplier = { showAddSupplier = true },
+                            onEditSupplier = { editingSupplier = it },
+                            onApproveSupplier = { vm.updateSupplierAccessStatus(it, AccessStatus.APPROVED, "") },
+                            onRejectSupplier = { supplierStatusRejectTarget = it to AccessStatus.REJECTED },
+                            onBlockSupplier = { supplierStatusRejectTarget = it to AccessStatus.BLOCKED },
+                            onTapAddPartner = { showAddPartner = true },
+                            onDeletePartner = { vm.deletePartner(it) },
+                            onTapAddOwnerNikasi = { showAddNikasi = true },
+                            onEditOwnerNikasi = { editingNikasi = it },
+                            onDeleteOwnerNikasi = { vm.deleteOwnerWithdrawal(it) },
+                            onOpenLanguagePicker = onOpenLanguagePicker,
+                            onSignOut = onSignOut
+                        )
+                    }
                     }
                 }
             }
         }
     }
+
+    // --- OWNER MODALS ---
+    if (showAddTruck) {
+        AddOrEditTruckDialog(
+            onDismiss = { showAddTruck = false },
+            onSave = { num, model, driver -> vm.addTruck(num, model, driver) }
+        )
+    }
+    editingTruck?.let { t ->
+        AddOrEditTruckDialog(
+            existingTruck = t,
+            onDismiss = { editingTruck = null },
+            onSave = { num, model, driver -> vm.updateTruck(t.id, num, model, driver) }
+        )
+    }
+    if (showAddExpenseName) {
+        AddExpenseNameDialog(
+            onDismiss = { showAddExpenseName = false },
+            onAdd = { vm.addCustomExpenseItem(it) }
+        )
+    }
+    quickExpenseTrigger?.let { launch ->
+        QuickExpenseEntryDialog(
+            initialExpenseName = launch.expenseName,
+            expenseItems = expenseItems,
+            trucks = trucks,
+            preselectedTruckId = launch.truckId ?: activeTruck?.id,
+            initialAmount = launch.initialAmount,
+            initialNote = launch.initialNote,
+            supplierRoutes = supplierRoutes,
+            isOwner = true,
+            onDismiss = { quickExpenseTrigger = null },
+            onSubmit = { truck, name, amt, dateIso, note, photo ->
+                vm.submitExpense(truck, name, amt, dateIso, note, photo)
+            }
+        )
+    }
+    if (showAiScanner) {
+        AiParchiScannerDialog(
+            trucks = trucks,
+            preselectedTruckId = activeTruck?.id,
+            expenseItems = expenseItems,
+            isOwner = true,
+            scanState = aiScanState,
+            onStartScan = { uri, text -> vm.scanHandwrittenPage(context, uri, text) },
+            onResetScan = { vm.resetAiScanState() },
+            onDismiss = { showAiScanner = false },
+            onConfirmAutoAdd = { truck, entries, photo ->
+                vm.submitScannedExpenses(truck, entries, photo)
+            }
+        )
+    }
+    if (showAddBhada) {
+        AddBhadaDialog(
+            trucks = trucks,
+            preselectedTruckId = bhadaTruckId ?: activeTruck?.id,
+            supplierRoutes = supplierRoutes,
+            staffList = staffList,
+            isOwner = true,
+            onDismiss = { showAddBhada = false },
+            onSubmit = { truck, party, route, amt, type, dateIso, supId, supName, driverEmail, driverKharcha, driverSalType, autoAddExpense ->
+                vm.addBhadaEntry(
+                    truck = truck,
+                    partyName = party,
+                    routeNote = route,
+                    amount = amt,
+                    collectionType = type,
+                    dateIso = dateIso,
+                    supplierId = supId,
+                    supplierName = supName,
+                    driverEmail = driverEmail,
+                    driverKharchaAmount = driverKharcha,
+                    driverSalaryType = driverSalType,
+                    autoAddDriverKharchaExpense = autoAddExpense
+                )
+            }
+        )
+    }
+    approvingExpense?.let { exp ->
+        ApproveExpenseDialog(
+            expense = exp,
+            onDismiss = { approvingExpense = null },
+            onConfirmApprove = { approvedAmt -> vm.approveExpense(exp.id, approvedAmt) }
+        )
+    }
+    rejectingExpense?.let { exp ->
+        RejectReasonDialog(
+            title = "Reject Kharcha",
+            subtitle = "${exp.truckNumber} • ${exp.expenseName} (${exp.submittedByName})",
+            onDismiss = { rejectingExpense = null },
+            onConfirm = { reason -> vm.rejectExpense(exp.id, reason) }
+        )
+    }
+    rejectingHandover?.let { h ->
+        RejectReasonDialog(
+            title = "Reject Cash Handover",
+            subtitle = "${h.staffName} • ${h.mode} Handover",
+            placeholder = "e.g. Paisa nahi mila / galat amount",
+            onDismiss = { rejectingHandover = null },
+            onConfirm = { reason -> vm.rejectCashHandover(h.id, reason) }
+        )
+    }
+    staffStatusRejectTarget?.let { (st, targetStatus) ->
+        val isBlock = targetStatus == AccessStatus.BLOCKED
+        RejectReasonDialog(
+            title = if (isBlock) "Block Staff Access" else "Reject Staff Access",
+            subtitle = "${st.staffName} (${st.email})",
+            confirmLabel = if (isBlock) "Block Karein" else "Reject Karein",
+            placeholder = "Reason (Optional)",
+            onDismiss = { staffStatusRejectTarget = null },
+            onConfirm = { note -> vm.updateStaffAccessStatus(st, targetStatus, note) }
+        )
+    }
+    if (showAddStaff) {
+        AddOrEditStaffDialog(
+            onDismiss = { showAddStaff = false },
+            onSave = { email, name, role, auto, salaryType, baseSalary, commPct, defaultRouteKharcha, salaryNote ->
+                vm.addStaffMember(
+                    email = email,
+                    name = name,
+                    designation = role,
+                    autoApprove = auto,
+                    salaryType = salaryType,
+                    baseSalaryAmount = baseSalary,
+                    commissionPercent = commPct,
+                    defaultRouteKharcha = defaultRouteKharcha,
+                    salaryNote = salaryNote
+                )
+            }
+        )
+    }
+    editingStaff?.let { st ->
+        AddOrEditStaffDialog(
+            existingStaff = st,
+            onDismiss = { editingStaff = null },
+            onSave = { _, name, role, _, salaryType, baseSalary, commPct, defaultRouteKharcha, salaryNote ->
+                vm.updateStaffSalaryAndProfile(
+                    staff = st,
+                    name = name,
+                    designation = role,
+                    salaryType = salaryType,
+                    baseSalaryAmount = baseSalary,
+                    commissionPercent = commPct,
+                    defaultRouteKharcha = defaultRouteKharcha,
+                    salaryNote = salaryNote
+                )
+            }
+        )
+    }
+    if (showAddSupplier) {
+        AddOrEditSupplierDialog(
+            onDismiss = { showAddSupplier = false },
+            onSave = { email, name, cat, routeLoc, distKm, tripKharcha, salKharcha, auto ->
+                vm.addSupplierMember(
+                    email = email,
+                    name = name,
+                    category = cat,
+                    routeLocation = routeLoc,
+                    distanceKm = distKm,
+                    tripDriverKharcha = tripKharcha,
+                    salaryDriverKharcha = salKharcha,
+                    autoApprove = auto
+                )
+            }
+        )
+    }
+    editingSupplier?.let { sup ->
+        AddOrEditSupplierDialog(
+            existingSupplier = sup,
+            onDismiss = { editingSupplier = null },
+            onSave = { _, name, cat, routeLoc, distKm, tripKharcha, salKharcha, _ ->
+                vm.updateSupplierDetails(
+                    supplier = sup,
+                    name = name,
+                    category = cat,
+                    routeLocation = routeLoc,
+                    distanceKm = distKm,
+                    tripDriverKharcha = tripKharcha,
+                    salaryDriverKharcha = salKharcha
+                )
+            }
+        )
+    }
+    supplierStatusRejectTarget?.let { (sup, targetStatus) ->
+        val isBlock = targetStatus == AccessStatus.BLOCKED
+        RejectReasonDialog(
+            title = if (isBlock) "Block Supplier Access" else "Reject Supplier Access",
+            subtitle = "${sup.supplierName} (${sup.email})",
+            confirmLabel = if (isBlock) "Block Karein" else "Reject Karein",
+            placeholder = "Reason (Optional)",
+            onDismiss = { supplierStatusRejectTarget = null },
+            onConfirm = { note -> vm.updateSupplierAccessStatus(sup, targetStatus, note) }
+        )
+    }
+    editingSupplierEntry?.let { entry ->
+        OwnerEditSupplierEntryDialog(
+            entry = entry,
+            trucks = trucks,
+            onDismiss = { editingSupplierEntry = null },
+            onSave = { truck, title, type, amt, dateIso, billNo, note, editNote, markApproved ->
+                vm.editSupplierEntryByOwner(
+                    entryId = entry.id,
+                    truck = truck,
+                    itemTitle = title,
+                    entryType = type,
+                    newAmount = amt,
+                    dateIso = dateIso,
+                    billNumber = billNo,
+                    note = note,
+                    editNote = editNote,
+                    markApproved = markApproved
+                )
+            }
+        )
+    }
+    rejectingSupplierEntry?.let { entry ->
+        RejectReasonDialog(
+            title = "Reject Supplier Hisab",
+            subtitle = "${entry.supplierName} • ${entry.itemTitle} (${entry.truckNumber})",
+            placeholder = "e.g. Bill amount galat hai / Parchi clear nahi hai",
+            onDismiss = { rejectingSupplierEntry = null },
+            onConfirm = { reason -> vm.rejectSupplierEntry(entry.id, reason) }
+        )
+    }
+    if (showAddPartner) {
+        AddPartnerDialog(
+            trucks = trucks,
+            onDismiss = { showAddPartner = false },
+            onAdd = { name, contact, truck, share, invest, notes ->
+                vm.addPartner(name, contact, truck, share, invest, notes)
+            }
+        )
+    }
+    if (showAddNikasi) {
+        AddOrEditOwnerNikasiDialog(
+            onDismiss = { showAddNikasi = false },
+            onSave = { amt, dateIso, mode, cat, note ->
+                vm.addOwnerWithdrawal(amt, dateIso, mode, cat, note)
+            }
+        )
+    }
+    editingNikasi?.let { w ->
+        AddOrEditOwnerNikasiDialog(
+            existingWithdrawal = w,
+            onDismiss = { editingNikasi = null },
+            onSave = { amt, dateIso, mode, cat, note ->
+                vm.updateOwnerWithdrawal(w.id, amt, dateIso, mode, cat, note)
+            }
+        )
+    }
+    if (showCustomDate) {
+        CustomDateRangeDialog(
+            initialStartIso = filters.customStartIso,
+            initialEndIso = filters.customEndIso,
+            onDismiss = { showCustomDate = false },
+            onApply = { s, e -> vm.updateDateFilter(DateFilterMode.CUSTOM_RANGE, s, e) }
+        )
+    }
+    viewingPhoto?.let { (title, b64) ->
+        ParchiPhotoViewerDialog(title = title, base64Photo = b64, onDismiss = { viewingPhoto = null })
+    }
 }
+
+@Composable
+private fun OwnerTabIcon(icon: ImageVector, label: String, badgeCount: Int) {
+    if (badgeCount > 0) {
+        BadgedBox(badge = { Badge { Text(badgeCount.toString()) } }) {
+            Icon(icon, contentDescription = label)
+        }
+    } else {
+        Icon(icon, contentDescription = label)
+    }
+}
+
+@Composable
+private fun StaffAppShell(
+    vm: TruckHisabViewModel,
+    workspace: FleetWorkspace?,
+    staffAccess: StaffAccess,
+    snackbarHostState: SnackbarHostState,
+    onOpenLanguagePicker: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    var currentTab by rememberSaveable { mutableStateOf(StaffTab.HOME) }
+    BackHandler(enabled = currentTab != StaffTab.HOME) {
+        currentTab = StaffTab.HOME
+    }
+
+    val trucks by vm.trucks.collectAsStateWithLifecycle()
+    val filters by vm.filters.collectAsStateWithLifecycle()
+    val activeTruck by vm.activeTruck.collectAsStateWithLifecycle()
+    val expenses by vm.scopedExpenses.collectAsStateWithLifecycle()
+    val bhadaEntries by vm.scopedBhadaEntries.collectAsStateWithLifecycle()
+    val handovers by vm.scopedCashHandovers.collectAsStateWithLifecycle()
+    val expenseItems by vm.quickExpenseItems.collectAsStateWithLifecycle()
+    val supplierRoutes by vm.activeSupplierRoutes.collectAsStateWithLifecycle()
+    val cashSummary by vm.currentStaffCashSummary.collectAsStateWithLifecycle()
+    val liveStaffAccess by vm.currentStaffAccess.collectAsStateWithLifecycle()
+    val effectiveStaffAccess = liveStaffAccess ?: staffAccess
+    val aiScanState by vm.aiScanState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+
+    val staffEmail = effectiveStaffAccess.email.ifBlank { vm.currentEmail }
+
+    // Dialog states
+    var quickExpenseName by remember { mutableStateOf<String?>(null) }
+    var showAiScanner by remember { mutableStateOf(false) }
+    var resubmitExpense by remember { mutableStateOf<TruckExpense?>(null) }
+    var showAddBhada by remember { mutableStateOf(false) }
+    var showHandoverDialog by remember { mutableStateOf(false) }
+    var resubmitHandover by remember { mutableStateOf<CashHandover?>(null) }
+    var viewingPhoto by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    val navItems = listOf(
+        Triple(StaffTab.HOME, strings.tabHome, Icons.Filled.Home),
+        Triple(StaffTab.HANDOVER, strings.tabBhadaCash, Icons.Filled.AccountBalanceWallet),
+        Triple(StaffTab.MY_ENTRIES, strings.tabMyExpenses, Icons.Filled.ReceiptLong)
+    )
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp
+
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            bottomBar = {
+                if (!useRail) {
+                    NavigationBar {
+                        navItems.forEach { (tab, label, icon) ->
+                            NavigationBarItem(
+                                selected = currentTab == tab,
+                                onClick = { currentTab = tab },
+                                icon = { Icon(icon, contentDescription = label) },
+                                label = { Text(label, maxLines = 1) },
+                                modifier = Modifier.testTag("staff_tab_${tab.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                if (useRail) {
+                    NavigationRail {
+                        Spacer(Modifier.height(12.dp))
+                        navItems.forEach { (tab, label, icon) ->
+                            NavigationRailItem(
+                                selected = currentTab == tab,
+                                onClick = { currentTab = tab },
+                                icon = { Icon(icon, contentDescription = label) },
+                                label = { Text(label, maxLines = 1) }
+                            )
+                        }
+                    }
+                }
+
+                Column(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    if (trucks.isNotEmpty()) {
+                        ActiveGaadiSwitcherBar(
+                            trucks = trucks,
+                            selectedTruckId = filters.selectedTruckId,
+                            onSelectTruck = { vm.updateTruckFilter(it) }
+                        )
+                    }
+                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    when (currentTab) {
+                        StaffTab.HOME -> StaffHomeScreen(
+                            workspace = workspace,
+                            staffAccess = effectiveStaffAccess,
+                            cashSummary = cashSummary,
+                            expenseItems = expenseItems,
+                            onTapQuickExpense = { quickExpenseName = it },
+                            onTapNagadBhada = { showAddBhada = true },
+                            onTapCashHandover = { showHandoverDialog = true },
+                            onOpenAiScanner = {
+                                vm.resetAiScanState()
+                                showAiScanner = true
+                            },
+                            onOpenLanguagePicker = onOpenLanguagePicker,
+                            onSignOut = onSignOut
+                        )
+
+                        StaffTab.HANDOVER -> StaffBhadaHandoverScreen(
+                            staffEmail = staffEmail,
+                            bhadaEntries = bhadaEntries,
+                            handovers = handovers,
+                            onTapNagadBhada = { showAddBhada = true },
+                            onTapCashHandover = { showHandoverDialog = true },
+                            onResubmitHandover = { resubmitHandover = it }
+                        )
+
+                        StaffTab.MY_ENTRIES -> StaffMyExpensesScreen(
+                            staffEmail = staffEmail,
+                            expenses = expenses,
+                            expenseItems = expenseItems,
+                            onResubmitExpense = { resubmitExpense = it },
+                            onViewParchiPhoto = { title, b64 -> viewingPhoto = title to b64 }
+                        )
+                    }
+                    }
+                }
+            }
+        }
+    }
+
+    // --- STAFF MODALS ---
+    quickExpenseName?.let { name ->
+        QuickExpenseEntryDialog(
+            initialExpenseName = name,
+            expenseItems = expenseItems,
+            trucks = trucks,
+            preselectedTruckId = activeTruck?.id,
+            supplierRoutes = supplierRoutes,
+            isOwner = false,
+            onDismiss = { quickExpenseName = null },
+            onSubmit = { truck, expName, amt, dateIso, note, photo ->
+                vm.submitExpense(truck, expName, amt, dateIso, note, photo)
+            }
+        )
+    }
+    if (showAiScanner) {
+        AiParchiScannerDialog(
+            trucks = trucks,
+            preselectedTruckId = activeTruck?.id,
+            expenseItems = expenseItems,
+            isOwner = false,
+            scanState = aiScanState,
+            onStartScan = { uri, text -> vm.scanHandwrittenPage(context, uri, text) },
+            onResetScan = { vm.resetAiScanState() },
+            onDismiss = { showAiScanner = false },
+            onConfirmAutoAdd = { truck, entries, photo ->
+                vm.submitScannedExpenses(truck, entries, photo)
+            }
+        )
+    }
+    resubmitExpense?.let { exp ->
+        QuickExpenseEntryDialog(
+            initialExpenseName = exp.expenseName,
+            expenseItems = expenseItems,
+            trucks = trucks,
+            resubmitExpense = exp,
+            supplierRoutes = supplierRoutes,
+            isOwner = false,
+            onDismiss = { resubmitExpense = null },
+            onSubmit = { truck, expName, amt, dateIso, note, photo ->
+                vm.resubmitRejectedExpense(exp.id, truck, expName, amt, dateIso, note, photo)
+            }
+        )
+    }
+    if (showAddBhada) {
+        AddBhadaDialog(
+            trucks = trucks,
+            preselectedTruckId = activeTruck?.id,
+            supplierRoutes = supplierRoutes,
+            currentStaffAccess = effectiveStaffAccess,
+            isOwner = false,
+            onDismiss = { showAddBhada = false },
+            onSubmit = { truck, party, route, amt, type, dateIso, supId, supName, driverEmail, driverKharcha, driverSalType, autoAddExpense ->
+                vm.addBhadaEntry(
+                    truck = truck,
+                    partyName = party,
+                    routeNote = route,
+                    amount = amt,
+                    collectionType = type,
+                    dateIso = dateIso,
+                    supplierId = supId,
+                    supplierName = supName,
+                    driverEmail = driverEmail,
+                    driverKharchaAmount = driverKharcha,
+                    driverSalaryType = driverSalType,
+                    autoAddDriverKharchaExpense = autoAddExpense
+                )
+            }
+        )
+    }
+    if (showHandoverDialog) {
+        CashHandoverDialog(
+            trucks = trucks,
+            preselectedTruckId = activeTruck?.id,
+            suggestedCashInHand = cashSummary?.cashInHand ?: 0.0,
+            onDismiss = { showHandoverDialog = false },
+            onSubmit = { truck, amt, mode, dateIso, note ->
+                vm.submitCashHandover(truck, amt, mode, dateIso, note)
+            }
+        )
+    }
+    resubmitHandover?.let { h ->
+        CashHandoverDialog(
+            trucks = trucks,
+            resubmitHandover = h,
+            onDismiss = { resubmitHandover = null },
+            onSubmit = { truck, amt, mode, dateIso, note ->
+                vm.resubmitRejectedHandover(h.id, truck, amt, mode, dateIso, note)
+            }
+        )
+    }
+    viewingPhoto?.let { (title, b64) ->
+        ParchiPhotoViewerDialog(title = title, base64Photo = b64, onDismiss = { viewingPhoto = null })
+    }
+}
+
+@Composable
+private fun SupplierAppShell(
+    vm: TruckHisabViewModel,
+    workspace: FleetWorkspace?,
+    supplierAccess: SupplierAccess,
+    snackbarHostState: SnackbarHostState,
+    onOpenLanguagePicker: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    var currentTab by rememberSaveable { mutableStateOf(SupplierTab.HISAB) }
+    BackHandler(enabled = currentTab != SupplierTab.HISAB) {
+        currentTab = SupplierTab.HISAB
+    }
+
+    val trucks by vm.trucks.collectAsStateWithLifecycle()
+    val filters by vm.filters.collectAsStateWithLifecycle()
+    val activeTruck by vm.activeTruck.collectAsStateWithLifecycle()
+    val supplierEntries by vm.scopedSupplierEntries.collectAsStateWithLifecycle()
+
+    var showAddEntry by remember { mutableStateOf(false) }
+    var resubmitEntry by remember { mutableStateOf<SupplierEntry?>(null) }
+    var viewingPhoto by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    val navItems = listOf(
+        Triple(SupplierTab.HISAB, strings.tabMyHisab, Icons.Filled.Storefront),
+        Triple(SupplierTab.SUMMARY, strings.tabSummary, Icons.Filled.Assessment)
+    )
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp
+
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            bottomBar = {
+                if (!useRail) {
+                    NavigationBar {
+                        navItems.forEach { (tab, label, icon) ->
+                            NavigationBarItem(
+                                selected = currentTab == tab,
+                                onClick = { currentTab = tab },
+                                icon = { Icon(icon, contentDescription = label) },
+                                label = { Text(label, maxLines = 1) },
+                                modifier = Modifier.testTag("supplier_tab_${tab.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                if (useRail) {
+                    NavigationRail {
+                        Spacer(Modifier.height(12.dp))
+                        navItems.forEach { (tab, label, icon) ->
+                            NavigationRailItem(
+                                selected = currentTab == tab,
+                                onClick = { currentTab = tab },
+                                icon = { Icon(icon, contentDescription = label) },
+                                label = { Text(label, maxLines = 1) },
+                                modifier = Modifier.testTag("supplier_rail_${tab.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+
+                Column(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    if (trucks.isNotEmpty()) {
+                        ActiveGaadiSwitcherBar(
+                            trucks = trucks,
+                            selectedTruckId = filters.selectedTruckId,
+                            onSelectTruck = { vm.updateTruckFilter(it) }
+                        )
+                    }
+                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    when (currentTab) {
+                        SupplierTab.HISAB -> SupplierHisabScreen(
+                            workspace = workspace,
+                            supplierAccess = supplierAccess,
+                            entries = supplierEntries,
+                            onTapAddEntry = { showAddEntry = true },
+                            onResubmitEntry = { resubmitEntry = it },
+                            onViewParchiPhoto = { title, b64 -> viewingPhoto = title to b64 },
+                            onOpenLanguagePicker = onOpenLanguagePicker,
+                            onSignOut = onSignOut
+                        )
+
+                        SupplierTab.SUMMARY -> SupplierSummaryScreen(
+                            workspace = workspace,
+                            supplierAccess = supplierAccess,
+                            entries = supplierEntries
+                        )
+                    }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddEntry) {
+        SupplierHisabEntryDialog(
+            trucks = trucks,
+            preselectedTruckId = activeTruck?.id,
+            onDismiss = { showAddEntry = false },
+            onSubmit = { truck, title, type, amt, dateIso, billNo, note, photo ->
+                vm.submitSupplierEntry(truck, title, type, amt, dateIso, billNo, note, photo)
+            }
+        )
+    }
+
+    resubmitEntry?.let { entry ->
+        SupplierHisabEntryDialog(
+            trucks = trucks,
+            resubmitEntry = entry,
+            onDismiss = { resubmitEntry = null },
+            onSubmit = { truck, title, type, amt, dateIso, billNo, note, photo ->
+                vm.resubmitRejectedSupplierEntry(
+                    entryId = entry.id,
+                    truck = truck,
+                    itemTitle = title,
+                    entryType = type,
+                    amount = amt,
+                    dateIso = dateIso,
+                    billNumber = billNo,
+                    note = note,
+                    parchiBase64 = photo
+                )
+            }
+        )
+    }
+
+    viewingPhoto?.let { (title, b64) ->
+        ParchiPhotoViewerDialog(title = title, base64Photo = b64, onDismiss = { viewingPhoto = null })
+    }
+}
+
