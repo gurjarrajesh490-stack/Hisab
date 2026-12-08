@@ -21,6 +21,25 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Restore google-services.json from GitHub Secret
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ ! -f app/google-services.json ]; then
+            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+              FIRST_CHAR=$(printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d ' \t\r\n' | cut -c1)
+              if [ "$FIRST_CHAR" = "{" ]; then
+                printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+              else
+                printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n' | base64 -d > app/google-services.json
+              fi
+              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
+            else
+              echo "::error::app/google-services.json missing! GitHub Repo Settings -> Secrets and variables -> Actions -> New repository secret me Name: GOOGLE_SERVICES_JSON add karein."
+              exit 1
+            fi
+          fi
+
       - name: Configure Android SDK & Accept Licenses
         run: |
           set +o pipefail
@@ -94,14 +113,12 @@ jobs:
           set -e
 
           if [ "$BUILD_EXIT" -ne 0 ]; then
-            GS_STATUS=$([ -f app/google-services.json ] && echo "YES" || echo "MISSING")
             ERR_BLOCK=$(grep -E "^e: |Execution failed for task|What went wrong|FAILURE:|Caused by:|Unresolved reference|resource .* not found|AAPT:" build.log | grep -v "^> Task " | tail -n 12)
             if [ -z "$ERR_BLOCK" ]; then
               ERR_BLOCK=$(tail -n 20 build.log)
             fi
-            echo "google-services.json=$GS_STATUS"
             echo "$ERR_BLOCK"
-            ONE_LINE=$(printf "google-services.json=%s | %s" "$GS_STATUS" "$(echo "$ERR_BLOCK" | tr '\n' ' ' | cut -c1-450)")
+            ONE_LINE=$(echo "$ERR_BLOCK" | tr '\n' ' ' | cut -c1-450)
             echo "::error::$ONE_LINE"
             exit "$BUILD_EXIT"
           fi
