@@ -151,6 +151,11 @@ jobs:
           fi
 
           tail -n 10 build.log
+          APK_INFO=$(ls -lh app/build/outputs/apk/debug/*.apk)
+          echo "### Truck Hisab Debug APK Ready" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo "$APK_INFO" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Truck Hisab APK
         uses: actions/upload-artifact@v4
