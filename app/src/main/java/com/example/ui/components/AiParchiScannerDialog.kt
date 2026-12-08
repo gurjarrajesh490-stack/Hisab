@@ -31,12 +31,16 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -51,6 +55,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -78,10 +83,14 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.ai.AiPageScanResult
+import com.example.ai.ScannedBhadaDraft
 import com.example.ai.ScannedExpenseDraft
+import com.example.ai.ScannedPaymentDraft
+import com.example.model.SupplierAccess
 import com.example.model.Truck
 import com.example.ui.theme.LocalTruckSemanticColors
 import com.example.util.AppLanguage
+import com.example.util.DateUtils
 import com.example.util.ExpenseCodeHelper
 import com.example.util.InrFormatter
 import com.example.util.LocalAppLanguage
@@ -97,7 +106,7 @@ sealed interface AiScanUiState {
 }
 
 /**
- * Prominent AI Handwritten Page & Code Scanner launch banner placed on Owner & Staff dashboards.
+ * Prominent AI Old Hisab & Handwritten Page Scanner launch banner.
  */
 @Composable
 fun AiScanEntryBannerCard(
@@ -188,12 +197,23 @@ fun AiParchiScannerDialog(
     trucks: List<Truck>,
     preselectedTruckId: String?,
     expenseItems: List<String>,
+    existingSuppliers: List<SupplierAccess> = emptyList(),
     isOwner: Boolean,
     scanState: AiScanUiState,
     onStartScan: (imageUri: Uri?, typedText: String) -> Unit,
     onResetScan: () -> Unit,
     onDismiss: () -> Unit,
-    onConfirmAutoAdd: (truck: Truck, entries: List<ScannedExpenseDraft>, parchiPhotoBase64: String) -> Unit
+    onConfirmAutoAdd: (
+        truck: Truck,
+        partyName: String,
+        autoCreateParty: Boolean,
+        routeLocation: String,
+        ratePerTon: Double,
+        expenses: List<ScannedExpenseDraft>,
+        bhadaList: List<ScannedBhadaDraft>,
+        paymentsList: List<ScannedPaymentDraft>,
+        parchiPhotoBase64: String
+    ) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -209,14 +229,35 @@ fun AiParchiScannerDialog(
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var localError by remember { mutableStateOf<String?>(null) }
 
-    val editableEntries = remember { mutableStateListOf<ScannedExpenseDraft>() }
+    var detectedPartyName by remember { mutableStateOf("") }
+    var detectedRouteLocation by remember { mutableStateOf("") }
+    var detectedRatePerTon by remember { mutableStateOf(0.0) }
+    var autoCreateParty by remember { mutableStateOf(true) }
 
-    // Populate editable review list whenever AI scan succeeds
+    val editableExpenses = remember { mutableStateListOf<ScannedExpenseDraft>() }
+    val editableBhada = remember { mutableStateListOf<ScannedBhadaDraft>() }
+    val editablePayments = remember { mutableStateListOf<ScannedPaymentDraft>() }
+
+    // Populate editable review lists whenever AI scan succeeds
     LaunchedEffect(scanState) {
         if (scanState is AiScanUiState.Success) {
-            editableEntries.clear()
-            editableEntries.addAll(scanState.result.entries)
-            val detected = scanState.result.detectedTruckNumber
+            val res = scanState.result
+            editableExpenses.clear()
+            editableExpenses.addAll(res.entries)
+            editableBhada.clear()
+            editableBhada.addAll(res.bhadaEntries)
+            editablePayments.clear()
+            editablePayments.addAll(res.paymentsReceived)
+
+            detectedPartyName = res.detectedPartyName
+            detectedRouteLocation = res.detectedRouteLocation
+            detectedRatePerTon = res.detectedRatePerTon
+            val alreadyExists = existingSuppliers.any {
+                it.supplierName.trim().equals(res.detectedPartyName.trim(), ignoreCase = true)
+            }
+            autoCreateParty = isOwner && res.detectedPartyName.isNotBlank() && !alreadyExists
+
+            val detected = res.detectedTruckNumber
             if (detected.isNotBlank()) {
                 val matchedTruck = trucks.firstOrNull {
                     it.truckNumber.replace(" ", "").equals(detected.replace(" ", ""), ignoreCase = true)
@@ -225,6 +266,12 @@ fun AiParchiScannerDialog(
                     selectedTruck = matchedTruck
                 }
             }
+        }
+    }
+
+    val partyAlreadyExists = remember(detectedPartyName, existingSuppliers) {
+        detectedPartyName.isNotBlank() && existingSuppliers.any {
+            it.supplierName.trim().equals(detectedPartyName.trim(), ignoreCase = true)
         }
     }
 
@@ -273,7 +320,7 @@ fun AiParchiScannerDialog(
         if (granted) {
             launchCameraNow()
         } else {
-            localError = "Camera permission deny ho gayi — aap Gallery se parchi photo chun sakte hain."
+            localError = "Camera permission deny ho gayi — aap Gallery se purane hisab ki photo chun sakte hain."
         }
     }
 
@@ -289,7 +336,7 @@ fun AiParchiScannerDialog(
             color = MaterialTheme.colorScheme.surface,
             modifier = Modifier
                 .fillMaxWidth(0.95f)
-                .heightIn(max = 760.dp)
+                .heightIn(max = 780.dp)
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 // Header
@@ -312,15 +359,15 @@ fun AiParchiScannerDialog(
                             Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = Color(0xFFFDE68A))
                             Column {
                                 Text(
-                                    text = aiBannerTitle(language),
+                                    text = "पुराना हिसाब — AI ऑटो रीडर",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White
                                 )
                                 Text(
-                                    text = "1 → डीजल, 4 → टोल, लिखा पन्ना या कोड फोटो",
+                                    text = "फोटो डालते ही ऑटो पार्टी Add + सारा हिसाब + कितना आया सब लिखेगा",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.88f)
+                                    color = Color.White.copy(alpha = 0.9f)
                                 )
                             }
                         }
@@ -420,12 +467,13 @@ fun AiParchiScannerDialog(
                         Box(modifier = Modifier.fillMaxWidth()) {
                             Image(
                                 bitmap = photoPreview,
-                                contentDescription = "Scanned handwritten page preview",
-                                contentScale = ContentScale.Crop,
+                                contentDescription = "Scanned old hisab page preview",
+                                contentScale = ContentScale.Fit,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(150.dp)
+                                    .height(165.dp)
                                     .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xFF0B1324))
                             )
                             Surface(
                                 shape = CircleShape,
@@ -448,12 +496,12 @@ fun AiParchiScannerDialog(
                         }
                     }
 
-                    // Optional quick code shorthand / text input
+                    // Optional quick text / code input
                     OutlinedTextField(
                         value = typedCodeText,
                         onValueChange = { typedCodeText = it },
-                        label = { Text("या सीधे कोड / पन्ना लिखें (वैकल्पिक)") },
-                        placeholder = { Text("जैसे: 1 500rs, 4 120rs, 16 300") },
+                        label = { Text("या सीधे पुराना हिसाब / कोड लिखें (वैकल्पिक)") },
+                        placeholder = { Text("जैसे: AR Tender 25 टन @ 350, जमा 5000, 1 2000rs") },
                         maxLines = 3,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -479,7 +527,7 @@ fun AiParchiScannerDialog(
                     Button(
                         onClick = {
                             if (selectedImageUri == null && typedCodeText.isBlank()) {
-                                localError = "पहले लिखे हुए पन्ने की फोटो लें या नीचे कोड (जैसे 1 500rs) लिखें।"
+                                localError = "पहले पुराने हिसाब के पन्ने की फोटो लें या नीचे टेक्स्ट लिखें।"
                             } else {
                                 localError = null
                                 onStartScan(selectedImageUri, typedCodeText)
@@ -503,15 +551,15 @@ fun AiParchiScannerDialog(
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(Modifier.width(10.dp))
-                            Text("AI पन्ना और कोड पढ़ रहा है...", fontWeight = FontWeight.Bold)
+                            Text("AI पूरा पुराना हिसाब पढ़ रहा है...", fontWeight = FontWeight.Bold)
                         } else {
                             Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("AI से पन्ना स्कैन करें", fontWeight = FontWeight.Bold)
+                            Text("AI से पूरा हिसाब पढ़ें", fontWeight = FontWeight.Bold)
                         }
                     }
 
-                    // AI State Result Section
+                    // AI Result Section
                     when (scanState) {
                         is AiScanUiState.Error -> {
                             Surface(
@@ -541,61 +589,243 @@ fun AiParchiScannerDialog(
 
                         is AiScanUiState.Success -> {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            if (editableEntries.isEmpty()) {
+                            val hasAny = editableBhada.isNotEmpty() || editablePayments.isNotEmpty() || editableExpenses.isNotEmpty()
+
+                            if (!hasAny) {
                                 Surface(
                                     color = MaterialTheme.colorScheme.surfaceVariant,
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        text = "इस फोटो या टेक्स्ट में कोई खर्चा रकम नहीं मिली। कृपया साफ फोटो लें या '1 500rs' जैसा कोड लिखें।",
+                                        text = "इस फोटो में कोई ट्रिप, जमा रकम या खर्चा स्पष्ट नहीं मिला। कृपया साफ रोशनी में दोबारा फोटो लें।",
                                         style = MaterialTheme.typography.bodySmall,
                                         modifier = Modifier.padding(12.dp)
                                     )
                                 }
                             } else {
-                                val selectedList = editableEntries.filter { it.selected && it.amount > 0 }
-                                val totalAmt = selectedList.sumOf { it.amount }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "AI ने ${editableEntries.size} खर्चे पकड़े:",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = semantic.profit
-                                    )
-                                    Text(
-                                        text = "कुल: ${InrFormatter.format(totalAmt)}",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = semantic.heroStart
-                                    )
+                                if (scanState.result.summaryNote.isNotBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = Color(0xFF4F46E5).copy(alpha = 0.10f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "AI सारांश: ${scanState.result.summaryNote}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.padding(10.dp)
+                                        )
+                                    }
                                 }
 
-                                editableEntries.forEachIndexed { idx, draft ->
-                                    ScannedEntryReviewCard(
-                                        draft = draft,
-                                        expenseItems = expenseItems,
-                                        language = language,
-                                        onToggle = { checked ->
-                                            editableEntries[idx] = draft.copy(selected = checked)
-                                        },
-                                        onChangeCode = { newCode ->
-                                            if (newCode in 1..expenseItems.size) {
-                                                editableEntries[idx] = draft.copy(
-                                                    codeNumber = newCode,
-                                                    canonicalExpenseName = expenseItems[newCode - 1]
+                                // 1. AUTO PARTY DETECTION & AUTO-ADD CARD
+                                if (isOwner && (detectedPartyName.isNotBlank() || editableBhada.isNotEmpty() || editablePayments.isNotEmpty())) {
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = semantic.profitContainer.copy(alpha = 0.42f),
+                                        border = BorderStroke(1.dp, semantic.profit.copy(alpha = 0.6f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(Icons.Filled.Storefront, contentDescription = null, tint = semantic.profit, modifier = Modifier.size(18.dp))
+                                                Text(
+                                                    text = "ऑटो पार्टी पहचान (Auto Party)",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = semantic.onProfitContainer
                                                 )
                                             }
-                                        },
-                                        onChangeAmount = { newAmt ->
-                                            editableEntries[idx] = draft.copy(amount = newAmt)
+                                            OutlinedTextField(
+                                                value = detectedPartyName,
+                                                onValueChange = { detectedPartyName = it },
+                                                label = { Text("पार्टी का नाम") },
+                                                placeholder = { Text("जैसे: AR Tender / Balaji Crusher") },
+                                                singleLine = true,
+                                                modifier = Modifier.fillMaxWidth().testTag("ai_detected_party_input")
+                                            )
+                                            if (partyAlreadyExists) {
+                                                Text(
+                                                    text = "✓ यह पार्टी पहले से आपकी लिस्ट में मौजूद है — सारा हिसाब इसी पार्टी से जुड़ जाएगा।",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = semantic.profit
+                                                )
+                                            } else if (detectedPartyName.isNotBlank()) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = "नई पार्टी ऑटो Add करें",
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                        Text(
+                                                            text = "पार्टी लिस्ट में अपने-आप जुड़ जाएगी",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                    Switch(
+                                                        checked = autoCreateParty,
+                                                        onCheckedChange = { autoCreateParty = it }
+                                                    )
+                                                }
+                                            }
                                         }
-                                    )
+                                    }
+                                }
+
+                                // 2. FOUR-METRIC OLD HISAB SUMMARY BOX (Includes कितना आया & बाकी)
+                                val selBhadaTotal = editableBhada.filter { it.selected && it.amount > 0 }.sumOf { it.amount }
+                                val selPaidTotal = editablePayments.filter { it.selected && it.amount > 0 }.sumOf { it.amount }
+                                val selExpTotal = editableExpenses.filter { it.selected && it.amount > 0 }.sumOf { it.amount }
+                                val remainingBalance = selBhadaTotal - selPaidTotal
+
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = semantic.heroStart,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "पन्ने का पूरा हिसाब सारांश",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            SummaryMiniTile(
+                                                title = "कुल भाड़ा / बिल",
+                                                value = InrFormatter.format(selBhadaTotal),
+                                                accent = Color(0xFF93C5FD),
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            SummaryMiniTile(
+                                                title = "कितना आया (जमा)",
+                                                value = InrFormatter.format(selPaidTotal),
+                                                accent = Color(0xFF6EE7B7),
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            SummaryMiniTile(
+                                                title = "कुल खर्चा",
+                                                value = InrFormatter.format(selExpTotal),
+                                                accent = Color(0xFFFCA5A5),
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            SummaryMiniTile(
+                                                title = if (remainingBalance >= 0) "बाकी लेना है" else "एडवांस जमा",
+                                                value = InrFormatter.format(remainingBalance),
+                                                accent = Color(0xFFFDE68A),
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // 3. TRIPS / BHADA LIST
+                                if (editableBhada.isNotEmpty()) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(Icons.Filled.LocalShipping, contentDescription = null, tint = semantic.fastag, modifier = Modifier.size(18.dp))
+                                        Text(
+                                            text = "ट्रिप / भाड़ा / माल (${editableBhada.size})",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = semantic.fastag
+                                        )
+                                    }
+                                    editableBhada.forEachIndexed { idx, b ->
+                                        ScannedBhadaReviewCard(
+                                            draft = b,
+                                            onToggle = { checked -> editableBhada[idx] = b.copy(selected = checked) },
+                                            onChangeAmount = { newAmt -> editableBhada[idx] = b.copy(amount = newAmt) }
+                                        )
+                                    }
+                                }
+
+                                // 4. PAYMENTS RECEIVED ("कितना आया / जमा") LIST
+                                if (editablePayments.isNotEmpty()) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null, tint = semantic.profit, modifier = Modifier.size(18.dp))
+                                        Text(
+                                            text = "कितना आया / जमा (${editablePayments.size})",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = semantic.profit
+                                        )
+                                    }
+                                    editablePayments.forEachIndexed { idx, p ->
+                                        ScannedPaymentReviewCard(
+                                            draft = p,
+                                            onToggle = { checked -> editablePayments[idx] = p.copy(selected = checked) },
+                                            onChangeAmount = { newAmt -> editablePayments[idx] = p.copy(amount = newAmt) }
+                                        )
+                                    }
+                                }
+
+                                // 5. EXPENSES LIST
+                                if (editableExpenses.isNotEmpty()) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(Icons.Filled.ReceiptLong, contentDescription = null, tint = semantic.kharcha, modifier = Modifier.size(18.dp))
+                                        Text(
+                                            text = "खर्चा एंट्री (${editableExpenses.size})",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = semantic.kharcha
+                                        )
+                                    }
+                                    editableExpenses.forEachIndexed { idx, draft ->
+                                        ScannedEntryReviewCard(
+                                            draft = draft,
+                                            expenseItems = expenseItems,
+                                            language = language,
+                                            onToggle = { checked ->
+                                                editableExpenses[idx] = draft.copy(selected = checked)
+                                            },
+                                            onChangeCode = { newCode ->
+                                                if (newCode in 1..expenseItems.size) {
+                                                    editableExpenses[idx] = draft.copy(
+                                                        codeNumber = newCode,
+                                                        canonicalExpenseName = expenseItems[newCode - 1]
+                                                    )
+                                                }
+                                            },
+                                            onChangeAmount = { newAmt ->
+                                                editableExpenses[idx] = draft.copy(amount = newAmt)
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -604,9 +834,13 @@ fun AiParchiScannerDialog(
                     }
                 }
 
-                // Footer Action Bar when items extracted
-                val readyItems = editableEntries.filter { it.selected && it.amount > 0 }
-                if (scanState is AiScanUiState.Success && readyItems.isNotEmpty()) {
+                // Footer Action Bar when any items extracted
+                val readyExpenses = editableExpenses.filter { it.selected && it.amount > 0 }
+                val readyBhada = editableBhada.filter { it.selected && it.amount > 0 }
+                val readyPayments = editablePayments.filter { it.selected && it.amount > 0 }
+                val totalSelectedCount = readyExpenses.size + readyBhada.size + readyPayments.size
+
+                if (scanState is AiScanUiState.Success && totalSelectedCount > 0) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Surface(
                         color = semantic.amberContainer.copy(alpha = 0.55f),
@@ -615,7 +849,7 @@ fun AiParchiScannerDialog(
                             .testTag("ai_scan_accuracy_notice")
                     ) {
                         Text(
-                            text = "AI सूचना: AI द्वारा पढ़ी गई रकम और कोड केवल ड्राफ़्ट हैं — सेव करने से पहले मिलान ज़रूर करें।",
+                            text = "AI सूचना: सेव करने से पहले पार्टी का नाम, ट्रिप, जमा और खर्चा रकम एक बार जरूर मिला लें।",
                             style = MaterialTheme.typography.labelSmall,
                             color = semantic.onAmberContainer,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
@@ -642,7 +876,17 @@ fun AiParchiScannerDialog(
                                 if (truck == null) {
                                     localError = "कृपया पहले गाड़ी चुनें।"
                                 } else {
-                                    onConfirmAutoAdd(truck, readyItems, compressedBase64)
+                                    onConfirmAutoAdd(
+                                        truck,
+                                        detectedPartyName.trim(),
+                                        isOwner && autoCreateParty && !partyAlreadyExists && detectedPartyName.isNotBlank(),
+                                        detectedRouteLocation.trim(),
+                                        detectedRatePerTon,
+                                        readyExpenses,
+                                        readyBhada,
+                                        readyPayments,
+                                        compressedBase64
+                                    )
                                     onResetScan()
                                     onDismiss()
                                 }
@@ -661,9 +905,9 @@ fun AiParchiScannerDialog(
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = if (isOwner) {
-                                    "सभी ऑटो ऐड करें (${readyItems.size})"
+                                    "सब ऑटो सेव करें ($totalSelectedCount)"
                                 } else {
-                                    "मंजूरी के लिए भेजें (${readyItems.size})"
+                                    "मंजूरी के लिए भेजें ($totalSelectedCount)"
                                 },
                                 fontWeight = FontWeight.Bold
                             )
@@ -671,6 +915,142 @@ fun AiParchiScannerDialog(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SummaryMiniTile(
+    title: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = Color.White.copy(alpha = 0.10f),
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Text(title, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.8f), maxLines = 1)
+            Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = accent, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun ScannedBhadaReviewCard(
+    draft: ScannedBhadaDraft,
+    onToggle: (Boolean) -> Unit,
+    onChangeAmount: (Double) -> Unit
+) {
+    val semantic = LocalTruckSemanticColors.current
+    var amtText by remember(draft.id) {
+        mutableStateOf(
+            if (draft.amount % 1.0 == 0.0) draft.amount.toLong().toString() else draft.amount.toString()
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (draft.selected) semantic.fastagContainer.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+        border = BorderStroke(1.dp, if (draft.selected) semantic.fastag else MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Checkbox(checked = draft.selected, onCheckedChange = onToggle)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${draft.partyName} • ${DateUtils.formatDisplayDate(draft.dateIso)}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (draft.weightTons > 0.0 && draft.ratePerTon > 0.0) {
+                        val tStr = if (draft.weightTons % 1.0 == 0.0) draft.weightTons.toLong().toString() else draft.weightTons.toString()
+                        Text(
+                            text = "$tStr टन × ${InrFormatter.format(draft.ratePerTon)}/टन",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = semantic.fastag
+                        )
+                    }
+                    val sub = draft.routeNote.ifBlank { draft.rawLine }
+                    if (sub.isNotBlank()) {
+                        Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            OutlinedTextField(
+                value = amtText,
+                onValueChange = { raw ->
+                    val clean = raw.filter { it.isDigit() || it == '.' }
+                    amtText = clean
+                    clean.toDoubleOrNull()?.let { if (it > 0) onChangeAmount(it) }
+                },
+                label = { Text("ट्रिप भाड़ा रकम (₹)") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@Composable
+private fun ScannedPaymentReviewCard(
+    draft: ScannedPaymentDraft,
+    onToggle: (Boolean) -> Unit,
+    onChangeAmount: (Double) -> Unit
+) {
+    val semantic = LocalTruckSemanticColors.current
+    var amtText by remember(draft.id) {
+        mutableStateOf(
+            if (draft.amount % 1.0 == 0.0) draft.amount.toLong().toString() else draft.amount.toString()
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (draft.selected) semantic.profitContainer.copy(alpha = 0.40f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+        border = BorderStroke(1.dp, if (draft.selected) semantic.profit else MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Checkbox(checked = draft.selected, onCheckedChange = onToggle)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "पैसा आया (${draft.mode}) • ${DateUtils.formatDisplayDate(draft.dateIso)}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = semantic.profit
+                    )
+                    if (draft.note.isNotBlank()) {
+                        Text(draft.note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            OutlinedTextField(
+                value = amtText,
+                onValueChange = { raw ->
+                    val clean = raw.filter { it.isDigit() || it == '.' }
+                    amtText = clean
+                    clean.toDoubleOrNull()?.let { if (it > 0) onChangeAmount(it) }
+                },
+                label = { Text("कितना आया / जमा (₹)") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }
@@ -694,8 +1074,8 @@ private fun ScannedEntryReviewCard(
 
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = if (draft.selected) semantic.profitContainer.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-        border = BorderStroke(1.dp, if (draft.selected) semantic.profit else MaterialTheme.colorScheme.outlineVariant),
+        color = if (draft.selected) semantic.kharchaContainer.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+        border = BorderStroke(1.dp, if (draft.selected) semantic.kharcha else MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -751,7 +1131,7 @@ private fun ScannedEntryReviewCard(
                         amtText = clean
                         clean.toDoubleOrNull()?.let { if (it > 0) onChangeAmount(it) }
                     },
-                    label = { Text("रकम (₹)") },
+                    label = { Text("खर्चा रकम (₹)") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.weight(0.58f)
@@ -772,29 +1152,21 @@ private fun createTempScanUri(context: Context): Uri? {
 }
 
 private fun aiBannerTitle(language: AppLanguage): String = when (language) {
-    AppLanguage.HI, AppLanguage.RAJ -> "AI पन्ना स्कैनर (ऑटो खर्चा)"
-    AppLanguage.EN -> "AI Page Scanner (Auto Add)"
-    AppLanguage.PA -> "AI ਪੰਨਾ ਸਕੈਨਰ (ਆਟੋ ਖਰਚਾ)"
-    AppLanguage.GU -> "AI પાનું સ્કેનર (ઓટો ખર્ચ)"
-    AppLanguage.MR -> "AI पान स्कॅनर (ऑटो खर्च)"
-    AppLanguage.BN -> "AI পাতা স্ক্যানার (অটো খরচ)"
-    AppLanguage.TA -> "AI தாள் ஸ்கேனர் (தானியங்கி)"
-    AppLanguage.TE -> "AI పేజీ స్కానర్ (ఆటో ఖర్చు)"
-    AppLanguage.KN -> "AI ಪುಟ ಸ್ಕ್ಯಾನರ್ (ಆಟೋ ಖರ್ಚು)"
-    AppLanguage.ML -> "AI പേജ് സ്കാനർ (ഓട്ടോ ചെലവ്)"
-    AppLanguage.OR -> "AI ପୃଷ୍ଠା ସ୍କାନର୍ (ଅଟୋ ଖର୍ଚ୍ଚ)"
+    AppLanguage.HI, AppLanguage.RAJ -> "पुराना हिसाब — AI फोटो ऑटो रीड"
+    AppLanguage.EN -> "Old Hisab — AI Auto Reader"
+    AppLanguage.PA -> "ਪੁਰਾਣਾ ਹਿਸਾਬ — AI ਫੋਟੋ ਆਟੋ ਰੀਡ"
+    AppLanguage.GU -> "જૂનો હિસાબ — AI ફોટો ઓટો રીડ"
+    AppLanguage.MR -> "जुना हिशोब — AI फोटो ऑटो रीड"
+    AppLanguage.BN -> "পুরানো হিসাব — AI ফটো অটো রিড"
+    AppLanguage.TA -> "பழைய கணக்கு — AI ஆட்டோ ஸ்கேன்"
+    AppLanguage.TE -> "పాత లెక్క — AI ఆటో స్కానర్"
+    AppLanguage.KN -> "ಹಳೆಯ ಲೆಕ್ಕ — AI ಆಟೋ ಸ್ಕ್ಯಾನರ್"
+    AppLanguage.ML -> "പഴയ കണക്ക് — AI ഓട്ടോ സ്കാനർ"
+    AppLanguage.OR -> "ପୁରୁଣା ହିସାବ — AI ଅଟୋ ସ୍କାନର୍"
 }
 
 private fun aiBannerSubtitle(language: AppLanguage): String = when (language) {
-    AppLanguage.HI, AppLanguage.RAJ -> "लिखे हुए पन्ने या कोड (1 500rs → डीजल, 4 120rs → टोल) की फोटो लें, AI खुद जोड़ देगा"
-    AppLanguage.EN -> "Snap handwritten page or codes (1 500rs -> Diesel, 4 120rs -> Toll) to auto-add"
-    AppLanguage.PA -> "ਲਿਖੇ ਪੰਨੇ ਜਾਂ ਕੋਡ (1 500rs → ਡੀਜ਼ਲ, 4 120rs → ਟੋਲ) ਦੀ ਫੋਟੋ ਲਓ, AI ਆਪ ਜੋੜੇਗਾ"
-    AppLanguage.GU -> "લખેલા પાના કે કોડ (1 500rs → ડીઝલ, 4 120rs → ટોલ) નો ફોટો લો, AI જાતે ઉમેરશે"
-    AppLanguage.MR -> "लिहिलेल्या पानाचा किंवा कोडचा (1 500rs → डिझेल, 4 120rs → टोल) फोटो घ्या"
-    AppLanguage.BN -> "হাতে লেখা পাতা বা কোডের (1 500rs → ডিজেল, 4 120rs → টোল) ছবি তুলুন"
-    AppLanguage.TA -> "எழுதிய தாள் அல்லது கோடு (1 500rs -> டீசல், 4 120rs -> டோல்) படம் எடுக்கவும்"
-    AppLanguage.TE -> "రాసిన కాగితం లేదా కోడ్ (1 500rs -> డీజిల్, 4 120rs -> టోల్) ఫోటో తీయండి"
-    AppLanguage.KN -> "ಬರೆದ ಹಾಳೆ ಅಥವಾ ಕೋಡ್ (1 500rs -> ಡೀಸೆಲ್, 4 120rs -> ಟೋಲ್) ಫೋಟೋ ತೆಗೆಯಿರಿ"
-    AppLanguage.ML -> "എഴുതിയ പേജ് അല്ലെങ്കിൽ കോഡ് (1 500rs -> ഡീസൽ, 4 120rs -> ടോൾ) ഫോട്ടോ എടുക്കൂ"
-    AppLanguage.OR -> "ଲେଖା ପୃଷ୍ଠା କିମ୍ବା କୋଡ୍ (1 500rs → ଡିଜେଲ୍, 4 120rs → ଟୋଲ୍) ଫଟୋ ନିଅନ୍ତୁ"
+    AppLanguage.HI, AppLanguage.RAJ -> "फोटो डालते ही ऑटो पार्टी Add, सारा हिसाब और कितना आया खुद लिखेगा"
+    AppLanguage.EN -> "Upload old ledger photo to auto-add party, all trips, payments received & expenses"
+    else -> "फोटो डालते ही ऑटो पार्टी Add, सारा हिसाब और कितना आया खुद लिखेगा"
 }

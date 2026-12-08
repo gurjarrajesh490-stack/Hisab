@@ -66,6 +66,7 @@ import com.example.model.AccessStatus
 import com.example.model.CashHandover
 import com.example.model.DateFilterMode
 import com.example.model.FleetWorkspace
+import com.example.model.ManageSection
 import com.example.model.OwnerTab
 import com.example.model.OwnerWithdrawal
 import com.example.model.SalaryTypes
@@ -413,6 +414,7 @@ private fun OwnerAppShell(
     val context = LocalContext.current
     val strings = LocalAppStrings.current
     var currentTab by rememberSaveable { mutableStateOf(OwnerTab.TRUCKS) }
+    var activeManageSection by rememberSaveable { mutableStateOf(ManageSection.STAFF) }
 
     BackHandler(enabled = currentTab != OwnerTab.TRUCKS) {
         currentTab = OwnerTab.TRUCKS
@@ -428,6 +430,8 @@ private fun OwnerAppShell(
     val partners by vm.partners.collectAsStateWithLifecycle()
     val withdrawals by vm.ownerWithdrawals.collectAsStateWithLifecycle()
     val summary by vm.fleetSummary.collectAsStateWithLifecycle()
+    val monthlySummary by vm.currentMonthSummary.collectAsStateWithLifecycle()
+    val lastMonthSummary by vm.lastMonthSummary.collectAsStateWithLifecycle()
     val auditLedger by vm.filteredAuditLedger.collectAsStateWithLifecycle()
     val filters by vm.filters.collectAsStateWithLifecycle()
     val expenseItems by vm.quickExpenseItems.collectAsStateWithLifecycle()
@@ -527,6 +531,8 @@ private fun OwnerAppShell(
                         OwnerTab.TRUCKS -> OwnerTrucksScreen(
                             workspace = workspace,
                             summary = summary,
+                            monthlySummary = monthlySummary,
+                            lastMonthSummary = lastMonthSummary,
                             expenseItems = expenseItems,
                             filters = filters,
                             activeTruck = activeTruck,
@@ -546,6 +552,11 @@ private fun OwnerAppShell(
                                 bhadaTruckId = truckId ?: activeTruck?.id
                                 showAddBhada = true
                             },
+                            onOpenParties = {
+                                activeManageSection = ManageSection.SUPPLIERS
+                                currentTab = OwnerTab.MANAGE
+                            },
+                            onTapAddStaffOwnerOnly = { showAddStaff = true },
                             onOpenAiScanner = {
                                 vm.resetAiScanState()
                                 showAiScanner = true
@@ -615,6 +626,8 @@ private fun OwnerAppShell(
                             supplierList = supplierList,
                             supplierEntries = supplierEntries,
                             withdrawals = withdrawals,
+                            activeSection = activeManageSection,
+                            onSelectSection = { activeManageSection = it },
                             onTapAddStaff = { showAddStaff = true },
                             onEditStaffSalary = { editingStaff = it },
                             onPayStaffSalary = { staff, cash ->
@@ -685,7 +698,7 @@ private fun OwnerAppShell(
             supplierRoutes = supplierRoutes,
             isOwner = true,
             onDismiss = { quickExpenseTrigger = null },
-            onSubmit = { truck, name, amt, dateIso, note, photo, meterPhoto, odoKm, liters, liveCam ->
+            onSubmit = { truck, name, amt, dateIso, note, photo, meterPhoto, odoKm, liters, liveCam, captureTime, captureLoc ->
                 vm.submitExpense(
                     truck = truck,
                     expenseName = name,
@@ -696,7 +709,9 @@ private fun OwnerAppShell(
                     meterPhotoBase64 = meterPhoto,
                     odometerKm = odoKm,
                     dieselLiters = liters,
-                    liveCameraCapture = liveCam
+                    liveCameraCapture = liveCam,
+                    captureTimeText = captureTime,
+                    captureLocation = captureLoc
                 )
             }
         )
@@ -706,13 +721,24 @@ private fun OwnerAppShell(
             trucks = trucks,
             preselectedTruckId = activeTruck?.id,
             expenseItems = expenseItems,
+            existingSuppliers = supplierList,
             isOwner = true,
             scanState = aiScanState,
             onStartScan = { uri, text -> vm.scanHandwrittenPage(context, uri, text) },
             onResetScan = { vm.resetAiScanState() },
             onDismiss = { showAiScanner = false },
-            onConfirmAutoAdd = { truck, entries, photo ->
-                vm.submitScannedExpenses(truck, entries, photo)
+            onConfirmAutoAdd = { truck, partyName, autoCreateParty, routeLocation, ratePerTon, expensesList, bhadaList, paymentsList, photo ->
+                vm.submitScannedOldHisab(
+                    truck = truck,
+                    partyName = partyName,
+                    autoCreateParty = autoCreateParty,
+                    routeLocation = routeLocation,
+                    ratePerTon = ratePerTon,
+                    expenses = expensesList,
+                    bhadaList = bhadaList,
+                    paymentsList = paymentsList,
+                    parchiPhotoBase64 = photo
+                )
             }
         )
     }
@@ -1096,7 +1122,7 @@ private fun StaffAppShell(
             supplierRoutes = supplierRoutes,
             isOwner = false,
             onDismiss = { quickExpenseName = null },
-            onSubmit = { truck, expName, amt, dateIso, note, photo, meterPhoto, odoKm, liters, liveCam ->
+            onSubmit = { truck, expName, amt, dateIso, note, photo, meterPhoto, odoKm, liters, liveCam, captureTime, captureLoc ->
                 vm.submitExpense(
                     truck = truck,
                     expenseName = expName,
@@ -1107,7 +1133,9 @@ private fun StaffAppShell(
                     meterPhotoBase64 = meterPhoto,
                     odometerKm = odoKm,
                     dieselLiters = liters,
-                    liveCameraCapture = liveCam
+                    liveCameraCapture = liveCam,
+                    captureTimeText = captureTime,
+                    captureLocation = captureLoc
                 )
             }
         )
@@ -1117,13 +1145,24 @@ private fun StaffAppShell(
             trucks = trucks,
             preselectedTruckId = activeTruck?.id,
             expenseItems = expenseItems,
+            existingSuppliers = emptyList(),
             isOwner = false,
             scanState = aiScanState,
             onStartScan = { uri, text -> vm.scanHandwrittenPage(context, uri, text) },
             onResetScan = { vm.resetAiScanState() },
             onDismiss = { showAiScanner = false },
-            onConfirmAutoAdd = { truck, entries, photo ->
-                vm.submitScannedExpenses(truck, entries, photo)
+            onConfirmAutoAdd = { truck, partyName, autoCreateParty, routeLocation, ratePerTon, expensesList, bhadaList, paymentsList, photo ->
+                vm.submitScannedOldHisab(
+                    truck = truck,
+                    partyName = partyName,
+                    autoCreateParty = autoCreateParty,
+                    routeLocation = routeLocation,
+                    ratePerTon = ratePerTon,
+                    expenses = expensesList,
+                    bhadaList = bhadaList,
+                    paymentsList = paymentsList,
+                    parchiPhotoBase64 = photo
+                )
             }
         )
     }
@@ -1136,7 +1175,7 @@ private fun StaffAppShell(
             supplierRoutes = supplierRoutes,
             isOwner = false,
             onDismiss = { resubmitExpense = null },
-            onSubmit = { truck, expName, amt, dateIso, note, photo, meterPhoto, odoKm, liters, liveCam ->
+            onSubmit = { truck, expName, amt, dateIso, note, photo, meterPhoto, odoKm, liters, liveCam, captureTime, captureLoc ->
                 vm.resubmitRejectedExpense(
                     expenseId = exp.id,
                     truck = truck,
@@ -1148,7 +1187,9 @@ private fun StaffAppShell(
                     meterPhotoBase64 = meterPhoto,
                     odometerKm = odoKm,
                     dieselLiters = liters,
-                    liveCameraCapture = liveCam
+                    liveCameraCapture = liveCam,
+                    captureTimeText = captureTime,
+                    captureLocation = captureLoc
                 )
             }
         )

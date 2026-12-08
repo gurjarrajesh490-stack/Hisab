@@ -8,13 +8,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,17 +22,26 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.TrendingDown
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CurrencyRupee
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.PendingActions
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Toll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -47,6 +56,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -58,12 +71,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.model.DateFilterMode
 import com.example.model.FleetSummary
 import com.example.model.FleetWorkspace
 import com.example.model.Truck
 import com.example.model.TruckStats
-import com.example.ui.components.AiScanEntryBannerCard
 import com.example.ui.components.ExpenseCodeQuickCard
 import com.example.ui.components.LanguageSwitcherPill
 import com.example.ui.theme.LocalTruckSemanticColors
@@ -77,6 +91,8 @@ import com.example.viewmodel.AuditFilterState
 fun OwnerTrucksScreen(
     workspace: FleetWorkspace,
     summary: FleetSummary,
+    monthlySummary: FleetSummary,
+    lastMonthSummary: FleetSummary,
     expenseItems: List<String>,
     filters: AuditFilterState,
     activeTruck: Truck?,
@@ -88,6 +104,8 @@ fun OwnerTrucksScreen(
     onTapAddExpenseName: () -> Unit,
     onTapQuickExpense: (expenseName: String, preselectedTruckId: String?) -> Unit,
     onTapAddBhada: (preselectedTruckId: String?) -> Unit,
+    onOpenParties: () -> Unit,
+    onTapAddStaffOwnerOnly: () -> Unit,
     onOpenAiScanner: () -> Unit,
     onGoToApprovals: () -> Unit,
     onOpenLanguagePicker: () -> Unit,
@@ -96,6 +114,15 @@ fun OwnerTrucksScreen(
     val semantic = LocalTruckSemanticColors.current
     val strings = LocalAppStrings.current
     val totalPendingCount = summary.pendingExpenseCount + summary.pendingHandoverCount + summary.pendingSupplierCount
+    var showMonthlyPnLDialog by remember { mutableStateOf(false) }
+
+    val currentMonthName = remember {
+        DateUtils.periodLabel(DateFilterMode.CURRENT_MONTH, "", "")
+    }
+    val lastMonthName = remember {
+        DateUtils.periodLabel(DateFilterMode.LAST_MONTH, "", "")
+    }
+    val isMonthlyProfit = monthlySummary.netOperatingProfit >= 0.0
 
     LazyColumn(
         modifier = Modifier
@@ -104,35 +131,44 @@ fun OwnerTrucksScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Hero Fleet Banner (Modern Native FinTech Balance Card)
+        // 1. Shandaar Executive Hero Card — पूरे महीने का प्रॉफिट और नुकसान
         item {
             Card(
                 shape = RoundedCornerShape(26.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Brush.linearGradient(listOf(semantic.heroStart, semantic.heroEnd)))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    Color(0xFF0A1628),
+                                    Color(0xFF132A4A),
+                                    Color(0xFF0E2038)
+                                )
+                            )
+                        )
                         .drawBehind {
                             drawCircle(
                                 brush = Brush.radialGradient(
                                     colors = listOf(
-                                        semantic.amberAccent.copy(alpha = 0.22f),
+                                        (if (isMonthlyProfit) Color(0xFF10B981) else Color(0xFFEF4444)).copy(alpha = 0.25f),
                                         Color.Transparent
                                     ),
-                                    center = Offset(size.width * 0.92f, size.height * 0.12f),
-                                    radius = size.width * 0.55f
+                                    center = Offset(size.width * 0.90f, size.height * 0.14f),
+                                    radius = size.width * 0.62f
                                 ),
-                                radius = size.width * 0.55f,
-                                center = Offset(size.width * 0.92f, size.height * 0.12f)
+                                radius = size.width * 0.62f,
+                                center = Offset(size.width * 0.90f, size.height * 0.14f)
                             )
                         }
                         .padding(18.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        // Top Header Row: Firm Name + Language + Logout + Pending
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -141,20 +177,18 @@ fun OwnerTrucksScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = activeTruck?.truckNumber ?: workspace.firmName.ifBlank { "My Transport Fleet" },
-                                    style = MaterialTheme.typography.headlineSmall,
+                                    style = MaterialTheme.typography.titleLarge,
                                     color = Color.White,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.ExtraBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = if (activeTruck != null) {
-                                        "${workspace.firmName.ifBlank { "Fleet" }} • ${DateUtils.periodLabel(filters.dateFilterMode, filters.customStartIso, filters.customEndIso)}"
-                                    } else {
-                                        "Owner: ${workspace.ownerName} • ${DateUtils.periodLabel(filters.dateFilterMode, filters.customStartIso, filters.customEndIso)}"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.8f)
+                                    text = "मालिक: ${workspace.ownerName.ifBlank { "Owner" }} • $currentMonthName",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White.copy(alpha = 0.78f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             Row(
@@ -167,7 +201,7 @@ fun OwnerTrucksScreen(
                                 )
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
-                                    color = Color.White.copy(alpha = 0.16f),
+                                    color = Color.White.copy(alpha = 0.15f),
                                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
                                     modifier = Modifier
                                         .clickable(onClick = onSignOut)
@@ -182,7 +216,7 @@ fun OwnerTrucksScreen(
                                             imageVector = Icons.AutoMirrored.Filled.Logout,
                                             contentDescription = strings.logout,
                                             tint = Color.White,
-                                            modifier = Modifier.size(16.dp)
+                                            modifier = Modifier.size(15.dp)
                                         )
                                         Text(
                                             text = strings.logout,
@@ -202,11 +236,11 @@ fun OwnerTrucksScreen(
                                             .testTag("pending_approvals_banner_pill")
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
                                         ) {
-                                            Icon(Icons.Filled.PendingActions, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                            Icon(Icons.Filled.PendingActions, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
                                             Text(
                                                 text = "$totalPendingCount",
                                                 style = MaterialTheme.typography.labelSmall,
@@ -219,36 +253,101 @@ fun OwnerTrucksScreen(
                             }
                         }
 
-                        // 2x2 KPI Grid inside Hero
+                        // Headline Monthly Profit / Loss Banner (Clickable for Full P&L Sheet)
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color.White.copy(alpha = 0.08f),
+                            border = BorderStroke(
+                                1.dp,
+                                (if (isMonthlyProfit) Color(0xFF34D399) else Color(0xFFF87171)).copy(alpha = 0.45f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showMonthlyPnLDialog = true }
+                                .testTag("owner_monthly_pnl_hero_box")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isMonthlyProfit) "पूरे महीने का प्रॉफिट" else "पूरे महीने का नुकसान",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White.copy(alpha = 0.9f)
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (isMonthlyProfit) Color(0xFF10B981) else Color(0xFFEF4444)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isMonthlyProfit) Icons.AutoMirrored.Filled.TrendingUp else Icons.AutoMirrored.Filled.TrendingDown,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Text(
+                                                    text = if (isMonthlyProfit) "PROFIT" else "LOSS",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color.White,
+                                                    fontWeight = FontWeight.ExtraBold
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = InrFormatter.format(monthlySummary.netOperatingProfit, includeSign = true),
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isMonthlyProfit) Color(0xFF6EE7B7) else Color(0xFFFCA5A5),
+                                        maxLines = 1
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color.White.copy(alpha = 0.14f)
+                                ) {
+                                    Text(
+                                        text = "विस्तार →",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFFDE68A),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // 3-Column Monthly Breakdown Row inside Hero
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             HeroKpiTile(
-                                label = strings.totalBhada,
-                                value = InrFormatter.format(summary.totalBhada),
+                                label = "महीने का भाड़ा",
+                                value = InrFormatter.format(monthlySummary.totalBhada),
                                 valueColor = Color(0xFF6EE7B7),
                                 modifier = Modifier.weight(1f)
                             )
                             HeroKpiTile(
-                                label = strings.approvedExpense,
-                                value = InrFormatter.format(summary.totalApprovedExpenses),
+                                label = "महीने का खर्चा",
+                                value = InrFormatter.format(monthlySummary.totalApprovedExpenses),
                                 valueColor = Color(0xFFFCA5A5),
                                 modifier = Modifier.weight(1f)
                             )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
                             HeroKpiTile(
-                                label = strings.netProfit,
-                                value = InrFormatter.format(summary.netOperatingProfit),
-                                valueColor = if (summary.netOperatingProfit >= 0) Color(0xFF6EE7B7) else Color(0xFFFCA5A5),
-                                modifier = Modifier.weight(1f)
-                            )
-                            HeroKpiTile(
-                                label = strings.staffCashInHand,
+                                label = "स्टाफ कैश",
                                 value = InrFormatter.format(summary.totalStaffCashInHand),
                                 valueColor = Color(0xFFFDE68A),
                                 modifier = Modifier.weight(1f)
@@ -259,66 +358,148 @@ fun OwnerTrucksScreen(
             }
         }
 
-        // 2. Period Filter Chips
+        // 2. SHANDAAR 6-TAB QUICK COMMAND HUB (Owner-Only Staff + Expense + Trip + Party + Monthly P&L + Purana Hisab AI)
         item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                DateFilterMode.entries.forEach { mode ->
-                    FilterChip(
-                        selected = filters.dateFilterMode == mode,
-                        onClick = {
-                            if (mode == DateFilterMode.CUSTOM_RANGE) onOpenCustomDate()
-                            else onSelectDateMode(mode)
-                        },
-                        label = { Text(mode.label) }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "तुरंत काम करें (Quick Tabs)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = semantic.amberContainer
+                    ) {
+                        Text(
+                            text = "मालिक कंट्रोल",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = semantic.onAmberContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+
+                // Row 1: खर्चा (Expense) | ट्रिप / भाड़ा (Trip)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ModernHubActionCard(
+                        title = "खर्चा लिखें",
+                        subtitle = "डीजल पंप ⛽ व बिल फोटो",
+                        icon = Icons.Filled.LocalGasStation,
+                        accentStart = Color(0xFFEA580C),
+                        accentEnd = Color(0xFFF59E0B),
+                        onClick = { onTapQuickExpense(expenseItems.firstOrNull() ?: "Diesel", activeTruck?.id) },
+                        modifier = Modifier.weight(1f).testTag("hub_tab_expense")
+                    )
+                    ModernHubActionCard(
+                        title = "ट्रिप / भाड़ा",
+                        subtitle = "पार्टी और टन रेट एंट्री",
+                        icon = Icons.Filled.LocalShipping,
+                        accentStart = Color(0xFF059669),
+                        accentEnd = Color(0xFF10B981),
+                        onClick = { onTapAddBhada(activeTruck?.id) },
+                        modifier = Modifier.weight(1f).testTag("hub_tab_trip")
+                    )
+                }
+
+                // Row 2: पार्टी (Party) | स्टाफ जोड़ें (Add Staff — मालिक Only)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ModernHubActionCard(
+                        title = "पार्टी हिसाब",
+                        subtitle = "पार्टी लिस्ट, रेट व बकाया",
+                        icon = Icons.Filled.Storefront,
+                        accentStart = Color(0xFF2563EB),
+                        accentEnd = Color(0xFF3B82F6),
+                        onClick = onOpenParties,
+                        modifier = Modifier.weight(1f).testTag("hub_tab_party")
+                    )
+                    ModernHubActionCard(
+                        title = "स्टाफ जोड़ें",
+                        subtitle = "सिर्फ मालिक • ड्राइवर/मुनीम",
+                        icon = Icons.Filled.PersonAdd,
+                        accentStart = Color(0xFF7C3AED),
+                        accentEnd = Color(0xFFA855F7),
+                        onClick = onTapAddStaffOwnerOnly,
+                        modifier = Modifier.weight(1f).testTag("hub_tab_add_staff_owner_only")
+                    )
+                }
+
+                // Row 3: महीने का प्रॉफिट / नुकसान | पुराना हिसाब AI
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ModernHubActionCard(
+                        title = "महीने का P&L",
+                        subtitle = if (isMonthlyProfit) "प्रॉफिट: ${InrFormatter.format(monthlySummary.netOperatingProfit)}" else "नुकसान: ${InrFormatter.format(monthlySummary.netOperatingProfit)}",
+                        icon = Icons.Filled.BarChart,
+                        accentStart = if (isMonthlyProfit) Color(0xFF0F766E) else Color(0xFFDC2626),
+                        accentEnd = if (isMonthlyProfit) Color(0xFF14B8A6) else Color(0xFFEF4444),
+                        onClick = { showMonthlyPnLDialog = true },
+                        modifier = Modifier.weight(1f).testTag("hub_tab_monthly_pnl")
+                    )
+                    ModernHubActionCard(
+                        title = "पुराना हिसाब AI",
+                        subtitle = "फोटो से ऑटो पार्टी + जमा",
+                        icon = Icons.Filled.DocumentScanner,
+                        accentStart = Color(0xFF4F46E5),
+                        accentEnd = Color(0xFFD97706),
+                        badgeText = "AI",
+                        onClick = onOpenAiScanner,
+                        modifier = Modifier.weight(1f).testTag("hub_tab_old_hisab_ai")
                     )
                 }
             }
         }
 
-        // 3. Quick Actions Bar (Tactile Native Pill Buttons)
+        // 3. Period Filter Chips + Add Truck Button
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Button(
-                    onClick = { onTapAddBhada(activeTruck?.id) },
-                    shape = RoundedCornerShape(50),
-                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = semantic.profit, contentColor = Color.White),
+                Row(
                     modifier = Modifier
                         .weight(1f)
-                        .height(52.dp)
-                        .testTag("owner_add_bhada_button")
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(Icons.Filled.CurrencyRupee, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(strings.addBhada, fontWeight = FontWeight.Bold, maxLines = 1)
+                    DateFilterMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = filters.dateFilterMode == mode,
+                            onClick = {
+                                if (mode == DateFilterMode.CUSTOM_RANGE) onOpenCustomDate()
+                                else onSelectDateMode(mode)
+                            },
+                            label = { Text(mode.label) }
+                        )
+                    }
                 }
                 OutlinedButton(
                     onClick = onTapAddTruck,
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
                     modifier = Modifier
-                        .weight(1f)
-                        .height(52.dp)
+                        .height(40.dp)
                         .testTag("owner_add_truck_button")
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(strings.addTruck, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(2.dp))
+                    Text("गाड़ी", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                 }
             }
-        }
-
-        // 3b. AI Handwritten Page & Code Scanner Banner
-        item {
-            AiScanEntryBannerCard(onClick = onOpenAiScanner)
         }
 
         // 4. Permanent Numbered Code Quick-Tap Truck Expense List
@@ -342,6 +523,11 @@ fun OwnerTrucksScreen(
                     text = "${strings.myTrucksHeading} — ${summary.truckStats.size}",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = DateUtils.periodLabel(filters.dateFilterMode, filters.customStartIso, filters.customEndIso),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -389,6 +575,339 @@ fun OwnerTrucksScreen(
 
         item { Spacer(Modifier.height(16.dp)) }
     }
+
+    if (showMonthlyPnLDialog) {
+        MonthlyProfitLossDialog(
+            currentMonthLabel = currentMonthName,
+            lastMonthLabel = lastMonthName,
+            monthlySummary = monthlySummary,
+            lastMonthSummary = lastMonthSummary,
+            onSwitchToCurrentMonthFilter = {
+                onSelectDateMode(DateFilterMode.CURRENT_MONTH)
+                showMonthlyPnLDialog = false
+            },
+            onDismiss = { showMonthlyPnLDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun ModernHubActionCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    accentStart: Color,
+    accentEnd: Color,
+    badgeText: String? = null,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, accentStart.copy(alpha = 0.28f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+        modifier = modifier
+            .height(104.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            accentStart.copy(alpha = 0.11f),
+                            accentEnd.copy(alpha = 0.03f)
+                        )
+                    )
+                )
+                .padding(12.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .background(
+                                Brush.linearGradient(listOf(accentStart, accentEnd)),
+                                RoundedCornerShape(12.dp)
+                            )
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = title,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    if (!badgeText.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0xFFF59E0B)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = Color(0xFF0B1324), modifier = Modifier.size(11.dp))
+                                Text(
+                                    text = badgeText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFF0B1324)
+                                )
+                            }
+                        }
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthlyProfitLossDialog(
+    currentMonthLabel: String,
+    lastMonthLabel: String,
+    monthlySummary: FleetSummary,
+    lastMonthSummary: FleetSummary,
+    onSwitchToCurrentMonthFilter: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val semantic = LocalTruckSemanticColors.current
+    val curProfit = monthlySummary.netOperatingProfit
+    val prevProfit = lastMonthSummary.netOperatingProfit
+    val isCurProfit = curProfit >= 0.0
+    val isPrevProfit = prevProfit >= 0.0
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .heightIn(max = 680.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Header
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.linearGradient(
+                                if (isCurProfit) listOf(Color(0xFF065F46), Color(0xFF0F766E))
+                                else listOf(Color(0xFF991B1B), Color(0xFFDC2626))
+                            )
+                        )
+                        .padding(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "पूरे महीने का प्रॉफिट और नुकसान",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = currentMonthLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.85f)
+                            )
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color.White)
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Current Month Highlight
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isCurProfit) semantic.profitContainer.copy(alpha = 0.55f) else semantic.kharchaContainer.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, if (isCurProfit) semantic.profit else semantic.kharcha),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (isCurProfit) "शुद्ध मासिक प्रॉफिट ($currentMonthLabel)" else "मासिक नुकसान ($currentMonthLabel)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Icon(
+                                    imageVector = if (isCurProfit) Icons.AutoMirrored.Filled.TrendingUp else Icons.AutoMirrored.Filled.TrendingDown,
+                                    contentDescription = null,
+                                    tint = if (isCurProfit) semantic.profit else semantic.kharcha
+                                )
+                            }
+                            Text(
+                                text = InrFormatter.format(curProfit, includeSign = true),
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isCurProfit) semantic.profit else semantic.kharcha
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                MetricBox(
+                                    label = "कुल भाड़ा (कमाई)",
+                                    value = InrFormatter.format(monthlySummary.totalBhada),
+                                    accent = semantic.profit,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                MetricBox(
+                                    label = "कुल खर्चा (Approved)",
+                                    value = InrFormatter.format(monthlySummary.totalApprovedExpenses),
+                                    accent = semantic.kharcha,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (monthlySummary.totalOwnerNikasi > 0.0) {
+                                Text(
+                                    text = "मालिक निकासी / सैलरी (अलग): ${InrFormatter.format(monthlySummary.totalOwnerNikasi)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    // Last Month Comparison Card
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text("पिछला महीना ($lastMonthLabel)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = "भाड़ा ${InrFormatter.format(lastMonthSummary.totalBhada)} • खर्चा ${InrFormatter.format(lastMonthSummary.totalApprovedExpenses)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = InrFormatter.format(prevProfit, includeSign = true),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isPrevProfit) semantic.profit else semantic.kharcha
+                            )
+                        }
+                    }
+
+                    // Truck-wise Current Month Profit/Loss
+                    if (monthlySummary.truckStats.isNotEmpty()) {
+                        Text(
+                            text = "गाड़ी के अनुसार इस महीने का प्रॉफिट / नुकसान",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        monthlySummary.truckStats.forEach { ts ->
+                            val truckProfitable = ts.netProfit >= 0.0
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(ts.truck.truckNumber, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = "भाड़ा: ${InrFormatter.format(ts.totalBhada)} • खर्चा: ${InrFormatter.format(ts.totalApprovedExpenses)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            text = InrFormatter.format(ts.netProfit, includeSign = true),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (truckProfitable) semantic.profit else semantic.kharcha
+                                        )
+                                        Text(
+                                            text = if (truckProfitable) "प्रॉफिट" else "नुकसान",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (truckProfitable) semantic.profit else semantic.kharcha
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = onSwitchToCurrentMonthFilter,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) {
+                        Text("डैशबोर्ड पर 'इस महीने' का फ़िल्टर लगाएँ", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -399,23 +918,23 @@ private fun HeroKpiTile(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = Color.White.copy(alpha = 0.10f),
+        shape = RoundedCornerShape(14.dp),
+        color = Color.White.copy(alpha = 0.09f),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
         modifier = modifier
     ) {
-        Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.8f),
+                color = Color.White.copy(alpha = 0.78f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = value,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.ExtraBold,
                 color = valueColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -548,8 +1067,8 @@ private fun TruckStatsCard(
                     modifier = Modifier.weight(1f)
                 )
                 MetricBox(
-                    label = "Net Profit / Bal.",
-                    value = InrFormatter.format(stats.netProfit),
+                    label = if (stats.netProfit >= 0) "Net Profit" else "Net Loss",
+                    value = InrFormatter.format(stats.netProfit, includeSign = true),
                     accent = if (stats.netProfit >= 0) semantic.profit else semantic.kharcha,
                     modifier = Modifier.weight(1f)
                 )

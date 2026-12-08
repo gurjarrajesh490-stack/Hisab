@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.CurrencyRupee
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PhotoCamera
@@ -635,6 +636,39 @@ fun StaffMyExpensesScreen(
                                         ) {
                                             Icon(Icons.Filled.Verified, contentDescription = null, tint = semantic.profit, modifier = Modifier.size(12.dp))
                                             Text("LIVE • GPS+TIME", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = semantic.onProfitContainer)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (exp.captureTimeText.isNotBlank() || exp.captureLocation.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = semantic.profitContainer.copy(alpha = 0.45f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Filled.LocationOn, contentDescription = null, tint = semantic.profit, modifier = Modifier.size(15.dp))
+                                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                        if (exp.captureTimeText.isNotBlank()) {
+                                            Text(
+                                                text = "Live Time: ${exp.captureTimeText}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = semantic.onProfitContainer
+                                            )
+                                        }
+                                        if (exp.captureLocation.isNotBlank()) {
+                                            Text(
+                                                text = exp.captureLocation,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = semantic.onProfitContainer.copy(alpha = 0.9f)
+                                            )
                                         }
                                     }
                                 }

@@ -98,13 +98,14 @@ fun OwnerManageScreen(
     onTapAddOwnerNikasi: () -> Unit,
     onEditOwnerNikasi: (OwnerWithdrawal) -> Unit,
     onDeleteOwnerNikasi: (String) -> Unit,
+    activeSection: ManageSection = ManageSection.STAFF,
+    onSelectSection: (ManageSection) -> Unit = {},
     onOpenLanguagePicker: () -> Unit,
     onOpenTerms: () -> Unit = {},
     onOpenPrivacy: () -> Unit = {},
     onRequestDeleteAccount: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
-    var activeSection by rememberSaveable { mutableStateOf(ManageSection.STAFF) }
     val semantic = LocalTruckSemanticColors.current
     val strings = LocalAppStrings.current
 
@@ -153,7 +154,7 @@ fun OwnerManageScreen(
                 ManageSection.entries.forEachIndexed { idx, section ->
                     SegmentedButton(
                         selected = activeSection == section,
-                        onClick = { activeSection = section },
+                        onClick = { onSelectSection(section) },
                         shape = SegmentedButtonDefaults.itemShape(index = idx, count = ManageSection.entries.size),
                         modifier = Modifier.testTag("manage_segment_${section.name.lowercase()}")
                     ) {

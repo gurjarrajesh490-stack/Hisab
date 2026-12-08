@@ -271,6 +271,7 @@ service cloud.firestore {
                            'ownerId', 'truckId', 'truckNumber', 'expenseName', 'amount', 'approvedAmount',
                            'dateIso', 'dateMillis', 'note', 'parchiPhotoBase64',
                            'meterPhotoBase64', 'odometerKm', 'dieselLiters', 'liveCameraCapture',
+                           'captureTimeText', 'captureLocation',
                            'submittedByUid', 'submittedByEmail', 'submittedByName', 'submittedByRole',
                            'status', 'rejectionReason', 'reviewedByName', 'reviewedAtMillis',
                            'approvedStaffEmails', 'createdAt', 'updatedAt'
@@ -287,6 +288,8 @@ service cloud.firestore {
                          (!('odometerKm' in request.resource.data) || isNonNegNum(request.resource.data.odometerKm)) &&
                          (!('dieselLiters' in request.resource.data) || isNonNegNum(request.resource.data.dieselLiters)) &&
                          (!('liveCameraCapture' in request.resource.data) || request.resource.data.liveCameraCapture is bool) &&
+                         (!('captureTimeText' in request.resource.data) || isStr(request.resource.data.captureTimeText, 0, 80)) &&
+                         (!('captureLocation' in request.resource.data) || isStr(request.resource.data.captureLocation, 0, 220)) &&
                          isEmailList(request.resource.data.approvedStaffEmails) &&
                          hasTimestamps(request.resource.data) && (
                            (
@@ -317,6 +320,8 @@ service cloud.firestore {
                          (!('odometerKm' in request.resource.data) || isNonNegNum(request.resource.data.odometerKm)) &&
                          (!('dieselLiters' in request.resource.data) || isNonNegNum(request.resource.data.dieselLiters)) &&
                          (!('liveCameraCapture' in request.resource.data) || request.resource.data.liveCameraCapture is bool) &&
+                         (!('captureTimeText' in request.resource.data) || isStr(request.resource.data.captureTimeText, 0, 80)) &&
+                         (!('captureLocation' in request.resource.data) || isStr(request.resource.data.captureLocation, 0, 220)) &&
                          request.resource.data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
                          hasTimestamps(request.resource.data) && (
                            (
@@ -325,6 +330,7 @@ service cloud.firestore {
                                'truckId', 'truckNumber', 'expenseName', 'amount', 'approvedAmount',
                                'dateIso', 'dateMillis', 'note', 'parchiPhotoBase64',
                                'meterPhotoBase64', 'odometerKm', 'dieselLiters', 'liveCameraCapture',
+                               'captureTimeText', 'captureLocation',
                                'status', 'rejectionReason', 'reviewedByName', 'reviewedAtMillis',
                                'approvedStaffEmails', 'updatedAt'
                              ])
@@ -340,6 +346,7 @@ service cloud.firestore {
                                'truckId', 'truckNumber', 'expenseName', 'amount', 'approvedAmount',
                                'dateIso', 'dateMillis', 'note', 'parchiPhotoBase64',
                                'meterPhotoBase64', 'odometerKm', 'dieselLiters', 'liveCameraCapture',
+                               'captureTimeText', 'captureLocation',
                                'status', 'rejectionReason', 'updatedAt'
                              ]) &&
                              isApprovedStaffOfFleet(ownerId)

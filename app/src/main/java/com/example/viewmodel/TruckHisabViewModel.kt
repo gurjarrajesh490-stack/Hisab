@@ -7,7 +7,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiParchiScannerService
+import com.example.ai.ScannedBhadaDraft
 import com.example.ai.ScannedExpenseDraft
+import com.example.ai.ScannedPaymentDraft
 import com.example.data.InitialPartnerDraft
 import com.example.data.InitialStaffDraft
 import com.example.data.TruckHisabRepository
@@ -17,6 +19,7 @@ import com.example.model.AuditLedgerEntry
 import com.example.model.BhadaBillingModes
 import com.example.model.BhadaEntry
 import com.example.model.CashHandover
+import com.example.model.CollectionTypes
 import com.example.model.DateFilterMode
 import com.example.model.DefaultExpenseItems
 import com.example.model.FleetSummary
@@ -28,7 +31,9 @@ import com.example.model.SessionResolution
 import com.example.model.StaffAccess
 import com.example.model.StaffCashSummary
 import com.example.model.SupplierAccess
+import com.example.model.SupplierCategories
 import com.example.model.SupplierEntry
+import com.example.model.SupplierEntryTypes
 import com.example.model.SupplierRoutePreset
 import com.example.model.Truck
 import com.example.model.TruckExpense
@@ -163,6 +168,46 @@ class TruckHisabViewModel(
             right.d.customStartIso,
             right.d.customEndIso
         )
+        FleetCalculator.computeFleetSummary(
+            trucks = left.a,
+            expenses = left.b,
+            bhadaEntries = left.c,
+            handovers = left.d,
+            staffList = right.a,
+            partners = right.b,
+            withdrawals = right.c,
+            supplierEntries = supEntries,
+            dateRange = range,
+            selectedTruckId = right.d.selectedTruckId
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FleetSummary())
+
+    val currentMonthSummary: StateFlow<FleetSummary> = combine(
+        combine(_trucks, _expenses, _bhadaEntries, _cashHandovers) { t, e, b, h -> Quad(t, e, b, h) },
+        combine(_staffList, _partners, _ownerWithdrawals, _filters) { s, p, w, f -> Quad(s, p, w, f) },
+        _supplierEntries
+    ) { left, right, supEntries ->
+        val range = DateUtils.resolveRange(DateFilterMode.CURRENT_MONTH, "", "")
+        FleetCalculator.computeFleetSummary(
+            trucks = left.a,
+            expenses = left.b,
+            bhadaEntries = left.c,
+            handovers = left.d,
+            staffList = right.a,
+            partners = right.b,
+            withdrawals = right.c,
+            supplierEntries = supEntries,
+            dateRange = range,
+            selectedTruckId = right.d.selectedTruckId
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FleetSummary())
+
+    val lastMonthSummary: StateFlow<FleetSummary> = combine(
+        combine(_trucks, _expenses, _bhadaEntries, _cashHandovers) { t, e, b, h -> Quad(t, e, b, h) },
+        combine(_staffList, _partners, _ownerWithdrawals, _filters) { s, p, w, f -> Quad(s, p, w, f) },
+        _supplierEntries
+    ) { left, right, supEntries ->
+        val range = DateUtils.resolveRange(DateFilterMode.LAST_MONTH, "", "")
         FleetCalculator.computeFleetSummary(
             trucks = left.a,
             expenses = left.b,
@@ -591,7 +636,9 @@ class TruckHisabViewModel(
         meterPhotoBase64: String = "",
         odometerKm: Double = 0.0,
         dieselLiters: Double = 0.0,
-        liveCameraCapture: Boolean = false
+        liveCameraCapture: Boolean = false,
+        captureTimeText: String = "",
+        captureLocation: String = ""
     ) {
         val ws = _workspace.value ?: return
         val isOwner = _session.value is SessionResolution.OwnerReady
@@ -616,7 +663,9 @@ class TruckHisabViewModel(
                 meterPhotoBase64 = meterPhotoBase64,
                 odometerKm = odometerKm,
                 dieselLiters = dieselLiters,
-                liveCameraCapture = liveCameraCapture
+                liveCameraCapture = liveCameraCapture,
+                captureTimeText = captureTimeText,
+                captureLocation = captureLocation
             )
         }
     }
@@ -650,13 +699,22 @@ class TruckHisabViewModel(
         }
     }
 
-    fun submitScannedExpenses(
+    fun submitScannedOldHisab(
         truck: Truck,
-        entries: List<ScannedExpenseDraft>,
+        partyName: String,
+        autoCreateParty: Boolean,
+        routeLocation: String,
+        ratePerTon: Double,
+        expenses: List<ScannedExpenseDraft>,
+        bhadaList: List<ScannedBhadaDraft>,
+        paymentsList: List<ScannedPaymentDraft>,
         parchiPhotoBase64: String
     ) {
         val ws = _workspace.value ?: return
-        if (entries.isEmpty()) return
+        val cleanPartyName = partyName.trim().take(60)
+        if (expenses.isEmpty() && bhadaList.isEmpty() && paymentsList.isEmpty() && !(autoCreateParty && cleanPartyName.isNotBlank())) {
+            return
+        }
         val isOwner = _session.value is SessionResolution.OwnerReady
         val submitterName = when (val s = _session.value) {
             is SessionResolution.OwnerReady -> ws.ownerName.ifBlank { currentDisplayName }
@@ -666,10 +724,143 @@ class TruckHisabViewModel(
 
         viewModelScope.launch {
             _isBusy.value = true
-            var savedCount = 0
+            var partyCreated = false
+            var savedBhada = 0
+            var savedPayments = 0
+            var savedPaymentTotal = 0.0
+            var savedExpenses = 0
             var firstError: String? = null
+            var photoAttached = false
             try {
-                entries.forEachIndexed { idx, draft ->
+                // 1) Auto-create Party if detected and not already present (Owner only)
+                val existingSupplier = if (cleanPartyName.isNotBlank()) {
+                    _supplierList.value.firstOrNull {
+                        it.supplierName.trim().equals(cleanPartyName, ignoreCase = true)
+                    }
+                } else null
+
+                val slug = cleanPartyName
+                    .lowercase()
+                    .replace(Regex("[^a-z0-9]+"), "")
+                    .ifBlank { "party${System.currentTimeMillis() % 10000}" }
+                    .take(28)
+                val resolvedPartyEmail = existingSupplier?.email?.takeIf { it.isNotBlank() }
+                    ?: "$slug@party.truckhisab.app"
+
+                if (isOwner && autoCreateParty && cleanPartyName.isNotBlank() && existingSupplier == null) {
+                    val addRes = repository.addSupplierMember(
+                        workspace = ws,
+                        email = resolvedPartyEmail,
+                        supplierName = cleanPartyName,
+                        category = SupplierCategories.LOADING_PARTY,
+                        routeLocation = routeLocation.trim().take(100),
+                        distanceKm = 0.0,
+                        tripDriverKharcha = 0.0,
+                        salaryDriverKharcha = 0.0,
+                        ratePerTon = ratePerTon.coerceAtLeast(0.0),
+                        initialStatus = AccessStatus.APPROVED,
+                        allSuppliers = _supplierList.value,
+                        trucks = _trucks.value
+                    )
+                    addRes.fold(
+                        onSuccess = { partyCreated = true },
+                        onFailure = { err -> if (firstError == null) firstError = err.localizedMessage }
+                    )
+                }
+
+                // 2) Save Trips / Bhada / Mal entries
+                bhadaList.forEach { b ->
+                    val targetParty = b.partyName.trim().ifBlank { cleanPartyName.ifBlank { "Old Hisab" } }
+                    val isPerTon = b.weightTons > 0.0 && b.ratePerTon > 0.0
+                    val billingMode = if (isPerTon) BhadaBillingModes.PER_TON else BhadaBillingModes.FIXED
+                    val collectionType = if (isOwner && b.collectionType == CollectionTypes.BANK_CREDIT) {
+                        CollectionTypes.BANK_CREDIT
+                    } else {
+                        CollectionTypes.NAGAD_CASH
+                    }
+                    val res = repository.addBhadaEntry(
+                        workspace = ws,
+                        truck = truck,
+                        partyName = targetParty,
+                        routeNote = b.routeNote.ifBlank { routeLocation }.let { noteTxt ->
+                            if (noteTxt.isNotBlank()) "[AI पुराना हिसाब] $noteTxt" else "[AI पुराना हिसाब]"
+                        },
+                        amount = b.amount,
+                        collectionType = collectionType,
+                        dateIso = b.dateIso,
+                        dateMillis = DateUtils.isoToMillis(b.dateIso),
+                        isOwner = isOwner,
+                        collectorName = submitterName,
+                        supplierId = existingSupplier?.id.orEmpty(),
+                        supplierName = cleanPartyName,
+                        billingMode = billingMode,
+                        weightTons = if (isPerTon) b.weightTons else 0.0,
+                        ratePerTon = if (isPerTon) b.ratePerTon else 0.0
+                    )
+                    res.fold(
+                        onSuccess = { savedBhada++ },
+                        onFailure = { err -> if (firstError == null) firstError = err.localizedMessage }
+                    )
+                }
+
+                // 3) Save "कितना आया / जमा" Payments Received
+                paymentsList.forEach { p ->
+                    val targetParty = p.partyName.trim().ifBlank { cleanPartyName.ifBlank { "Old Hisab Party" } }
+                    val photoToAttach = if (!photoAttached && parchiPhotoBase64.isNotBlank()) {
+                        photoAttached = true
+                        parchiPhotoBase64
+                    } else ""
+                    val res = if (isOwner) {
+                        repository.addOwnerSupplierEntry(
+                            ownerId = ws.ownerId,
+                            truck = truck,
+                            itemTitle = "पुराना हिसाब • पैसा आया (${p.mode})",
+                            entryType = SupplierEntryTypes.PAYMENT,
+                            amount = p.amount,
+                            dateIso = p.dateIso,
+                            dateMillis = DateUtils.isoToMillis(p.dateIso),
+                            billNumber = "OLD-AI",
+                            note = p.note.ifBlank { "[AI पुराना हिसाब] जमा (${p.mode})" },
+                            parchiPhotoBase64 = photoToAttach,
+                            supplierEmail = resolvedPartyEmail,
+                            supplierName = targetParty,
+                            ownerName = submitterName
+                        )
+                    } else {
+                        repository.addBhadaEntry(
+                            workspace = ws,
+                            truck = truck,
+                            partyName = targetParty,
+                            routeNote = "[AI जमा • ${p.mode}] ${p.note}".trim(),
+                            amount = p.amount,
+                            collectionType = CollectionTypes.NAGAD_CASH,
+                            dateIso = p.dateIso,
+                            dateMillis = DateUtils.isoToMillis(p.dateIso),
+                            isOwner = false,
+                            collectorName = submitterName,
+                            supplierName = cleanPartyName
+                        )
+                    }
+                    res.fold(
+                        onSuccess = {
+                            savedPayments++
+                            savedPaymentTotal += p.amount
+                        },
+                        onFailure = { err -> if (firstError == null) firstError = err.localizedMessage }
+                    )
+                }
+
+                // 4) Save Expenses
+                expenses.forEach { draft ->
+                    val photoToAttach = if (!photoAttached && parchiPhotoBase64.isNotBlank()) {
+                        photoAttached = true
+                        parchiPhotoBase64
+                    } else ""
+                    val noteWithParty = buildString {
+                        append("[AI पुराना हिसाब] ")
+                        if (cleanPartyName.isNotBlank()) append("$cleanPartyName • ")
+                        if (draft.note.isNotBlank()) append(draft.note) else append("Code (${draft.codeNumber})")
+                    }
                     val res = repository.submitExpense(
                         workspace = ws,
                         truck = truck,
@@ -677,21 +868,27 @@ class TruckHisabViewModel(
                         amount = draft.amount,
                         dateIso = draft.dateIso,
                         dateMillis = DateUtils.isoToMillis(draft.dateIso),
-                        note = if (draft.note.isNotBlank()) "[AI Scan] ${draft.note}" else "[AI Scan] Code (${draft.codeNumber})",
-                        parchiPhotoBase64 = if (idx == 0) parchiPhotoBase64 else "",
+                        note = noteWithParty,
+                        parchiPhotoBase64 = photoToAttach,
                         isOwner = isOwner,
                         submitterName = submitterName
                     )
                     res.fold(
-                        onSuccess = { savedCount++ },
+                        onSuccess = { savedExpenses++ },
                         onFailure = { err -> if (firstError == null) firstError = err.localizedMessage }
                     )
                 }
+
+                val parts = mutableListOf<String>()
+                if (partyCreated) parts += "पार्टी '$cleanPartyName' ऑटो Add हुई"
+                if (savedBhada > 0) parts += "$savedBhada ट्रिप/भाड़ा"
+                if (savedPayments > 0) parts += "₹${savedPaymentTotal.toLong()} आया ($savedPayments जमा)"
+                if (savedExpenses > 0) parts += "$savedExpenses खर्चे"
+
                 _message.value = when {
-                    savedCount == entries.size && isOwner -> "$savedCount खर्चे AI से ऑटो सेव हो गए!"
-                    savedCount == entries.size -> "$savedCount खर्चे AI से मालिक की मंजूरी के लिए भेज दिए गए!"
-                    savedCount > 0 -> "$savedCount/${entries.size} खर्चे सेव हुए (${firstError.orEmpty()})"
-                    else -> firstError ?: "खर्चे सेव नहीं हो पाए"
+                    parts.isNotEmpty() -> parts.joinToString(" • ") + " सेव हो गया!"
+                    firstError != null -> firstError
+                    else -> "हिसाब सेव नहीं हो पाया"
                 }
             } finally {
                 _isBusy.value = false
@@ -734,7 +931,9 @@ class TruckHisabViewModel(
         meterPhotoBase64: String = "",
         odometerKm: Double = 0.0,
         dieselLiters: Double = 0.0,
-        liveCameraCapture: Boolean = false
+        liveCameraCapture: Boolean = false,
+        captureTimeText: String = "",
+        captureLocation: String = ""
     ) {
         val ws = _workspace.value ?: return
         runAction("Kharcha dobara Owner approval ke liye bhej diya gaya") {
@@ -751,7 +950,9 @@ class TruckHisabViewModel(
                 meterPhotoBase64 = meterPhotoBase64,
                 odometerKm = odometerKm,
                 dieselLiters = dieselLiters,
-                liveCameraCapture = liveCameraCapture
+                liveCameraCapture = liveCameraCapture,
+                captureTimeText = captureTimeText,
+                captureLocation = captureLocation
             )
         }
     }

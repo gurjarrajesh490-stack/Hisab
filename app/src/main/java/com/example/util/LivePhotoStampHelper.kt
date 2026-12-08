@@ -20,8 +20,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.CancellationSignal
 import androidx.core.content.ContextCompat
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
@@ -35,13 +39,32 @@ data class LivePhotoStampData(
     val locationLine: String,
     val coordinatesLine: String,
     val hasGps: Boolean
-)
+) {
+    fun fullSummaryLocation(): String = buildString {
+        if (locationLine.isNotBlank()) append(locationLine)
+        if (coordinatesLine.isNotBlank()) {
+            if (isNotEmpty()) append(" • ")
+            append(coordinatesLine)
+        }
+    }
+}
 
 object LivePhotoStampHelper {
 
     fun formatCurrentDateTime(): String {
         val fmt = SimpleDateFormat("dd MMM yyyy  |  hh:mm:ss a", Locale.ENGLISH)
         return fmt.format(Date())
+    }
+
+    fun isDeviceLocationEnabled(context: Context): Boolean {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            lm.isLocationEnabled
+        } else {
+            @Suppress("DEPRECATION")
+            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        }
     }
 
     suspend fun captureStampData(context: Context): LivePhotoStampData = withContext(Dispatchers.IO) {
@@ -58,17 +81,23 @@ object LivePhotoStampHelper {
         if (!hasFine && !hasCoarse) {
             return@withContext LivePhotoStampData(
                 dateTimeText = dateTimeText,
-                locationLine = "Location permission off (Allow Location for GPS)",
+                locationLine = "Location Permission OFF (Allow GPS)",
                 coordinatesLine = "",
                 hasGps = false
             )
         }
 
-        val location = fetchBestLocation(context)
+        val gpsSwitchOn = isDeviceLocationEnabled(context)
+        val location = fetchBestLocation(context, hasFine)
         if (location == null) {
+            val statusMsg = if (!gpsSwitchOn) {
+                "Phone GPS OFF (Location ON karein)"
+            } else {
+                "GPS signal weak — Location retry karein"
+            }
             return@withContext LivePhotoStampData(
                 dateTimeText = dateTimeText,
-                locationLine = "GPS signal unavailable (Turn ON phone Location)",
+                locationLine = statusMsg,
                 coordinatesLine = "",
                 hasGps = false
             )
@@ -76,7 +105,7 @@ object LivePhotoStampHelper {
 
         val coords = String.format(Locale.US, "Lat %.5f, Lng %.5f", location.latitude, location.longitude)
         val addressLine = resolveReadableAddress(context, location.latitude, location.longitude)
-            ?: "GPS Verified Location"
+            ?: coords
 
         LivePhotoStampData(
             dateTimeText = dateTimeText,
@@ -87,16 +116,53 @@ object LivePhotoStampHelper {
     }
 
     @SuppressLint("MissingPermission")
-    private suspend fun fetchBestLocation(context: Context): Location? {
+    private suspend fun fetchBestLocation(context: Context, hasFine: Boolean): Location? {
+        // 1. Google Play Services FusedLocationProviderClient (fastest & works indoors / under petrol pump canopy)
+        try {
+            val fused = LocationServices.getFusedLocationProviderClient(context)
+
+            val priority = if (hasFine) Priority.PRIORITY_HIGH_ACCURACY else Priority.PRIORITY_BALANCED_POWER_ACCURACY
+            val freshHigh = withTimeoutOrNull(4_500L) {
+                val cts = CancellationTokenSource()
+                try {
+                    fused.getCurrentLocation(priority, cts.token).await()
+                } finally {
+                    cts.cancel()
+                }
+            }
+            if (freshHigh != null) return freshHigh
+
+            if (hasFine) {
+                val freshBalanced = withTimeoutOrNull(3_000L) {
+                    val cts = CancellationTokenSource()
+                    try {
+                        fused.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, cts.token).await()
+                    } finally {
+                        cts.cancel()
+                    }
+                }
+                if (freshBalanced != null) return freshBalanced
+            }
+
+            val fusedLast = withTimeoutOrNull(2_000L) {
+                fused.lastLocation.await()
+            }
+            if (fusedLast != null) return fusedLast
+        } catch (_: Exception) {
+            // Fall through to Android framework LocationManager
+        }
+
+        // 2. Fallback: Android framework LocationManager
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
 
-        // First try to get a fresh current fix on API 30+ (with short 3.2s timeout so UX stays fast)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val providersToTry = listOf(
-                LocationManager.FUSED_PROVIDER,
-                LocationManager.GPS_PROVIDER,
-                LocationManager.NETWORK_PROVIDER
-            )
+            val providersToTry = buildList {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    add(LocationManager.FUSED_PROVIDER)
+                }
+                add(LocationManager.NETWORK_PROVIDER)
+                add(LocationManager.GPS_PROVIDER)
+            }
             for (provider in providersToTry) {
                 val enabled = try {
                     lm.isProviderEnabled(provider)
@@ -105,7 +171,7 @@ object LivePhotoStampHelper {
                 }
                 if (!enabled) continue
 
-                val fresh = withTimeoutOrNull(3_200L) {
+                val fresh = withTimeoutOrNull(3_000L) {
                     suspendCancellableCoroutine<Location?> { cont ->
                         val signal = CancellationSignal()
                         cont.invokeOnCancellation { signal.cancel() }
@@ -126,7 +192,6 @@ object LivePhotoStampHelper {
             }
         }
 
-        // Fallback to best last known location across all enabled/available providers
         val candidates = listOf(
             LocationManager.GPS_PROVIDER,
             LocationManager.NETWORK_PROVIDER,
@@ -151,7 +216,7 @@ object LivePhotoStampHelper {
         val geocoder = Geocoder(context, Locale.ENGLISH)
 
         val address: Address? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            withTimeoutOrNull(2_500L) {
+            withTimeoutOrNull(3_000L) {
                 suspendCancellableCoroutine { cont ->
                     try {
                         geocoder.getFromLocation(latitude, longitude, 1) { list ->
@@ -174,6 +239,9 @@ object LivePhotoStampHelper {
         if (address == null) return null
 
         val parts = linkedSetOf<String>()
+        address.featureName?.takeIf {
+            it.isNotBlank() && it.length > 2 && !it.all { ch -> ch.isDigit() || ch == '+' || ch == '-' }
+        }?.let { parts.add(it) }
         address.thoroughfare?.takeIf { it.isNotBlank() && !it.equals("Unnamed Road", true) }?.let { parts.add(it) }
         address.subLocality?.takeIf { it.isNotBlank() }?.let { parts.add(it) }
         address.locality?.takeIf { it.isNotBlank() }?.let { parts.add(it) }
@@ -182,7 +250,7 @@ object LivePhotoStampHelper {
         address.postalCode?.takeIf { it.isNotBlank() }?.let { parts.add(it) }
 
         return parts.take(4).joinToString(", ").ifBlank {
-            address.getAddressLine(0)?.take(90)
+            address.getAddressLine(0)?.take(95)
         }
     }
 
@@ -228,44 +296,46 @@ object LivePhotoStampHelper {
         val w = mutable.width.toFloat()
         val h = mutable.height.toFloat()
 
-        val scale = (w / 720f).coerceIn(0.68f, 1.35f)
-        val padH = 18f * scale
+        // High-readability scale on BOTH portrait & landscape photos
+        val scale = (w / 580f).coerceIn(0.88f, 1.48f)
+        val padH = 16f * scale
         val padV = 14f * scale
-        val outerMargin = 14f * scale
+        val outerMargin = 12f * scale
 
         val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#F59E0B")
-            textSize = 21f * scale
+            color = if (stamp.hasGps) Color.parseColor("#34D399") else Color.parseColor("#FBBF24")
+            textSize = 20f * scale
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            setShadowLayer(2f * scale, 0f, 1f, Color.BLACK)
+            setShadowLayer(2.5f * scale, 0f, 1f, Color.BLACK)
         }
         val dateTimePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 22f * scale
+            textSize = 23f * scale
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setShadowLayer(2.5f * scale, 0f, 1f, Color.BLACK)
+        }
+        val locationPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#BAE6FD")
+            textSize = 19f * scale
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             setShadowLayer(2f * scale, 0f, 1f, Color.BLACK)
         }
-        val locationPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#E0F2FE")
-            textSize = 19f * scale
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
-            setShadowLayer(2f * scale, 0f, 1f, Color.BLACK)
-        }
         val coordPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#CBD5E1")
+            color = Color.parseColor("#FDE68A")
             textSize = 17f * scale
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setShadowLayer(2f * scale, 0f, 1f, Color.BLACK)
         }
 
-        val maxTextWidth = (w - outerMargin * 2f - padH * 2f - 10f * scale).coerceAtLeast(180f)
+        val maxTextWidth = (w - outerMargin * 2f - padH * 2f - 12f * scale).coerceAtLeast(180f)
         val headerLine = buildString {
-            append("LIVE CAMERA")
-            if (titleTag.isNotBlank()) append("  •  ").append(titleTag)
-            if (truckNumber.isNotBlank()) append("  •  ").append(truckNumber)
+            append(if (stamp.hasGps) "LIVE GPS VERIFIED" else "LIVE CAMERA")
+            if (titleTag.isNotBlank()) append(" • ").append(titleTag)
+            if (truckNumber.isNotBlank()) append(" • ").append(truckNumber)
         }
         val headerLines = wrapText(headerLine, headerPaint, maxTextWidth, maxLines = 1)
-        val dtLines = wrapText("Time: ${stamp.dateTimeText}", dateTimePaint, maxTextWidth, maxLines = 1)
-        val locLines = wrapText("Loc: ${stamp.locationLine}", locationPaint, maxTextWidth, maxLines = 2)
+        val dtLines = wrapText("DATE/TIME: ${stamp.dateTimeText}", dateTimePaint, maxTextWidth, maxLines = 1)
+        val locLines = wrapText("LOCATION: ${stamp.locationLine}", locationPaint, maxTextWidth, maxLines = 2)
         val coordLines = if (stamp.coordinatesLine.isNotBlank()) {
             wrapText("GPS: ${stamp.coordinatesLine}", coordPaint, maxTextWidth, maxLines = 1)
         } else {
@@ -283,16 +353,16 @@ object LivePhotoStampHelper {
         val boxRect = RectF(outerMargin, boxTop, w - outerMargin, h - outerMargin)
 
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(214, 11, 19, 36) // Deep Slate translucent glass
+            color = Color.argb(232, 9, 15, 30) // Deep crisp translucent dark panel
             style = Paint.Style.FILL
         }
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(180, 245, 158, 11) // Highway Amber border
+            color = if (stamp.hasGps) Color.argb(210, 52, 211, 153) else Color.argb(210, 245, 158, 11)
             style = Paint.Style.STROKE
-            strokeWidth = 2f * scale
+            strokeWidth = 2.2f * scale
         }
         val accentStripPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#F59E0B")
+            color = if (stamp.hasGps) Color.parseColor("#10B981") else Color.parseColor("#F59E0B")
             style = Paint.Style.FILL
         }
 
@@ -300,16 +370,16 @@ object LivePhotoStampHelper {
         canvas.drawRoundRect(boxRect, cornerRadius, cornerRadius, bgPaint)
         canvas.drawRoundRect(boxRect, cornerRadius, cornerRadius, borderPaint)
 
-        // Left amber accent strip
+        // Left status accent strip
         val stripRect = RectF(
             boxRect.left + 8f * scale,
             boxRect.top + 10f * scale,
-            boxRect.left + 13f * scale,
+            boxRect.left + 13.5f * scale,
             boxRect.bottom - 10f * scale
         )
         canvas.drawRoundRect(stripRect, 4f * scale, 4f * scale, accentStripPaint)
 
-        val textX = boxRect.left + padH + 6f * scale
+        val textX = boxRect.left + padH + 7f * scale
         var cursorY = boxRect.top + padV
 
         headerLines.forEach { line ->

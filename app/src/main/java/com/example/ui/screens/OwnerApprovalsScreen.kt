@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.ReceiptLong
@@ -364,6 +365,39 @@ private fun PendingExpenseCard(
                             ) {
                                 Icon(Icons.Filled.Verified, contentDescription = null, tint = semantic.profit, modifier = Modifier.size(13.dp))
                                 Text("LIVE • GPS+TIME", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = semantic.onProfitContainer)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (expense.captureTimeText.isNotBlank() || expense.captureLocation.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = semantic.profitContainer.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Filled.LocationOn, contentDescription = null, tint = semantic.profit, modifier = Modifier.size(16.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            if (expense.captureTimeText.isNotBlank()) {
+                                Text(
+                                    text = "Live Time: ${expense.captureTimeText}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = semantic.onProfitContainer
+                                )
+                            }
+                            if (expense.captureLocation.isNotBlank()) {
+                                Text(
+                                    text = expense.captureLocation,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = semantic.onProfitContainer.copy(alpha = 0.9f)
+                                )
                             }
                         }
                     }

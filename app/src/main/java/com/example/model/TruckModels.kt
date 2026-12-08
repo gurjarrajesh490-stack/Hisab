@@ -259,6 +259,8 @@ data class TruckExpense(
     val odometerKm: Double = 0.0,
     val dieselLiters: Double = 0.0,
     val liveCameraCapture: Boolean = false,
+    val captureTimeText: String = "",
+    val captureLocation: String = "",
     val submittedByUid: String = "",
     val submittedByEmail: String = "",
     val submittedByName: String = "",
@@ -438,7 +440,7 @@ enum class SupplierTab(val label: String) {
 
 enum class ManageSection(val label: String) {
     STAFF("Staff"),
-    SUPPLIERS("Suppliers"),
+    SUPPLIERS("Party"),
     PARTNERS("Partners"),
     NIKASI("Nikasi")
 }

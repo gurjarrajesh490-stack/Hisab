@@ -138,6 +138,8 @@
         "odometerKm": { "type": "number" },
         "dieselLiters": { "type": "number" },
         "liveCameraCapture": { "type": "boolean" },
+        "captureTimeText": { "type": "string" },
+        "captureLocation": { "type": "string" },
         "submittedByUid": { "type": "string" },
         "submittedByEmail": { "type": "string" },
         "submittedByName": { "type": "string" },

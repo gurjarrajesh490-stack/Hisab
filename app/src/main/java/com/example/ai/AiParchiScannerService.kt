@@ -5,9 +5,11 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Log
+import com.example.model.CollectionTypes
 import com.example.util.AppLanguage
 import com.example.util.DateUtils
 import com.example.util.ExpenseCodeHelper
+import com.example.util.LivePhotoStampHelper
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -28,10 +30,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import kotlin.math.max
+import kotlin.math.roundToLong
 
 private const val TAG = "AiParchiScanner"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val PRIMARY_TIMEOUT_MS = 28_000L
+private const val FALLBACK_TIMEOUT_MS = 38_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -58,46 +61,149 @@ data class ScannedExpenseDraft(
     val selected: Boolean = true
 )
 
+data class ScannedBhadaDraft(
+    val id: String,
+    val partyName: String,
+    val routeNote: String,
+    val weightTons: Double,
+    val ratePerTon: Double,
+    val amount: Double,
+    val collectionType: String,
+    val dateIso: String,
+    val rawLine: String,
+    val selected: Boolean = true
+)
+
+data class ScannedPaymentDraft(
+    val id: String,
+    val partyName: String,
+    val amount: Double,
+    val mode: String, // Cash / Bank / UPI
+    val dateIso: String,
+    val note: String,
+    val rawLine: String,
+    val selected: Boolean = true
+)
+
 data class AiPageScanResult(
     val entries: List<ScannedExpenseDraft>,
-    val detectedTruckNumber: String,
-    val summaryNote: String
-)
+    val bhadaEntries: List<ScannedBhadaDraft> = emptyList(),
+    val paymentsReceived: List<ScannedPaymentDraft> = emptyList(),
+    val detectedPartyName: String = "",
+    val detectedRouteLocation: String = "",
+    val detectedRatePerTon: Double = 0.0,
+    val detectedTruckNumber: String = "",
+    val summaryNote: String = ""
+) {
+    val totalBilledAmount: Double get() = bhadaEntries.sumOf { it.amount }
+    val totalReceivedAmount: Double get() = paymentsReceived.sumOf { it.amount }
+    val totalExpenseAmount: Double get() = entries.sumOf { it.amount }
+    val hasAnyRecords: Boolean get() = entries.isNotEmpty() || bhadaEntries.isNotEmpty() || paymentsReceived.isNotEmpty()
+}
 
 /**
  * Multimodal Gemini AI scanner powered by Firebase AI Logic (`Firebase.ai`).
- * Reads handwritten notebook pages, truck parchis, bills, OR code-language notes
- * (e.g. "1 - 500rs" -> Code 1 Diesel, "4 120" -> Code 4 Toll) and maps every line
- * to the fleet's numbered expense codes with automatic failover.
+ * Reads:
+ *  1) Old Party Hisab / Handwritten Diary / Register pages — auto-detects Party Name,
+ *     Trips/Bhada (including tons x rate/ton), Payments Received ("कितना आया / जमा"),
+ *     and Expenses, ready to auto-create the Party and save the complete ledger.
+ *  2) Quick Driver Code-Shorthand notes (e.g. "1 - 500rs" -> Diesel, "4 120" -> Toll).
  */
 class AiParchiScannerService {
 
     private val scanSchema = Schema.obj(
         properties = mapOf(
+            "detectedPartyName" to Schema.string(
+                description = "Main Party / Client / Crusher / Supplier name found at the top or in the hisab page (e.g. 'AR Tender', 'Shree Balaji Crusher'), or empty string if none"
+            ),
+            "detectedRouteLocation" to Schema.string(
+                description = "Primary route, village, plant, or city written on the page (e.g. 'Neemrana', 'Kotputli-Jaipur'), or empty string"
+            ),
+            "detectedRatePerTon" to Schema.double(
+                description = "Rate per ton in INR if mentioned on the page (e.g. 320), or 0"
+            ),
             "detectedTruckNumber" to Schema.string(
                 description = "Indian truck registration number if written on the page (e.g. RJ32GE9192), or empty string"
             ),
             "summaryNote" to Schema.string(
-                description = "Brief 1-line summary of the scanned page"
+                description = "Short 1-line Hindi/Hinglish summary of the entire hisab page (e.g. 'AR Tender ka purana hisab: 4 trip, Rs 45,000 aaya')"
+            ),
+            "bhadaEntries" to Schema.array(
+                description = "List of all Trips / Freight / Maal / Billing / Bhada lines (e.g. 25 ton x 300 = 7500, or trip bhada 12000)",
+                items = Schema.obj(
+                    properties = mapOf(
+                        "partyName" to Schema.string(
+                            description = "Party name for this trip (use detectedPartyName if not repeated on the line)"
+                        ),
+                        "routeNote" to Schema.string(
+                            description = "Route, material (rodi/bajri/cement/maal), challan no, or trip detail"
+                        ),
+                        "weightTons" to Schema.double(
+                            description = "Weight in metric tons if written (e.g. 28.5), else 0"
+                        ),
+                        "ratePerTon" to Schema.double(
+                            description = "Rate per ton in INR if written (e.g. 350), else 0"
+                        ),
+                        "amount" to Schema.double(
+                            description = "Total trip freight / bhada amount in INR (> 0). If weightTons and ratePerTon are written without total, compute weightTons * ratePerTon."
+                        ),
+                        "collectionType" to Schema.string(
+                            description = "Use 'NAGAD_CASH' if cash/nagad collected on spot, otherwise 'BANK_CREDIT' for party billing / khata / udhari"
+                        ),
+                        "dateIso" to Schema.string(
+                            description = "Trip date in YYYY-MM-DD if clearly written, else empty string"
+                        ),
+                        "rawLine" to Schema.string(
+                            description = "Original handwritten/printed line text"
+                        )
+                    ),
+                    optionalProperties = listOf("partyName", "routeNote", "weightTons", "ratePerTon", "collectionType", "dateIso", "rawLine")
+                )
+            ),
+            "paymentsReceived" to Schema.array(
+                description = "List of all money RECEIVED / JAMA / AAYA / PAID / MILA entries from the party ('कितना आया', 'जमा', 'कैश मिला', 'बैंक आया', 'PhonePe/UPI aaya', 'advance mila')",
+                items = Schema.obj(
+                    properties = mapOf(
+                        "partyName" to Schema.string(
+                            description = "Party name who paid (use detectedPartyName if not repeated)"
+                        ),
+                        "amount" to Schema.double(
+                            description = "Received payment amount in INR, strictly > 0"
+                        ),
+                        "mode" to Schema.string(
+                            description = "Payment mode: 'Cash', 'Bank', or 'UPI'"
+                        ),
+                        "dateIso" to Schema.string(
+                            description = "Payment date in YYYY-MM-DD if written, else empty string"
+                        ),
+                        "note" to Schema.string(
+                            description = "Short note (e.g. 'जमा / कैश आया', 'PhonePe mila', 'Bank RTGS')"
+                        ),
+                        "rawLine" to Schema.string(
+                            description = "Original handwritten/printed line text"
+                        )
+                    ),
+                    optionalProperties = listOf("partyName", "mode", "dateIso", "note", "rawLine")
+                )
             ),
             "entries" to Schema.array(
-                description = "List of all individual truck expense lines extracted from the handwritten page or text",
+                description = "List of all individual truck EXPENSE / KHARCHA lines (Diesel, Toll, Tyre, Bhatta, Repair, etc.)",
                 items = Schema.obj(
                     properties = mapOf(
                         "codeNumber" to Schema.integer(
-                            description = "1-based expense code number from the provided code table (e.g. 1 for Diesel, 4 for Toll). Use 0 only if completely unknown."
+                            description = "1-based expense code number from the provided code table (e.g. 1 for Diesel, 4 for Toll). Use 0 only if unknown."
                         ),
                         "expenseName" to Schema.string(
-                            description = "Exact canonical English expense name from the provided code table (e.g. Diesel, Tyre, Toll, Loading, Unloading, Insurance)"
+                            description = "Exact canonical English expense name from the provided code table"
                         ),
                         "amount" to Schema.double(
                             description = "Numeric expense amount in Indian Rupees (INR), strictly > 0"
                         ),
                         "dateIso" to Schema.string(
-                            description = "Expense date in YYYY-MM-DD format if clearly written on page, otherwise empty string"
+                            description = "Expense date in YYYY-MM-DD if written, otherwise empty string"
                         ),
                         "note" to Schema.string(
-                            description = "Short helpful note or detail from that line (e.g. pump name, toll plaza, driver note)"
+                            description = "Short helpful note or detail from that line"
                         ),
                         "rawLine" to Schema.string(
                             description = "Original handwritten or typed text seen on that line"
@@ -107,19 +213,26 @@ class AiParchiScannerService {
                 )
             )
         ),
-        optionalProperties = listOf("detectedTruckNumber", "summaryNote")
+        optionalProperties = listOf(
+            "detectedPartyName",
+            "detectedRouteLocation",
+            "detectedRatePerTon",
+            "detectedTruckNumber",
+            "summaryNote",
+            "bhadaEntries",
+            "paymentsReceived"
+        )
     )
 
     private fun buildConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = scanSchema
-        maxOutputTokens = 4096
+        maxOutputTokens = 8192
         thinkingConfig = thinkingConfig {
             thinkingLevel = level
         }
     }
 
-    // Lazily initialized primary (gemini-4-hydrogen, LOW) and fallback (gemini-3.5-flash-lite, MINIMAL)
     private val primaryModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-4-hydrogen",
@@ -182,27 +295,30 @@ class AiParchiScannerService {
 
         val today = DateUtils.todayIso()
         return buildString {
-            appendLine("You are an expert Indian transport & truck accounting OCR assistant.")
-            appendLine("Read the handwritten/printed paper page, diary note, bill/parchi image (and/or typed code text below) and extract EVERY truck expense entry.")
+            appendLine("You are an expert Indian truck transport Munim & handwritten ledger OCR accountant.")
+            appendLine("Carefully read the handwritten old register / diary / parchi / bill photo (and/or typed text below) and extract the COMPLETE account:")
+            appendLine("  A. PARTY DETAILS: Party / Client / Crusher / Supplier name -> detectedPartyName, Route/City -> detectedRouteLocation, Rate/Ton -> detectedRatePerTon, Truck No -> detectedTruckNumber.")
+            appendLine("  B. TRIPS / BHADA / MAAL (bhadaEntries): Every trip, freight, maal weight (tons/MT/quintal -> convert to tons), rate per ton, and total freight amount. Use BANK_CREDIT for party khata/billing or NAGAD_CASH if marked nagad/cash.")
+            appendLine("  C. KITNA AAYA / PAYMENTS RECEIVED (paymentsReceived): Every payment received, Jama (जमा), Aaya (आया), Mila (मिला), Advance received, Cash/Bank/PhonePe/UPI/RTGS received from party. Never put money RECEIVED into expenses!")
+            appendLine("  D. TRUCK EXPENSES / KHARCHA (entries): Every truck expense mapped to the exact 1-based code table below.")
             appendLine()
             appendLine("OFFICIAL NUMBERED EXPENSE CODE TABLE (1-based):")
             append(codeTable)
             appendLine()
-            appendLine("CRITICAL MAPPING RULES:")
-            appendLine("1. CODE SHORTHAND: Drivers often write ONLY a code number followed by amount in Rs/₹, e.g.:")
-            appendLine("   - '1 - 500rs' or '1 500' or '(1) 500' or '१ - ५००' => codeNumber=1, expenseName=\"Diesel\", amount=500")
-            appendLine("   - '4 120rs' or '4 = 120' or '(4) 120' => codeNumber=4, expenseName=\"Toll\", amount=120")
-            appendLine("   - '2 4500' => codeNumber=2, expenseName=\"Tyre\", amount=4500")
-            appendLine("   - '16 - 300' => codeNumber=16, expenseName=\"Loading\", amount=300")
-            appendLine("   - Always honor the EXACT code number from the table above when a leading number represents an expense code.")
-            appendLine("2. WRITTEN NAMES (Hindi / Hinglish / English / Indian regional scripts):")
-            appendLine("   - Map words like 'डीजल/disel/oil pump' -> code 1 Diesel, 'टोल/toll plaza' -> code 4 Toll, 'पंक्चर' -> code 3 Puncture, 'खाना/खुराकी' -> code 7 Khuraki, 'भत्ता' -> code 6 Driver Bhatta, 'कांटा/तौल/dharamkanta' -> code 18 Kanta, 'लोडिंग' -> code 16 Loading, 'अनलोडिंग' -> code 17 Unloading, 'बीमा' -> code 25 Insurance, 'किस्त/EMI' -> code 26 EMI, 'परमिट' -> code 27 Permit, etc.")
-            appendLine("3. Ignore grand totals / sum lines (like 'Total 1500' or 'योग 1500') so expenses are NOT double-counted.")
-            appendLine("4. If a date is written (e.g. 07/12/26), convert to YYYY-MM-DD; otherwise leave dateIso empty (today is $today).")
-            appendLine("5. Extract Indian truck number (like RJ32GE9192) into detectedTruckNumber if visible.")
+            appendLine("CRITICAL RULES:")
+            appendLine("1. CODE SHORTHAND FOR EXPENSES: Drivers often write ONLY a code number followed by amount, e.g.:")
+            appendLine("   - '1 - 500rs' or '1 500' or '१ - ५००' => codeNumber=1, expenseName=\"Diesel\", amount=500")
+            appendLine("   - '4 120rs' => codeNumber=4, expenseName=\"Toll\", amount=120")
+            appendLine("2. OLD PARTY HISAB / REGISTER PAGES:")
+            appendLine("   - Distinguish carefully between: (i) Trips/Maal/Bill/Bhada -> bhadaEntries, (ii) Jama/Aaya/Mila/Received/Paid by party -> paymentsReceived, (iii) Truck Kharcha (Diesel, Toll, Bhatta, Tyre, Repair, Kanta, Loading, etc.) -> entries.")
+            appendLine("   - If a line has weight in tons & rate (e.g. '24.5 ton @ 320' or '25t x 400'), put weightTons=24.5, ratePerTon=320, amount=7840 (or the written total).")
+            appendLine("   - If only a total Jama / Total Received line exists without individual payment lines (e.g. 'कुल जमा 50000' or 'आया 40000'), include THAT as 1 entry in paymentsReceived so we never miss 'कितना आया'!")
+            appendLine("   - Do NOT double-count both individual lines AND their grand sum line (like 'Total', 'योग', 'बाकी / Balance'). Never add 'बाकी / Remaining Balance' as a trip or payment.")
+            appendLine("3. DATES: Convert any date like 07/12/26 or 7-12-2026 to YYYY-MM-DD. If no date is written on a line, leave dateIso empty (today is $today).")
+            appendLine("4. HINDI / HINGLISH / ENGLISH: Support Devanagari numerals (०-९) and Hindi transport words (भाड़ा, टन, रेट, जमा, आया, मिला, नकद, बाकी, डीजल, टोल, कांटा, खर्चा, भत्ता).")
             if (extraNoteOrText.isNotBlank()) {
                 appendLine()
-                appendLine("USER TYPED / CODE SHORTHAND TEXT TO PARSE:")
+                appendLine("USER TYPED / EXTRA HISAB TEXT:")
                 appendLine(extraNoteOrText.trim())
             }
         }
@@ -215,14 +331,14 @@ class AiParchiScannerService {
         expenseItems: List<String>
     ): AiPageScanResult {
         val bitmap = if (imageUri != null) {
-            decodeScaledBitmap(context, imageUri, maxDimension = 1400)
+            decodeScaledBitmap(context, imageUri, maxDimension = 1500)
                 ?: throw IllegalArgumentException("Photo read nahi ho payi. Dubara clear photo select karein.")
         } else {
             null
         }
 
         if (bitmap == null && typedText.isBlank()) {
-            throw IllegalArgumentException("Pehle likhe hue panne ki photo lein ya code text likhein.")
+            throw IllegalArgumentException("Pehle purane hisab ke panne ki photo lein ya text likhein.")
         }
 
         val promptText = buildPromptText(expenseItems, typedText)
@@ -256,22 +372,28 @@ class AiParchiScannerService {
         expenseItems: List<String>
     ): AiPageScanResult {
         val root = JSONObject(jsonString)
+        val detectedParty = root.optString("detectedPartyName", "").trim().take(60)
+        val detectedRoute = root.optString("detectedRouteLocation", "").trim().take(100)
+        val detectedRate = root.optDouble("detectedRatePerTon", 0.0).let {
+            if (it.isNaN() || it.isInfinite() || it < 0.0) 0.0 else it
+        }
         val detectedTruck = root.optString("detectedTruckNumber", "").trim().uppercase()
         val summaryNote = root.optString("summaryNote", "").trim()
-        val arr = root.optJSONArray("entries")
         val today = DateUtils.todayIso()
-        val resultList = mutableListOf<ScannedExpenseDraft>()
+        val nowMs = System.currentTimeMillis()
 
-        if (arr != null) {
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
+        // 1. Parse Expenses
+        val expArr = root.optJSONArray("entries")
+        val expenseList = mutableListOf<ScannedExpenseDraft>()
+        if (expArr != null) {
+            for (i in 0 until expArr.length()) {
+                val obj = expArr.optJSONObject(i) ?: continue
                 val amount = obj.optDouble("amount", 0.0)
                 if (amount <= 0.0 || amount.isNaN() || amount.isInfinite()) continue
 
                 val rawCode = obj.optInt("codeNumber", 0)
                 val rawName = obj.optString("expenseName", "").trim()
 
-                // Resolve exact code & canonical name from the fleet's actual expense list
                 val resolvedPair: Pair<Int, String> = when {
                     rawCode in 1..expenseItems.size -> rawCode to expenseItems[rawCode - 1]
                     rawName.isNotBlank() -> {
@@ -292,14 +414,12 @@ class AiParchiScannerService {
                     else -> 1 to (expenseItems.firstOrNull() ?: "Diesel")
                 }
 
-                val parsedDate = obj.optString("dateIso", "").trim().let { d ->
-                    if (Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(d)) d else today
-                }
+                val parsedDate = parseDateOrToday(obj.optString("dateIso", ""), today)
                 val rawLine = obj.optString("rawLine", "").trim()
                 val note = obj.optString("note", "").trim().ifBlank { rawLine }
 
-                resultList += ScannedExpenseDraft(
-                    id = "ai_${i}_${System.currentTimeMillis()}",
+                expenseList += ScannedExpenseDraft(
+                    id = "exp_${i}_$nowMs",
                     codeNumber = resolvedPair.first,
                     canonicalExpenseName = resolvedPair.second,
                     amount = amount,
@@ -311,11 +431,100 @@ class AiParchiScannerService {
             }
         }
 
+        // 2. Parse Trips / Bhada
+        val bhadaArr = root.optJSONArray("bhadaEntries")
+        val bhadaList = mutableListOf<ScannedBhadaDraft>()
+        if (bhadaArr != null) {
+            for (i in 0 until bhadaArr.length()) {
+                val obj = bhadaArr.optJSONObject(i) ?: continue
+                val weightTons = obj.optDouble("weightTons", 0.0).takeIf { !it.isNaN() && !it.isInfinite() && it > 0.0 } ?: 0.0
+                val ratePerTon = obj.optDouble("ratePerTon", 0.0).takeIf { !it.isNaN() && !it.isInfinite() && it > 0.0 } ?: 0.0
+                val rawAmount = obj.optDouble("amount", 0.0).takeIf { !it.isNaN() && !it.isInfinite() && it > 0.0 } ?: 0.0
+                val effectiveAmount = if (rawAmount > 0.0) rawAmount else (weightTons * ratePerTon).roundToLong().toDouble()
+                if (effectiveAmount <= 0.0) continue
+
+                val party = obj.optString("partyName", "").trim().ifBlank { detectedParty }.ifBlank { "Old Hisab Party" }
+                val routeNote = obj.optString("routeNote", "").trim().ifBlank { detectedRoute }
+                val rawType = obj.optString("collectionType", "").trim().uppercase()
+                val collectionType = if (rawType == CollectionTypes.NAGAD_CASH) CollectionTypes.NAGAD_CASH else CollectionTypes.BANK_CREDIT
+                val parsedDate = parseDateOrToday(obj.optString("dateIso", ""), today)
+                val rawLine = obj.optString("rawLine", "").trim()
+
+                bhadaList += ScannedBhadaDraft(
+                    id = "bhada_${i}_$nowMs",
+                    partyName = party.take(80),
+                    routeNote = routeNote.take(160),
+                    weightTons = weightTons,
+                    ratePerTon = ratePerTon,
+                    amount = effectiveAmount,
+                    collectionType = collectionType,
+                    dateIso = parsedDate,
+                    rawLine = rawLine.take(120),
+                    selected = true
+                )
+            }
+        }
+
+        // 3. Parse Payments Received ("कितना आया / जमा")
+        val payArr = root.optJSONArray("paymentsReceived")
+        val paymentList = mutableListOf<ScannedPaymentDraft>()
+        if (payArr != null) {
+            for (i in 0 until payArr.length()) {
+                val obj = payArr.optJSONObject(i) ?: continue
+                val amount = obj.optDouble("amount", 0.0)
+                if (amount <= 0.0 || amount.isNaN() || amount.isInfinite()) continue
+
+                val party = obj.optString("partyName", "").trim().ifBlank { detectedParty }.ifBlank { "Old Hisab Party" }
+                val rawMode = obj.optString("mode", "").trim()
+                val mode = when {
+                    rawMode.contains("upi", ignoreCase = true) || rawMode.contains("phonepe", ignoreCase = true) -> "UPI"
+                    rawMode.contains("bank", ignoreCase = true) || rawMode.contains("rtgs", ignoreCase = true) || rawMode.contains("neft", ignoreCase = true) -> "Bank"
+                    else -> "Cash"
+                }
+                val parsedDate = parseDateOrToday(obj.optString("dateIso", ""), today)
+                val rawLine = obj.optString("rawLine", "").trim()
+                val note = obj.optString("note", "").trim().ifBlank { rawLine.ifBlank { "पुराना हिसाब जमा ($mode)" } }
+
+                paymentList += ScannedPaymentDraft(
+                    id = "pay_${i}_$nowMs",
+                    partyName = party.take(80),
+                    amount = amount,
+                    mode = mode,
+                    dateIso = parsedDate,
+                    note = note.take(200),
+                    rawLine = rawLine.take(120),
+                    selected = true
+                )
+            }
+        }
+
+        // Infer top-level party if only present inside bhada/payments
+        val finalParty = detectedParty.ifBlank {
+            bhadaList.firstOrNull { it.partyName != "Old Hisab Party" }?.partyName
+                ?: paymentList.firstOrNull { it.partyName != "Old Hisab Party" }?.partyName
+                ?: ""
+        }
+        val finalRate = if (detectedRate > 0.0) {
+            detectedRate
+        } else {
+            bhadaList.firstOrNull { it.ratePerTon > 0.0 }?.ratePerTon ?: 0.0
+        }
+
         return AiPageScanResult(
-            entries = resultList,
+            entries = expenseList,
+            bhadaEntries = bhadaList,
+            paymentsReceived = paymentList,
+            detectedPartyName = finalParty,
+            detectedRouteLocation = detectedRoute,
+            detectedRatePerTon = finalRate,
             detectedTruckNumber = detectedTruck,
             summaryNote = summaryNote
         )
+    }
+
+    private fun parseDateOrToday(raw: String, today: String): String {
+        val clean = raw.trim()
+        return if (Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(clean)) clean else today
     }
 
     private suspend fun decodeScaledBitmap(
@@ -341,18 +550,19 @@ class AiParchiScannerService {
                 BitmapFactory.decodeStream(stream, null, opts)
             } ?: return@withContext null
 
-            val maxSide = max(decoded.width, decoded.height)
+            val oriented = LivePhotoStampHelper.applyExifOrientation(context, uri, decoded)
+            val maxSide = max(oriented.width, oriented.height)
             if (maxSide <= maxDimension) {
-                decoded
+                oriented
             } else {
                 val scale = maxDimension.toFloat() / maxSide.toFloat()
                 val scaled = Bitmap.createScaledBitmap(
-                    decoded,
-                    (decoded.width * scale).toInt().coerceAtLeast(1),
-                    (decoded.height * scale).toInt().coerceAtLeast(1),
+                    oriented,
+                    (oriented.width * scale).toInt().coerceAtLeast(1),
+                    (oriented.height * scale).toInt().coerceAtLeast(1),
                     true
                 )
-                if (scaled !== decoded) decoded.recycle()
+                if (scaled !== oriented) oriented.recycle()
                 scaled
             }
         } catch (e: Exception) {

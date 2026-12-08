@@ -958,7 +958,9 @@ class TruckHisabRepository(
         meterPhotoBase64: String = "",
         odometerKm: Double = 0.0,
         dieselLiters: Double = 0.0,
-        liveCameraCapture: Boolean = false
+        liveCameraCapture: Boolean = false,
+        captureTimeText: String = "",
+        captureLocation: String = ""
     ): Result<Unit> {
         val path = "fleets/${workspace.ownerId}/expenses"
         return try {
@@ -995,6 +997,8 @@ class TruckHisabRepository(
                     "odometerKm" to odometerKm.coerceIn(0.0, 100000000.0),
                     "dieselLiters" to dieselLiters.coerceIn(0.0, 1000000.0),
                     "liveCameraCapture" to liveCameraCapture,
+                    "captureTimeText" to captureTimeText.trim().take(80),
+                    "captureLocation" to captureLocation.trim().take(220),
                     "submittedByUid" to uid,
                     "submittedByEmail" to email,
                     "submittedByName" to submitterName.trim().ifBlank { "User" }.take(60),
@@ -1091,7 +1095,9 @@ class TruckHisabRepository(
         meterPhotoBase64: String = "",
         odometerKm: Double = 0.0,
         dieselLiters: Double = 0.0,
-        liveCameraCapture: Boolean = false
+        liveCameraCapture: Boolean = false,
+        captureTimeText: String = "",
+        captureLocation: String = ""
     ): Result<Unit> {
         val path = "fleets/$ownerId/expenses/$expenseId"
         return try {
@@ -1115,6 +1121,8 @@ class TruckHisabRepository(
                     "odometerKm" to odometerKm.coerceIn(0.0, 100000000.0),
                     "dieselLiters" to dieselLiters.coerceIn(0.0, 1000000.0),
                     "liveCameraCapture" to liveCameraCapture,
+                    "captureTimeText" to captureTimeText.trim().take(80),
+                    "captureLocation" to captureLocation.trim().take(220),
                     "status" to ApprovalStatus.PENDING,
                     "rejectionReason" to "",
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -1813,6 +1821,69 @@ class TruckHisabRepository(
                     "rejectionReason" to "",
                     "reviewedByName" to "",
                     "reviewedAtMillis" to 0L,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addOwnerSupplierEntry(
+        ownerId: String,
+        truck: Truck?,
+        itemTitle: String,
+        entryType: String,
+        amount: Double,
+        dateIso: String,
+        dateMillis: Long,
+        billNumber: String,
+        note: String,
+        parchiPhotoBase64: String,
+        supplierEmail: String,
+        supplierName: String,
+        ownerName: String
+    ): Result<Unit> {
+        val path = "fleets/$ownerId/supplier_entries"
+        return try {
+            val uid = requireUserId()
+            require(uid == ownerId) { "Only Owner can add direct party ledger entries" }
+            val cleanTitle = itemTitle.trim().ifBlank { "Party Hisab" }.take(80)
+            val cleanTruckNum = (truck?.truckNumber?.trim()?.take(30) ?: "").ifBlank { "Overall Fleet" }
+            val cleanPartyEmail = supplierEmail.trim().lowercase().take(120)
+            val cleanPartyName = supplierName.trim().ifBlank { "Party" }.take(60)
+            require(amount > 0.0 && amount <= 100000000.0) { "Amount ₹0 se zyada hona chahiye" }
+            require(dateIso.length == 10 && dateMillis > 0L) { "Valid date select karein" }
+            require(parchiPhotoBase64.length <= 200000) { "Bill photo size limit se zyada hai" }
+
+            db.collection("fleets").document(ownerId).collection("supplier_entries").document().set(
+                mapOf(
+                    "ownerId" to ownerId,
+                    "truckId" to (truck?.id ?: ""),
+                    "truckNumber" to cleanTruckNum,
+                    "itemTitle" to cleanTitle,
+                    "entryType" to (entryType.takeIf { it in SupplierEntryTypes.ALL } ?: SupplierEntryTypes.PAYMENT),
+                    "amount" to amount,
+                    "originalAmount" to amount,
+                    "dateIso" to dateIso,
+                    "dateMillis" to dateMillis,
+                    "billNumber" to billNumber.trim().take(50),
+                    "note" to note.trim().take(500),
+                    "parchiPhotoBase64" to parchiPhotoBase64,
+                    "supplierUid" to uid,
+                    "supplierEmail" to cleanPartyEmail,
+                    "supplierName" to cleanPartyName,
+                    "status" to SupplierEntryStatus.APPROVED,
+                    "ownerEdited" to false,
+                    "ownerEditNote" to "",
+                    "rejectionReason" to "",
+                    "reviewedByName" to ownerName.trim().ifBlank { "Owner" }.take(60),
+                    "reviewedAtMillis" to System.currentTimeMillis(),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )

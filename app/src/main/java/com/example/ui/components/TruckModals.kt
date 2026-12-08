@@ -76,6 +76,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.model.AccessStatus
@@ -192,7 +193,9 @@ fun QuickExpenseEntryDialog(
         meterPhotoBase64: String,
         odometerKm: Double,
         dieselLiters: Double,
-        liveCameraCapture: Boolean
+        liveCameraCapture: Boolean,
+        captureTimeText: String,
+        captureLocation: String
     ) -> Unit
 ) {
     val context = LocalContext.current
@@ -225,8 +228,11 @@ fun QuickExpenseEntryDialog(
     var meterPhotoBase64 by remember { mutableStateOf(resubmitExpense?.meterPhotoBase64.orEmpty()) }
     var dieselLitersText by remember { mutableStateOf(resubmitExpense?.dieselLiters?.let { formatCleanDecimal(it) }.orEmpty()) }
     var liveCameraCapture by remember { mutableStateOf(resubmitExpense?.liveCameraCapture ?: false) }
+    var captureTimeText by remember { mutableStateOf(resubmitExpense?.captureTimeText.orEmpty()) }
+    var captureLocation by remember { mutableStateOf(resubmitExpense?.captureLocation.orEmpty()) }
     var lastMeterStamp by remember { mutableStateOf<LivePhotoStampData?>(null) }
     var lastBillStamp by remember { mutableStateOf<LivePhotoStampData?>(null) }
+    var askedLocationOnce by remember { mutableStateOf(false) }
     var photoBusy by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
 
@@ -269,6 +275,8 @@ fun QuickExpenseEntryDialog(
                             lastBillStamp = stamp
                         }
                         liveCameraCapture = true
+                        captureTimeText = stamp.dateTimeText
+                        captureLocation = stamp.fullSummaryLocation()
                     },
                     onFailure = { errorText = it.localizedMessage ?: "Live camera photo compress error" }
                 )
@@ -280,6 +288,7 @@ fun QuickExpenseEntryDialog(
     val cameraAndLocationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
+        askedLocationOnce = true
         val cameraGranted = results[Manifest.permission.CAMERA] == true ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         if (cameraGranted) {
@@ -298,7 +307,7 @@ fun QuickExpenseEntryDialog(
         val locationGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
-        if (cameraGranted && locationGranted) {
+        if (cameraGranted && (locationGranted || askedLocationOnce)) {
             val uri = createTempExpensePhotoUri(context, if (target == "METER") "pump_meter" else "expense")
             pendingCameraUri = uri
             cameraLauncher.launch(uri)
@@ -848,6 +857,7 @@ fun QuickExpenseEntryDialog(
                         expenseName.isBlank() -> errorText = "Expense item select karein"
                         amount <= 0.0 -> errorText = "Valid amount (₹) daalein"
                         else -> {
+                            val isLive = liveCameraCapture && (parchiBase64.isNotBlank() || meterPhoto.isNotBlank())
                             onSubmit(
                                 truck,
                                 expenseName,
@@ -858,7 +868,9 @@ fun QuickExpenseEntryDialog(
                                 meterPhoto,
                                 odoKm,
                                 liters,
-                                liveCameraCapture && (parchiBase64.isNotBlank() || meterPhoto.isNotBlank())
+                                isLive,
+                                if (isLive) captureTimeText else "",
+                                if (isLive) captureLocation else ""
                             )
                             onDismiss()
                         }
@@ -1756,11 +1768,14 @@ fun ParchiPhotoViewerDialog(
     onDismiss: () -> Unit
 ) {
     val bmp = remember(base64Photo) { ParchiPhotoHelper.decodeBase64ToImageBitmap(base64Photo) }
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth(0.95f)
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
@@ -1768,21 +1783,32 @@ fun ParchiPhotoViewerDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
                     IconButton(onClick = onDismiss) {
                         Icon(Icons.Filled.Close, contentDescription = "Close")
                     }
                 }
                 if (bmp != null) {
-                    Image(
-                        bitmap = bmp,
-                        contentDescription = "Bill Parchi Photo",
-                        contentScale = ContentScale.Fit,
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 220.dp, max = 460.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                    )
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF0B1324))
+                    ) {
+                        Image(
+                            bitmap = bmp,
+                            contentDescription = "Bill Parchi Photo",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 260.dp, max = 560.dp)
+                        )
+                    }
                 } else {
                     Text("Photo load nahi ho payi.", color = MaterialTheme.colorScheme.error)
                 }
