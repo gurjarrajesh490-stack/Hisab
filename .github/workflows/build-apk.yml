@@ -134,6 +134,30 @@ jobs:
           fi
           echo "Verified debug.keystore SHA-1 matches Firebase dzire-0392d9."
 
+          # Clone the exact same verified certificate into alias 'upload' so :app:assembleRelease
+          # produces a real non-debuggable Release APK (required by Firebase App Check reCAPTCHA Enterprise)
+          # while keeping 100% identical SHA-1/SHA-256 for in-place updates & Google Sign-In.
+          rm -f /tmp/truck-hisab-release.jks
+          keytool -importkeystore \
+            -srckeystore debug.keystore -srcstorepass android -srcalias androiddebugkey -srckeypass android \
+            -destkeystore /tmp/truck-hisab-release.jks -deststorepass android -destalias upload -destkeypass android \
+            -deststoretype PKCS12 -noprompt
+          REL_SHA1=$(keytool -list -v -keystore /tmp/truck-hisab-release.jks -storepass android -alias upload | grep "SHA1:" | head -n 1)
+          if ! echo "$REL_SHA1" | grep -qi "EE:3E:0B:F5:53:15:52:53:6B:92:E2:A4:BF:C1:0A:56:1A:BE:B9:89"; then
+            echo "::error::Release-compat keystore SHA-1 mismatch: $REL_SHA1"
+            exit 1
+          fi
+          echo "KEYSTORE_PATH=/tmp/truck-hisab-release.jks" >> "$GITHUB_ENV"
+          echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
+          echo "Verified release-compat keystore ready (identical SHA-1, non-debuggable Release APK)."
+
+          if grep -q "recaptcha_site_key" app/src/main/res/values/firebase_applet_config.xml 2>/dev/null; then
+            echo "Verified firebase_applet_config.xml contains recaptcha_site_key for Firebase AI Logic."
+          else
+            echo "::warning::recaptcha_site_key missing in app/src/main/res/values/firebase_applet_config.xml"
+          fi
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -146,7 +170,7 @@ jobs:
           export APP_VERSION_NAME="1.${RUN_NUM}"
           echo "APP_VERSION_CODE=$APP_VERSION_CODE" >> "$GITHUB_ENV"
           echo "APP_VERSION_NAME=$APP_VERSION_NAME" >> "$GITHUB_ENV"
-          echo "Building Truck Hisab v${APP_VERSION_NAME} (versionCode=${APP_VERSION_CODE}) for in-place update..."
+          echo "Building Truck Hisab Release v${APP_VERSION_NAME} (versionCode=${APP_VERSION_CODE}) for in-place update..."
 
           if [ -f ./gradlew ] && [ -f ./gradle/wrapper/gradle-wrapper.jar ]; then
             chmod +x ./gradlew
@@ -156,7 +180,7 @@ jobs:
           fi
 
           set +e
-          "$GRADLE_CMD" :app:assembleDebug :app:bundleDebug --no-daemon --no-configuration-cache --no-build-cache --console=plain -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" > build.log 2>&1
+          "$GRADLE_CMD" :app:assembleRelease :app:bundleRelease --no-daemon --no-configuration-cache --no-build-cache --console=plain -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" > build.log 2>&1
           BUILD_EXIT=$?
           set -e
 
@@ -172,8 +196,8 @@ jobs:
           fi
 
           mkdir -p release-files
-          cp app/build/outputs/apk/debug/*.apk release-files/Truck-Hisab.apk
-          cp app/build/outputs/bundle/debug/*.aab release-files/Truck-Hisab.aab
+          cp app/build/outputs/apk/release/*.apk release-files/Truck-Hisab.apk
+          cp app/build/outputs/bundle/release/*.aab release-files/Truck-Hisab.aab
           ls -lh release-files/
 
       - name: Publish Direct APK & AAB to GitHub Releases
