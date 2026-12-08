@@ -25,20 +25,47 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ ! -f app/google-services.json ]; then
-            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-              FIRST_CHAR=$(printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d ' \t\r\n' | cut -c1)
-              if [ "$FIRST_CHAR" = "{" ]; then
-                printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-              else
-                printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n' | base64 -d > app/google-services.json
-              fi
-              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
-            else
-              echo "::error::app/google-services.json missing! GitHub Repo Settings -> Secrets and variables -> Actions -> New repository secret me Name: GOOGLE_SERVICES_JSON add karein."
-              exit 1
-            fi
-          fi
+          python3 - <<'PY'
+          import base64, json, os, sys
+
+          path = "app/google-services.json"
+          if os.path.exists(path) and os.path.getsize(path) > 10:
+              print("app/google-services.json already present in repository.")
+              sys.exit(0)
+
+          raw = os.environ.get("GOOGLE_SERVICES_JSON", "").strip().lstrip("\ufeff")
+          if not raw:
+              print("::error::GOOGLE_SERVICES_JSON secret missing! GitHub Repo -> Settings -> Secrets and variables -> Actions -> Repository secrets me GOOGLE_SERVICES_JSON add karein (Environment secret nahi).")
+              sys.exit(1)
+
+          data = None
+          try:
+              data = json.loads(raw)
+          except Exception:
+              try:
+                  decoded = base64.b64decode("".join(raw.split())).decode("utf-8").lstrip("\ufeff")
+                  data = json.loads(decoded)
+                  raw = decoded
+              except Exception as e:
+                  print(f"::error::GOOGLE_SERVICES_JSON valid JSON nahi hai ({e}). Kripya poori google-services.json file copy-paste karein.")
+                  sys.exit(1)
+
+          clients = data.get("client", [])
+          pkg = "com.aistudio.truckhisab.dzire"
+          matched = [c for c in clients if c.get("client_info", {}).get("android_client_info", {}).get("package_name") == pkg]
+          if not matched:
+              print(f"::error::google-services.json me package '{pkg}' nahi mila! Sahi Firebase project (dzire-0392d9) ki file dalein.")
+              sys.exit(1)
+
+          has_web_client = any(o.get("client_type") == 3 for o in matched[0].get("oauth_client", []))
+          if not has_web_client:
+              print("::error::google-services.json me client_type 3 (Web Client ID) missing hai! AI Studio ke app/google-services.json ka exact text paste karein.")
+              sys.exit(1)
+
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(raw.strip() + "\n")
+          print("Successfully restored and validated app/google-services.json.")
+          PY
 
       - name: Configure Android SDK & Accept Licenses
         run: |
