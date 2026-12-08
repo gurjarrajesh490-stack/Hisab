@@ -94,6 +94,7 @@ import com.example.ui.components.LanguagePickerDialog
 import com.example.ui.components.LanguageSelectionScreen
 import com.example.ui.components.LegalPoliciesDialog
 import com.example.ui.components.LegalPolicyTab
+import com.example.ui.components.LogoutConfirmDialog
 import com.example.ui.components.OwnerEditSupplierEntryDialog
 import com.example.ui.components.ParchiPhotoViewerDialog
 import com.example.ui.components.QuickExpenseEntryDialog
@@ -232,6 +233,7 @@ private fun AuthenticatedRoot(
 
     val snackbarHostState = remember { SnackbarHostState() }
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var showLogoutConfirmDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(message) {
         message?.let {
@@ -330,7 +332,7 @@ private fun AuthenticatedRoot(
                 onOpenTerms = onOpenTerms,
                 onOpenPrivacy = onOpenPrivacy,
                 onRequestDeleteAccount = { showDeleteAccountDialog = true },
-                onSignOut = performSignOut
+                onSignOut = { showLogoutConfirmDialog = true }
             )
         }
 
@@ -344,7 +346,7 @@ private fun AuthenticatedRoot(
                 onOpenTerms = onOpenTerms,
                 onOpenPrivacy = onOpenPrivacy,
                 onRequestDeleteAccount = { showDeleteAccountDialog = true },
-                onSignOut = performSignOut
+                onSignOut = { showLogoutConfirmDialog = true }
             )
         }
 
@@ -358,9 +360,20 @@ private fun AuthenticatedRoot(
                 onOpenTerms = onOpenTerms,
                 onOpenPrivacy = onOpenPrivacy,
                 onRequestDeleteAccount = { showDeleteAccountDialog = true },
-                onSignOut = performSignOut
+                onSignOut = { showLogoutConfirmDialog = true }
             )
         }
+    }
+
+    if (showLogoutConfirmDialog) {
+        LogoutConfirmDialog(
+            userEmail = vm.currentEmail,
+            onDismiss = { showLogoutConfirmDialog = false },
+            onConfirmLogout = {
+                showLogoutConfirmDialog = false
+                performSignOut()
+            }
+        )
     }
 
     if (showDeleteAccountDialog) {
@@ -419,6 +432,7 @@ private fun OwnerAppShell(
     val filters by vm.filters.collectAsStateWithLifecycle()
     val expenseItems by vm.quickExpenseItems.collectAsStateWithLifecycle()
     val supplierRoutes by vm.activeSupplierRoutes.collectAsStateWithLifecycle()
+    val savedParties by vm.savedPartyNames.collectAsStateWithLifecycle()
     val aiScanState by vm.aiScanState.collectAsStateWithLifecycle()
     val isBusy by vm.isBusy.collectAsStateWithLifecycle()
 
@@ -537,7 +551,8 @@ private fun OwnerAppShell(
                                 showAiScanner = true
                             },
                             onGoToApprovals = { currentTab = OwnerTab.APPROVALS },
-                            onOpenLanguagePicker = onOpenLanguagePicker
+                            onOpenLanguagePicker = onOpenLanguagePicker,
+                            onSignOut = onSignOut
                         )
 
                         OwnerTab.APPROVALS -> OwnerApprovalsScreen(
@@ -670,8 +685,19 @@ private fun OwnerAppShell(
             supplierRoutes = supplierRoutes,
             isOwner = true,
             onDismiss = { quickExpenseTrigger = null },
-            onSubmit = { truck, name, amt, dateIso, note, photo ->
-                vm.submitExpense(truck, name, amt, dateIso, note, photo)
+            onSubmit = { truck, name, amt, dateIso, note, photo, meterPhoto, odoKm, liters, liveCam ->
+                vm.submitExpense(
+                    truck = truck,
+                    expenseName = name,
+                    amount = amt,
+                    dateIso = dateIso,
+                    note = note,
+                    parchiPhotoBase64 = photo,
+                    meterPhotoBase64 = meterPhoto,
+                    odometerKm = odoKm,
+                    dieselLiters = liters,
+                    liveCameraCapture = liveCam
+                )
             }
         )
     }
@@ -695,10 +721,11 @@ private fun OwnerAppShell(
             trucks = trucks,
             preselectedTruckId = bhadaTruckId ?: activeTruck?.id,
             supplierRoutes = supplierRoutes,
+            savedParties = savedParties,
             staffList = staffList,
             isOwner = true,
             onDismiss = { showAddBhada = false },
-            onSubmit = { truck, party, route, amt, type, dateIso, supId, supName, driverEmail, driverKharcha, driverSalType, autoAddExpense ->
+            onSubmit = { truck, party, route, amt, type, dateIso, supId, supName, driverEmail, driverKharcha, driverSalType, autoAddExpense, billingMode, weightTons, ratePerTon ->
                 vm.addBhadaEntry(
                     truck = truck,
                     partyName = party,
@@ -711,7 +738,10 @@ private fun OwnerAppShell(
                     driverEmail = driverEmail,
                     driverKharchaAmount = driverKharcha,
                     driverSalaryType = driverSalType,
-                    autoAddDriverKharchaExpense = autoAddExpense
+                    autoAddDriverKharchaExpense = autoAddExpense,
+                    billingMode = billingMode,
+                    weightTons = weightTons,
+                    ratePerTon = ratePerTon
                 )
             }
         )
@@ -790,7 +820,7 @@ private fun OwnerAppShell(
     if (showAddSupplier) {
         AddOrEditSupplierDialog(
             onDismiss = { showAddSupplier = false },
-            onSave = { email, name, cat, routeLoc, distKm, tripKharcha, salKharcha, auto ->
+            onSave = { email, name, cat, routeLoc, distKm, tripKharcha, salKharcha, ratePerTon, auto ->
                 vm.addSupplierMember(
                     email = email,
                     name = name,
@@ -799,6 +829,7 @@ private fun OwnerAppShell(
                     distanceKm = distKm,
                     tripDriverKharcha = tripKharcha,
                     salaryDriverKharcha = salKharcha,
+                    ratePerTon = ratePerTon,
                     autoApprove = auto
                 )
             }
@@ -808,7 +839,7 @@ private fun OwnerAppShell(
         AddOrEditSupplierDialog(
             existingSupplier = sup,
             onDismiss = { editingSupplier = null },
-            onSave = { _, name, cat, routeLoc, distKm, tripKharcha, salKharcha, _ ->
+            onSave = { _, name, cat, routeLoc, distKm, tripKharcha, salKharcha, ratePerTon, _ ->
                 vm.updateSupplierDetails(
                     supplier = sup,
                     name = name,
@@ -816,7 +847,8 @@ private fun OwnerAppShell(
                     routeLocation = routeLoc,
                     distanceKm = distKm,
                     tripDriverKharcha = tripKharcha,
-                    salaryDriverKharcha = salKharcha
+                    salaryDriverKharcha = salKharcha,
+                    ratePerTon = ratePerTon
                 )
             }
         )
@@ -938,6 +970,7 @@ private fun StaffAppShell(
     val handovers by vm.scopedCashHandovers.collectAsStateWithLifecycle()
     val expenseItems by vm.quickExpenseItems.collectAsStateWithLifecycle()
     val supplierRoutes by vm.activeSupplierRoutes.collectAsStateWithLifecycle()
+    val savedParties by vm.savedPartyNames.collectAsStateWithLifecycle()
     val cashSummary by vm.currentStaffCashSummary.collectAsStateWithLifecycle()
     val liveStaffAccess by vm.currentStaffAccess.collectAsStateWithLifecycle()
     val effectiveStaffAccess = liveStaffAccess ?: staffAccess
@@ -1063,8 +1096,19 @@ private fun StaffAppShell(
             supplierRoutes = supplierRoutes,
             isOwner = false,
             onDismiss = { quickExpenseName = null },
-            onSubmit = { truck, expName, amt, dateIso, note, photo ->
-                vm.submitExpense(truck, expName, amt, dateIso, note, photo)
+            onSubmit = { truck, expName, amt, dateIso, note, photo, meterPhoto, odoKm, liters, liveCam ->
+                vm.submitExpense(
+                    truck = truck,
+                    expenseName = expName,
+                    amount = amt,
+                    dateIso = dateIso,
+                    note = note,
+                    parchiPhotoBase64 = photo,
+                    meterPhotoBase64 = meterPhoto,
+                    odometerKm = odoKm,
+                    dieselLiters = liters,
+                    liveCameraCapture = liveCam
+                )
             }
         )
     }
@@ -1092,8 +1136,20 @@ private fun StaffAppShell(
             supplierRoutes = supplierRoutes,
             isOwner = false,
             onDismiss = { resubmitExpense = null },
-            onSubmit = { truck, expName, amt, dateIso, note, photo ->
-                vm.resubmitRejectedExpense(exp.id, truck, expName, amt, dateIso, note, photo)
+            onSubmit = { truck, expName, amt, dateIso, note, photo, meterPhoto, odoKm, liters, liveCam ->
+                vm.resubmitRejectedExpense(
+                    expenseId = exp.id,
+                    truck = truck,
+                    expenseName = expName,
+                    amount = amt,
+                    dateIso = dateIso,
+                    note = note,
+                    parchiPhotoBase64 = photo,
+                    meterPhotoBase64 = meterPhoto,
+                    odometerKm = odoKm,
+                    dieselLiters = liters,
+                    liveCameraCapture = liveCam
+                )
             }
         )
     }
@@ -1102,10 +1158,11 @@ private fun StaffAppShell(
             trucks = trucks,
             preselectedTruckId = activeTruck?.id,
             supplierRoutes = supplierRoutes,
+            savedParties = savedParties,
             currentStaffAccess = effectiveStaffAccess,
             isOwner = false,
             onDismiss = { showAddBhada = false },
-            onSubmit = { truck, party, route, amt, type, dateIso, supId, supName, driverEmail, driverKharcha, driverSalType, autoAddExpense ->
+            onSubmit = { truck, party, route, amt, type, dateIso, supId, supName, driverEmail, driverKharcha, driverSalType, autoAddExpense, billingMode, weightTons, ratePerTon ->
                 vm.addBhadaEntry(
                     truck = truck,
                     partyName = party,
@@ -1118,7 +1175,10 @@ private fun StaffAppShell(
                     driverEmail = driverEmail,
                     driverKharchaAmount = driverKharcha,
                     driverSalaryType = driverSalType,
-                    autoAddDriverKharchaExpense = autoAddExpense
+                    autoAddDriverKharchaExpense = autoAddExpense,
+                    billingMode = billingMode,
+                    weightTons = weightTons,
+                    ratePerTon = ratePerTon
                 )
             }
         )

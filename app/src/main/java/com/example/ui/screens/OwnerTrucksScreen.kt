@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CurrencyRupee
@@ -89,7 +90,8 @@ fun OwnerTrucksScreen(
     onTapAddBhada: (preselectedTruckId: String?) -> Unit,
     onOpenAiScanner: () -> Unit,
     onGoToApprovals: () -> Unit,
-    onOpenLanguagePicker: () -> Unit
+    onOpenLanguagePicker: () -> Unit,
+    onSignOut: () -> Unit = {}
 ) {
     val semantic = LocalTruckSemanticColors.current
     val strings = LocalAppStrings.current
@@ -163,6 +165,34 @@ fun OwnerTrucksScreen(
                                     onClick = onOpenLanguagePicker,
                                     onDarkBackground = true
                                 )
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color.White.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                                    modifier = Modifier
+                                        .clickable(onClick = onSignOut)
+                                        .testTag("owner_home_logout_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Logout,
+                                            contentDescription = strings.logout,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = strings.logout,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
                                 if (totalPendingCount > 0) {
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),

@@ -1,8 +1,13 @@
 package com.example.ui.components
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -11,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,10 +32,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -65,7 +75,10 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.example.model.AccessStatus
+import com.example.model.BhadaBillingModes
 import com.example.model.CashHandover
 import com.example.model.CollectionTypes
 import com.example.model.HandoverModes
@@ -85,7 +98,29 @@ import com.example.util.InrFormatter
 import com.example.util.LocalAppLanguage
 import com.example.util.LocalAppStrings
 import com.example.util.ParchiPhotoHelper
+import java.io.File
+import kotlin.math.roundToLong
 import kotlinx.coroutines.launch
+
+private fun createTempExpensePhotoUri(context: Context, prefix: String): Uri {
+    val dir = File(context.cacheDir, "expense_photos").apply { mkdirs() }
+    val file = File(dir, "${prefix}_${System.currentTimeMillis()}.jpg")
+    return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+}
+
+fun isDieselExpenseName(name: String): Boolean {
+    val lower = name.trim().lowercase()
+    return lower.contains("diesel") || lower.contains("डीजल") || lower.contains("डीज़ल")
+}
+
+private fun formatCleanDecimal(value: Double): String {
+    if (value <= 0.0) return ""
+    return if (value % 1.0 == 0.0) {
+        value.roundToLong().toString()
+    } else {
+        String.format(java.util.Locale.US, "%.2f", value).trimEnd('0').trimEnd('.')
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -150,7 +185,11 @@ fun QuickExpenseEntryDialog(
         amount: Double,
         dateIso: String,
         note: String,
-        parchiBase64: String
+        parchiBase64: String,
+        meterPhotoBase64: String,
+        odometerKm: Double,
+        dieselLiters: Double,
+        liveCameraCapture: Boolean
     ) -> Unit
 ) {
     val context = LocalContext.current
@@ -175,15 +214,74 @@ fun QuickExpenseEntryDialog(
     }
     var amountText by remember {
         val defaultAmt = resubmitExpense?.amount?.takeIf { it > 0 } ?: initialAmount?.takeIf { it > 0 }
-        mutableStateOf(defaultAmt?.toLong()?.toString().orEmpty())
+        mutableStateOf(defaultAmt?.let { formatCleanDecimal(it) }.orEmpty())
     }
     var dateIso by remember { mutableStateOf(resubmitExpense?.dateIso?.ifBlank { DateUtils.todayIso() } ?: DateUtils.todayIso()) }
     var note by remember { mutableStateOf(resubmitExpense?.note?.ifBlank { initialNote } ?: initialNote) }
     var parchiBase64 by remember { mutableStateOf(resubmitExpense?.parchiPhotoBase64.orEmpty()) }
+    var meterPhotoBase64 by remember { mutableStateOf(resubmitExpense?.meterPhotoBase64.orEmpty()) }
+    var odometerKmText by remember { mutableStateOf(resubmitExpense?.odometerKm?.let { formatCleanDecimal(it) }.orEmpty()) }
+    var dieselLitersText by remember { mutableStateOf(resubmitExpense?.dieselLiters?.let { formatCleanDecimal(it) }.orEmpty()) }
+    var liveCameraCapture by remember { mutableStateOf(resubmitExpense?.liveCameraCapture ?: false) }
     var photoBusy by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
 
+    var pendingCameraTarget by remember { mutableStateOf("BILL") }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+
     val previewBitmap = remember(parchiBase64) { ParchiPhotoHelper.decodeBase64ToImageBitmap(parchiBase64) }
+    val meterPreviewBitmap = remember(meterPhotoBase64) { ParchiPhotoHelper.decodeBase64ToImageBitmap(meterPhotoBase64) }
+    val isDiesel = remember(expenseName) { isDieselExpenseName(expenseName) }
+
+    // Live Camera Capture launcher (Driver Meter & Expense Proof)
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { captured ->
+        val capturedUri = pendingCameraUri
+        if (captured && capturedUri != null) {
+            photoBusy = true
+            errorText = null
+            scope.launch {
+                ParchiPhotoHelper.compressUriToBase64(context, capturedUri).fold(
+                    onSuccess = { b64 ->
+                        if (pendingCameraTarget == "METER") {
+                            meterPhotoBase64 = b64
+                        } else {
+                            parchiBase64 = b64
+                        }
+                        liveCameraCapture = true
+                    },
+                    onFailure = { errorText = it.localizedMessage ?: "Live camera photo compress error" }
+                )
+                photoBusy = false
+            }
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            val uri = createTempExpensePhotoUri(context, if (pendingCameraTarget == "METER") "meter" else "expense")
+            pendingCameraUri = uri
+            cameraLauncher.launch(uri)
+        } else {
+            errorText = "लाइव फोटो खींचने के लिए Camera permission जरूरी है।"
+        }
+    }
+
+    fun launchLiveCamera(target: String) {
+        pendingCameraTarget = target
+        errorText = null
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            val uri = createTempExpensePhotoUri(context, if (target == "METER") "meter" else "expense")
+            pendingCameraUri = uri
+            cameraLauncher.launch(uri)
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
 
     // Zero-permission Android Photo Picker (Play Policy compliant)
     val photoPicker = rememberLauncherForActivityResult(
@@ -194,7 +292,12 @@ fun QuickExpenseEntryDialog(
             errorText = null
             scope.launch {
                 ParchiPhotoHelper.compressUriToBase64(context, uri).fold(
-                    onSuccess = { parchiBase64 = it },
+                    onSuccess = {
+                        parchiBase64 = it
+                        if (meterPhotoBase64.isBlank()) {
+                            liveCameraCapture = false
+                        }
+                    },
                     onFailure = { errorText = it.localizedMessage ?: "Photo upload error" }
                 )
                 photoBusy = false
@@ -431,46 +534,227 @@ fun QuickExpenseEntryDialog(
                     modifier = Modifier.fillMaxWidth().testTag("expense_note_input")
                 )
 
-                // Optional Bill / Parchi Photo Upload
-                OutlinedButton(
-                    onClick = {
-                        photoPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
-                    enabled = !photoBusy,
-                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("upload_parchi_photo_button")
-                ) {
-                    Icon(Icons.Filled.PhotoLibrary, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        when {
-                            photoBusy -> "Compressing Photo..."
-                            parchiBase64.isNotBlank() -> strings.uploadParchiPhoto
-                            else -> strings.uploadParchiPhoto
+                // DEDICATED DIESEL METER (ODOMETER) LIVE CAMERA CAPTURE
+                if (isDiesel) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = semantic.amberContainer.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, semantic.amberAccent.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Speed,
+                                    contentDescription = null,
+                                    tint = semantic.onAmberContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "डीजल मीटर (Odometer) लाइव फोटो",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = semantic.onAmberContainer
+                                )
+                            }
+                            Text(
+                                text = "डीजल डलवाते समय गाड़ी के मीटर की लाइव फोटो कैमरा से खींचें।",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = semantic.onAmberContainer.copy(alpha = 0.85f)
+                            )
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = odometerKmText,
+                                    onValueChange = { odometerKmText = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                                    label = { Text("मीटर (KM)") },
+                                    placeholder = { Text("e.g. 142580") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    modifier = Modifier.weight(1.1f).testTag("diesel_odometer_km_input")
+                                )
+                                OutlinedTextField(
+                                    value = dieselLitersText,
+                                    onValueChange = { dieselLitersText = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                                    label = { Text("लीटर (L)") },
+                                    placeholder = { Text("e.g. 250") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    modifier = Modifier.weight(0.9f).testTag("diesel_liters_input")
+                                )
+                            }
+
+                            Button(
+                                onClick = { launchLiveCamera("METER") },
+                                enabled = !photoBusy,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = semantic.amberAccent,
+                                    contentColor = Color(0xFF0B1324)
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("capture_diesel_meter_camera_button")
+                            ) {
+                                Icon(Icons.Filled.PhotoCamera, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = when {
+                                        photoBusy && pendingCameraTarget == "METER" -> "मीटर फोटो सेव हो रही है..."
+                                        meterPhotoBase64.isNotBlank() -> "मीटर फोटो दोबारा खींचें (Live)"
+                                        else -> "कैमरा से मीटर लाइव फोटो खींचें"
+                                    },
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+
+                            if (meterPreviewBitmap != null) {
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    Image(
+                                        bitmap = meterPreviewBitmap,
+                                        contentDescription = "Diesel Meter Live Photo Preview",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(130.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = semantic.profit,
+                                        modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(Icons.Filled.Verified, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                            Text("LIVE METER", style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { meterPhotoBase64 = "" },
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(6.dp)
+                                            .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
+                                    ) {
+                                        Icon(Icons.Filled.Delete, contentDescription = "Remove Meter Photo", tint = Color.White)
+                                    }
+                                }
+                            }
                         }
-                    )
+                    }
                 }
 
-                if (previewBitmap != null) {
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        Image(
-                            bitmap = previewBitmap,
-                            contentDescription = "Selected Parchi photo preview",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(130.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                // LIVE CAMERA & PHOTO PROOF FOR ALL EXPENSES (BILL / PARCHI)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = if (isDiesel) "डीजल बिल / पर्ची फोटो (Live Camera)" else "खर्चा / बिल लाइव फोटो (Live Camera)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
                         )
-                        IconButton(
-                            onClick = { parchiBase64 = "" },
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(6.dp)
-                                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Filled.Delete, contentDescription = "Remove Photo", tint = Color.White)
+                            Button(
+                                onClick = { launchLiveCamera("BILL") },
+                                enabled = !photoBusy,
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                modifier = Modifier
+                                    .weight(1.35f)
+                                    .height(48.dp)
+                                    .testTag("capture_expense_live_camera_button")
+                            ) {
+                                Icon(Icons.Filled.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (photoBusy && pendingCameraTarget == "BILL") "Saving..." else "लाइव कैमरा फोटो",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    photoPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                enabled = !photoBusy,
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                modifier = Modifier
+                                    .weight(0.85f)
+                                    .height(48.dp)
+                                    .testTag("upload_parchi_photo_button")
+                            ) {
+                                Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("गैलरी", maxLines = 1)
+                            }
+                        }
+
+                        if (previewBitmap != null) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                Image(
+                                    bitmap = previewBitmap,
+                                    contentDescription = "Selected Parchi photo preview",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(130.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                )
+                                if (liveCameraCapture) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = semantic.profit,
+                                        modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(Icons.Filled.Verified, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                            Text("LIVE CAMERA", style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        parchiBase64 = ""
+                                        if (meterPhotoBase64.isBlank()) liveCameraCapture = false
+                                    },
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(6.dp)
+                                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
+                                ) {
+                                    Icon(Icons.Filled.Delete, contentDescription = "Remove Photo", tint = Color.White)
+                                }
+                            }
                         }
                     }
                 }
@@ -489,12 +773,26 @@ fun QuickExpenseEntryDialog(
                 onClick = {
                     val truck = selectedTruck
                     val amount = amountText.toDoubleOrNull() ?: 0.0
+                    val odoKm = if (isDiesel) odometerKmText.toDoubleOrNull() ?: 0.0 else 0.0
+                    val liters = if (isDiesel) dieselLitersText.toDoubleOrNull() ?: 0.0 else 0.0
+                    val meterPhoto = if (isDiesel) meterPhotoBase64 else ""
                     when {
                         truck == null -> errorText = "Truck select karein"
                         expenseName.isBlank() -> errorText = "Expense item select karein"
                         amount <= 0.0 -> errorText = "Valid amount (₹) daalein"
                         else -> {
-                            onSubmit(truck, expenseName, amount, dateIso, note.trim(), parchiBase64)
+                            onSubmit(
+                                truck,
+                                expenseName,
+                                amount,
+                                dateIso,
+                                note.trim(),
+                                parchiBase64,
+                                meterPhoto,
+                                odoKm,
+                                liters,
+                                liveCameraCapture && (parchiBase64.isNotBlank() || meterPhoto.isNotBlank())
+                            )
                             onDismiss()
                         }
                     }
@@ -618,6 +916,7 @@ fun AddBhadaDialog(
     trucks: List<Truck>,
     preselectedTruckId: String? = null,
     supplierRoutes: List<SupplierRoutePreset> = emptyList(),
+    savedParties: List<String> = emptyList(),
     staffList: List<StaffAccess> = emptyList(),
     currentStaffAccess: StaffAccess? = null,
     isOwner: Boolean,
@@ -634,7 +933,10 @@ fun AddBhadaDialog(
         driverEmail: String,
         driverKharchaAmount: Double,
         driverSalaryType: String,
-        autoAddDriverKharchaExpense: Boolean
+        autoAddDriverKharchaExpense: Boolean,
+        billingMode: String,
+        weightTons: Double,
+        ratePerTon: Double
     ) -> Unit
 ) {
     val semantic = LocalTruckSemanticColors.current
@@ -645,6 +947,7 @@ fun AddBhadaDialog(
         mutableStateOf(trucks.firstOrNull { it.id == preselectedTruckId } ?: trucks.firstOrNull())
     }
     var selectedSupplier by remember { mutableStateOf<SupplierRoutePreset?>(null) }
+    var selectedSavedParty by remember { mutableStateOf<String?>(null) }
     var selectedDriver by remember {
         val defaultDriver = if (!isOwner) {
             currentStaffAccess
@@ -658,6 +961,9 @@ fun AddBhadaDialog(
     }
     var partyName by remember { mutableStateOf("") }
     var routeNote by remember { mutableStateOf("") }
+    var billingMode by remember { mutableStateOf(BhadaBillingModes.FIXED) }
+    var weightTonsText by remember { mutableStateOf("") }
+    var ratePerTonText by remember { mutableStateOf("") }
     var amountText by remember { mutableStateOf("") }
     var collectionType by remember { mutableStateOf(CollectionTypes.NAGAD_CASH) }
     var dateIso by remember { mutableStateOf(DateUtils.todayIso()) }
@@ -665,9 +971,14 @@ fun AddBhadaDialog(
     var autoAddKharchaExpense by remember { mutableStateOf(true) }
     var err by remember { mutableStateOf<String?>(null) }
 
-    fun formatCleanNumber(value: Double): String {
-        if (value <= 0.0) return ""
-        return if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()
+    fun formatCleanNumber(value: Double): String = formatCleanDecimal(value)
+
+    fun recalculatePerTonTotal(tonsStr: String, rateStr: String) {
+        val tons = tonsStr.toDoubleOrNull() ?: 0.0
+        val rate = rateStr.toDoubleOrNull() ?: 0.0
+        if (tons > 0.0 && rate > 0.0) {
+            amountText = formatCleanDecimal(tons * rate)
+        }
     }
 
     fun applySuggestedDriverKharcha(route: SupplierRoutePreset?, driver: StaffAccess?) {
@@ -722,56 +1033,82 @@ fun AddBhadaDialog(
                     }
                 }
 
-                // Supplier / Route Quick Selector (auto-fills Party, Route, and Driver Kharcha)
-                if (supplierRoutes.isNotEmpty()) {
-                    Text(
-                        text = "सप्लायर / रूट चुनें (ऑटो ड्राइवर खर्चा)",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold
+                // Party / Supplier Quick Selector (Saved Suppliers + Past Parties + Manual)
+                Text(
+                    text = "पार्टी / सप्लायर चुनें (Select Party)",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedSupplier == null && selectedSavedParty == null,
+                        onClick = {
+                            selectedSupplier = null
+                            selectedSavedParty = null
+                            applySuggestedDriverKharcha(null, selectedDriver)
+                        },
+                        label = { Text("नई / Manual Party", style = MaterialTheme.typography.labelSmall) }
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
+                    supplierRoutes.forEach { route ->
+                        val loc = route.routeLocation.ifBlank { route.supplierName }
+                        val distPart = if (route.distanceKm > 0.0) {
+                            " (${formatCleanNumber(route.distanceKm)}km)"
+                        } else ""
+                        val tonRatePart = if (route.ratePerTon > 0.0) {
+                            " • ₹${formatCleanNumber(route.ratePerTon)}/टन"
+                        } else ""
                         FilterChip(
-                            selected = selectedSupplier == null,
+                            selected = selectedSupplier?.supplierId == route.supplierId,
                             onClick = {
-                                selectedSupplier = null
-                                applySuggestedDriverKharcha(null, selectedDriver)
-                            },
-                            label = { Text("Manual Party", style = MaterialTheme.typography.labelSmall) }
-                        )
-                        supplierRoutes.forEach { route ->
-                            val loc = route.routeLocation.ifBlank { route.supplierName }
-                            val distPart = if (route.distanceKm > 0.0) {
-                                " (${if (route.distanceKm % 1.0 == 0.0) route.distanceKm.toLong() else route.distanceKm}km)"
-                            } else ""
-                            FilterChip(
-                                selected = selectedSupplier?.supplierId == route.supplierId,
-                                onClick = {
-                                    selectedSupplier = route
-                                    partyName = route.supplierName
-                                    if (route.routeLocation.isNotBlank() || route.distanceKm > 0.0) {
-                                        routeNote = buildString {
-                                            if (route.routeLocation.isNotBlank()) append(route.routeLocation)
-                                            if (route.distanceKm > 0.0) {
-                                                if (isNotEmpty()) append(" • ")
-                                                append("${if (route.distanceKm % 1.0 == 0.0) route.distanceKm.toLong() else route.distanceKm} km")
-                                            }
+                                selectedSupplier = route
+                                selectedSavedParty = null
+                                partyName = route.supplierName
+                                if (route.routeLocation.isNotBlank() || route.distanceKm > 0.0) {
+                                    routeNote = buildString {
+                                        if (route.routeLocation.isNotBlank()) append(route.routeLocation)
+                                        if (route.distanceKm > 0.0) {
+                                            if (isNotEmpty()) append(" • ")
+                                            append("${formatCleanNumber(route.distanceKm)} km")
                                         }
                                     }
-                                    applySuggestedDriverKharcha(route, selectedDriver)
-                                },
-                                label = {
-                                    Text(
-                                        text = "$loc$distPart",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                },
-                                modifier = Modifier.testTag("bhada_supplier_chip_${route.supplierId}")
-                            )
-                        }
+                                }
+                                if (route.ratePerTon > 0.0) {
+                                    billingMode = BhadaBillingModes.PER_TON
+                                    ratePerTonText = formatCleanNumber(route.ratePerTon)
+                                    recalculatePerTonTotal(weightTonsText, ratePerTonText)
+                                }
+                                applySuggestedDriverKharcha(route, selectedDriver)
+                            },
+                            label = {
+                                Text(
+                                    text = "${route.supplierName}${if (loc != route.supplierName) " ($loc)" else ""}$distPart$tonRatePart",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            },
+                            modifier = Modifier.testTag("bhada_supplier_chip_${route.supplierId}")
+                        )
+                    }
+                    savedParties.forEach { savedParty ->
+                        FilterChip(
+                            selected = selectedSavedParty.equals(savedParty, ignoreCase = true),
+                            onClick = {
+                                selectedSupplier = null
+                                selectedSavedParty = savedParty
+                                partyName = savedParty
+                                applySuggestedDriverKharcha(null, selectedDriver)
+                            },
+                            label = {
+                                Text(
+                                    text = savedParty,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        )
                     }
                 }
 
@@ -822,17 +1159,108 @@ fun AddBhadaDialog(
 
                 OutlinedTextField(
                     value = partyName,
-                    onValueChange = { partyName = it },
+                    onValueChange = {
+                        partyName = it
+                        if (selectedSavedParty != null && !it.equals(selectedSavedParty, ignoreCase = true)) {
+                            selectedSavedParty = null
+                        }
+                    },
                     label = { Text("Party / Supplier / Trip Name *") },
-                    placeholder = { Text("e.g. Neemrana Plant / Sharma Traders") },
+                    placeholder = { Text("e.g. Neemrana Plant / AR TENDER") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("bhada_party_input")
                 )
 
+                // Billing Mode Toggle: Fixed Bhada vs Per-Ton (माल टन में)
+                Text(
+                    text = "भाड़ा का हिसाब (Billing Mode)",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = billingMode == BhadaBillingModes.FIXED,
+                        onClick = { billingMode = BhadaBillingModes.FIXED },
+                        label = { Text("फिक्स भाड़ा (Fixed)") },
+                        modifier = Modifier.testTag("bhada_mode_fixed")
+                    )
+                    FilterChip(
+                        selected = billingMode == BhadaBillingModes.PER_TON,
+                        onClick = {
+                            billingMode = BhadaBillingModes.PER_TON
+                            if (ratePerTonText.isBlank() && (selectedSupplier?.ratePerTon ?: 0.0) > 0.0) {
+                                ratePerTonText = formatCleanNumber(selectedSupplier!!.ratePerTon)
+                            }
+                            recalculatePerTonTotal(weightTonsText, ratePerTonText)
+                        },
+                        label = { Text("टन में (Per Ton)") },
+                        modifier = Modifier.testTag("bhada_mode_per_ton")
+                    )
+                }
+
+                if (billingMode == BhadaBillingModes.PER_TON) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = semantic.fastagContainer.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, semantic.fastag.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "माल टन में — वज़न × रेट/टन से कुल भाड़ा ऑटो बनेगा",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = semantic.onFastagContainer
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = weightTonsText,
+                                    onValueChange = { raw ->
+                                        val clean = raw.filter { ch -> ch.isDigit() || ch == '.' }
+                                        weightTonsText = clean
+                                        recalculatePerTonTotal(clean, ratePerTonText)
+                                    },
+                                    label = { Text("वज़न (टन) *") },
+                                    placeholder = { Text("e.g. 24.5") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    modifier = Modifier.weight(1f).testTag("bhada_weight_tons_input")
+                                )
+                                OutlinedTextField(
+                                    value = ratePerTonText,
+                                    onValueChange = { raw ->
+                                        val clean = raw.filter { ch -> ch.isDigit() || ch == '.' }
+                                        ratePerTonText = clean
+                                        recalculatePerTonTotal(weightTonsText, clean)
+                                    },
+                                    label = { Text("रेट / टन (₹) *") },
+                                    placeholder = { Text("e.g. 900") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    modifier = Modifier.weight(1f).testTag("bhada_rate_per_ton_input")
+                                )
+                            }
+                            val w = weightTonsText.toDoubleOrNull() ?: 0.0
+                            val r = ratePerTonText.toDoubleOrNull() ?: 0.0
+                            if (w > 0.0 && r > 0.0) {
+                                Text(
+                                    text = "${formatCleanNumber(w)} टन × ${InrFormatter.format(r)}/टन = ${InrFormatter.format(w * r)}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = semantic.profit
+                                )
+                            }
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = amountText,
                     onValueChange = { amountText = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                    label = { Text("Bhada Amount (₹) *") },
+                    label = { Text(if (billingMode == BhadaBillingModes.PER_TON) "कुल भाड़ा (₹ — ऑटो/बदल सकते हैं) *" else "Bhada Amount (₹) *") },
                     placeholder = { Text("e.g. 28000") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -940,12 +1368,19 @@ fun AddBhadaDialog(
             Button(
                 onClick = {
                     val truck = selectedTruck
-                    val amount = amountText.toDoubleOrNull() ?: 0.0
+                    val weightTons = if (billingMode == BhadaBillingModes.PER_TON) weightTonsText.toDoubleOrNull() ?: 0.0 else 0.0
+                    val ratePerTon = if (billingMode == BhadaBillingModes.PER_TON) ratePerTonText.toDoubleOrNull() ?: 0.0 else 0.0
+                    val computedPerTon = if (billingMode == BhadaBillingModes.PER_TON && weightTons > 0.0 && ratePerTon > 0.0) {
+                        weightTons * ratePerTon
+                    } else 0.0
+                    val amount = (amountText.toDoubleOrNull() ?: 0.0).takeIf { it > 0.0 } ?: computedPerTon
                     val driverKharcha = driverKharchaText.toDoubleOrNull() ?: 0.0
                     val activeDriver = if (isOwner) selectedDriver else currentStaffAccess
                     when {
                         truck == null -> err = "Truck select karein"
                         partyName.isBlank() -> err = "Party / Trip name daalein"
+                        billingMode == BhadaBillingModes.PER_TON && (weightTons <= 0.0 || ratePerTon <= 0.0) ->
+                            err = "वज़न (टन) और रेट प्रति टन दोनों डालें"
                         amount <= 0.0 -> err = "Valid Bhada amount daalein"
                         driverKharcha < 0.0 -> err = "ड्राइवर खर्चा 0 या उससे ज़्यादा होना चाहिए"
                         else -> {
@@ -961,7 +1396,10 @@ fun AddBhadaDialog(
                                 activeDriver?.email.orEmpty(),
                                 driverKharcha,
                                 activeDriver?.salaryType ?: SalaryTypes.MONTHLY,
-                                autoAddKharchaExpense && driverKharcha > 0.0
+                                autoAddKharchaExpense && driverKharcha > 0.0,
+                                billingMode,
+                                weightTons,
+                                ratePerTon
                             )
                             onDismiss()
                         }
@@ -971,6 +1409,62 @@ fun AddBhadaDialog(
             ) { Text("Save Bhada") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+fun LogoutConfirmDialog(
+    userEmail: String,
+    onDismiss: () -> Unit,
+    onConfirmLogout: () -> Unit
+) {
+    val semantic = LocalTruckSemanticColors.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.Logout,
+                contentDescription = null,
+                tint = semantic.kharcha
+            )
+        },
+        title = {
+            Text(
+                text = "Logout करें?",
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "क्या आप इस अकाउंट से लॉगआउट करना चाहते हैं?",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                if (userEmail.isNotBlank()) {
+                    Text(
+                        text = userEmail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onDismiss()
+                    onConfirmLogout()
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = semantic.kharcha, contentColor = Color.White),
+                modifier = Modifier.testTag("confirm_logout_button")
+            ) {
+                Text("Logout")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
     )
 }
 

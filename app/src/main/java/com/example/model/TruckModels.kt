@@ -83,6 +83,11 @@ object CollectionTypes {
     const val BANK_CREDIT = "BANK_CREDIT"
 }
 
+object BhadaBillingModes {
+    const val FIXED = "FIXED"
+    const val PER_TON = "PER_TON"
+}
+
 object HandoverModes {
     const val CASH = "Cash"
     const val UPI = "UPI"
@@ -180,7 +185,8 @@ data class SupplierRoutePreset(
     val routeLocation: String = "",
     val distanceKm: Double = 0.0,
     val tripDriverKharcha: Double = 0.0,
-    val salaryDriverKharcha: Double = 0.0
+    val salaryDriverKharcha: Double = 0.0,
+    val ratePerTon: Double = 0.0
 )
 
 @Keep
@@ -249,6 +255,10 @@ data class TruckExpense(
     val dateMillis: Long = 0L,
     val note: String = "",
     val parchiPhotoBase64: String = "",
+    val meterPhotoBase64: String = "",
+    val odometerKm: Double = 0.0,
+    val dieselLiters: Double = 0.0,
+    val liveCameraCapture: Boolean = false,
     val submittedByUid: String = "",
     val submittedByEmail: String = "",
     val submittedByName: String = "",
@@ -278,6 +288,9 @@ data class BhadaEntry(
     val supplierName: String = "",
     val driverEmail: String = "",
     val driverKharchaAmount: Double = 0.0,
+    val billingMode: String = BhadaBillingModes.FIXED,
+    val weightTons: Double = 0.0,
+    val ratePerTon: Double = 0.0,
     val amount: Double = 0.0,
     val collectionType: String = CollectionTypes.NAGAD_CASH,
     val dateIso: String = "",
@@ -359,6 +372,7 @@ data class SupplierAccess(
     val distanceKm: Double = 0.0,
     val tripDriverKharcha: Double = 0.0,
     val salaryDriverKharcha: Double = 0.0,
+    val ratePerTon: Double = 0.0,
     val status: String = AccessStatus.APPROVED,
     val statusNote: String = "",
     val supplierUid: String = "",

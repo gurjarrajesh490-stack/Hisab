@@ -24,7 +24,10 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterAltOff
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -47,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.model.ApprovalStatus
 import com.example.model.AuditLedgerEntry
+import com.example.model.BhadaBillingModes
 import com.example.model.CollectionTypes
 import com.example.model.DateFilterMode
 import com.example.model.PartnerRecord
@@ -318,6 +322,11 @@ fun OwnerLedgerScreen(
                                     onViewParchiPhoto("${e.truckNumber} • $codedExpName", e.parchiPhotoBase64)
                                 }
                             },
+                            onViewMeterPhoto = {
+                                if (e.meterPhotoBase64.isNotBlank()) {
+                                    onViewParchiPhoto("${e.truckNumber} • डीजल मीटर लाइव फोटो", e.meterPhotoBase64)
+                                }
+                            },
                             onApprove = { onApproveExpense(e) },
                             onReject = { onRejectExpense(e) },
                             onDelete = { onDeleteExpense(e.id) }
@@ -356,6 +365,21 @@ fun OwnerLedgerScreen(
                                         IconButton(onClick = { onDeleteBhada(b.id) }) {
                                             Icon(Icons.Filled.Delete, contentDescription = "Delete Bhada", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
+                                    }
+                                }
+                                if (b.billingMode == BhadaBillingModes.PER_TON && b.weightTons > 0.0 && b.ratePerTon > 0.0) {
+                                    val tonsStr = if (b.weightTons % 1.0 == 0.0) b.weightTons.toLong().toString() else b.weightTons.toString()
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = semantic.profitContainer
+                                    ) {
+                                        Text(
+                                            text = "टन हिसाब: $tonsStr टन × ${InrFormatter.format(b.ratePerTon)}/टन = ${InrFormatter.format(b.amount)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = semantic.onProfitContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
                                     }
                                 }
                                 if (b.routeNote.isNotBlank()) {
@@ -452,6 +476,7 @@ private fun LedgerExpenseCard(
     expense: TruckExpense,
     codedExpenseName: String,
     onViewPhoto: () -> Unit,
+    onViewMeterPhoto: () -> Unit,
     onApprove: () -> Unit,
     onReject: () -> Unit,
     onDelete: () -> Unit
@@ -506,6 +531,51 @@ private fun LedgerExpenseCard(
                     color = semantic.amberAccent
                 )
             }
+            if (expense.odometerKm > 0.0 || expense.dieselLiters > 0.0 || expense.liveCameraCapture) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (expense.odometerKm > 0.0) {
+                        val kmStr = if (expense.odometerKm % 1.0 == 0.0) expense.odometerKm.toLong().toString() else expense.odometerKm.toString()
+                        Surface(shape = RoundedCornerShape(6.dp), color = semantic.amberContainer) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(Icons.Filled.Speed, contentDescription = null, tint = semantic.onAmberContainer, modifier = Modifier.size(12.dp))
+                                Text("मीटर: $kmStr km", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = semantic.onAmberContainer)
+                            }
+                        }
+                    }
+                    if (expense.dieselLiters > 0.0) {
+                        val lStr = if (expense.dieselLiters % 1.0 == 0.0) expense.dieselLiters.toLong().toString() else expense.dieselLiters.toString()
+                        Surface(shape = RoundedCornerShape(6.dp), color = semantic.fastagContainer) {
+                            Text(
+                                text = "$lStr L",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = semantic.onFastagContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    if (expense.liveCameraCapture) {
+                        Surface(shape = RoundedCornerShape(6.dp), color = semantic.profitContainer) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(Icons.Filled.Verified, contentDescription = null, tint = semantic.profit, modifier = Modifier.size(12.dp))
+                                Text("LIVE CAMERA", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = semantic.onProfitContainer)
+                            }
+                        }
+                    }
+                }
+            }
             if (expense.note.isNotBlank()) {
                 Text(expense.note, style = MaterialTheme.typography.bodySmall)
             }
@@ -528,12 +598,28 @@ private fun LedgerExpenseCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (expense.meterPhotoBase64.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = onViewMeterPhoto,
+                            border = BorderStroke(1.dp, semantic.amberAccent),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.onAmberContainer),
+                            modifier = Modifier.height(38.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp)
+                        ) {
+                            Icon(Icons.Filled.PhotoCamera, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("मीटर फोटो", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
+                    }
                     if (expense.parchiPhotoBase64.isNotBlank()) {
                         OutlinedButton(onClick = onViewPhoto, modifier = Modifier.height(38.dp), contentPadding = PaddingValues(horizontal = 10.dp)) {
                             Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Parchi", style = MaterialTheme.typography.labelSmall)
+                            Text("Parchi", style = MaterialTheme.typography.labelSmall, maxLines = 1)
                         }
                     }
                     if (expense.status == ApprovalStatus.PENDING) {

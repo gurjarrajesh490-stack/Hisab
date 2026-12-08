@@ -14,6 +14,7 @@ import com.example.data.TruckHisabRepository
 import com.example.model.AccessStatus
 import com.example.model.ApprovalStatus
 import com.example.model.AuditLedgerEntry
+import com.example.model.BhadaBillingModes
 import com.example.model.BhadaEntry
 import com.example.model.CashHandover
 import com.example.model.DateFilterMode
@@ -236,12 +237,25 @@ class TruckHisabViewModel(
                         routeLocation = s.routeLocation,
                         distanceKm = s.distanceKm,
                         tripDriverKharcha = s.tripDriverKharcha,
-                        salaryDriverKharcha = s.salaryDriverKharcha
+                        salaryDriverKharcha = s.salaryDriverKharcha,
+                        ratePerTon = s.ratePerTon
                     )
                 }
         } else {
             ws?.supplierRoutes.orEmpty()
         }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val savedPartyNames: StateFlow<List<String>> = combine(
+        _bhadaEntries,
+        activeSupplierRoutes
+    ) { entries, routes ->
+        val routeNamesLower = routes.map { it.supplierName.trim().lowercase() }.toSet()
+        entries
+            .map { it.partyName.trim() }
+            .filter { it.isNotBlank() && it.lowercase() !in routeNamesLower }
+            .distinctBy { it.lowercase() }
+            .take(25)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private var legacyUpgradeAttemptedForOwnerId: String? = null
@@ -573,7 +587,11 @@ class TruckHisabViewModel(
         amount: Double,
         dateIso: String,
         note: String,
-        parchiPhotoBase64: String
+        parchiPhotoBase64: String,
+        meterPhotoBase64: String = "",
+        odometerKm: Double = 0.0,
+        dieselLiters: Double = 0.0,
+        liveCameraCapture: Boolean = false
     ) {
         val ws = _workspace.value ?: return
         val isOwner = _session.value is SessionResolution.OwnerReady
@@ -594,7 +612,11 @@ class TruckHisabViewModel(
                 note = note,
                 parchiPhotoBase64 = parchiPhotoBase64,
                 isOwner = isOwner,
-                submitterName = submitterName
+                submitterName = submitterName,
+                meterPhotoBase64 = meterPhotoBase64,
+                odometerKm = odometerKm,
+                dieselLiters = dieselLiters,
+                liveCameraCapture = liveCameraCapture
             )
         }
     }
@@ -708,7 +730,11 @@ class TruckHisabViewModel(
         amount: Double,
         dateIso: String,
         note: String,
-        parchiPhotoBase64: String
+        parchiPhotoBase64: String,
+        meterPhotoBase64: String = "",
+        odometerKm: Double = 0.0,
+        dieselLiters: Double = 0.0,
+        liveCameraCapture: Boolean = false
     ) {
         val ws = _workspace.value ?: return
         runAction("Kharcha dobara Owner approval ke liye bhej diya gaya") {
@@ -721,7 +747,11 @@ class TruckHisabViewModel(
                 dateIso = dateIso,
                 dateMillis = DateUtils.isoToMillis(dateIso),
                 note = note,
-                parchiPhotoBase64 = parchiPhotoBase64
+                parchiPhotoBase64 = parchiPhotoBase64,
+                meterPhotoBase64 = meterPhotoBase64,
+                odometerKm = odometerKm,
+                dieselLiters = dieselLiters,
+                liveCameraCapture = liveCameraCapture
             )
         }
     }
@@ -747,7 +777,10 @@ class TruckHisabViewModel(
         driverEmail: String = "",
         driverKharchaAmount: Double = 0.0,
         driverSalaryType: String = SalaryTypes.MONTHLY,
-        autoAddDriverKharchaExpense: Boolean = false
+        autoAddDriverKharchaExpense: Boolean = false,
+        billingMode: String = BhadaBillingModes.FIXED,
+        weightTons: Double = 0.0,
+        ratePerTon: Double = 0.0
     ) {
         val ws = _workspace.value ?: return
         val isOwner = _session.value is SessionResolution.OwnerReady
@@ -777,7 +810,10 @@ class TruckHisabViewModel(
                 supplierId = supplierId,
                 supplierName = supplierName,
                 driverEmail = driverEmail,
-                driverKharchaAmount = driverKharchaAmount
+                driverKharchaAmount = driverKharchaAmount,
+                billingMode = billingMode,
+                weightTons = weightTons,
+                ratePerTon = ratePerTon
             )
             if (bhadaRes.isSuccess && autoAddDriverKharchaExpense && driverKharchaAmount > 0.0) {
                 val expName = if (driverSalaryType == SalaryTypes.PER_TRIP) "Driver Salary" else "Driver Bhatta"
@@ -980,11 +1016,12 @@ class TruckHisabViewModel(
         distanceKm: Double = 0.0,
         tripDriverKharcha: Double = 0.0,
         salaryDriverKharcha: Double = 0.0,
+        ratePerTon: Double = 0.0,
         autoApprove: Boolean = true
     ) {
         val ws = _workspace.value ?: return
         val status = if (autoApprove) AccessStatus.APPROVED else AccessStatus.PENDING
-        runAction("Supplier $name ($status) और ड्राइवर खर्चा रेट सेव हो गया") {
+        runAction("Supplier $name ($status) और रेट सेव हो गया") {
             repository.addSupplierMember(
                 workspace = ws,
                 email = email,
@@ -994,6 +1031,7 @@ class TruckHisabViewModel(
                 distanceKm = distanceKm,
                 tripDriverKharcha = tripDriverKharcha,
                 salaryDriverKharcha = salaryDriverKharcha,
+                ratePerTon = ratePerTon,
                 initialStatus = status,
                 allSuppliers = _supplierList.value,
                 trucks = _trucks.value
@@ -1008,10 +1046,11 @@ class TruckHisabViewModel(
         routeLocation: String,
         distanceKm: Double,
         tripDriverKharcha: Double,
-        salaryDriverKharcha: Double
+        salaryDriverKharcha: Double,
+        ratePerTon: Double = 0.0
     ) {
         val ws = _workspace.value ?: return
-        runAction("$name का सप्लायर व ड्राइवर खर्चा रेट अपडेट हो गया") {
+        runAction("$name का सप्लायर व रेट अपडेट हो गया") {
             repository.updateSupplierDetails(
                 workspace = ws,
                 supplier = supplier,
@@ -1021,6 +1060,7 @@ class TruckHisabViewModel(
                 distanceKm = distanceKm,
                 tripDriverKharcha = tripDriverKharcha,
                 salaryDriverKharcha = salaryDriverKharcha,
+                ratePerTon = ratePerTon,
                 allSuppliers = _supplierList.value,
                 trucks = _trucks.value
             )

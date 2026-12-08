@@ -140,6 +140,8 @@ fun OwnerManageScreen(
                         modifier = Modifier.height(44.dp).testTag("owner_sign_out_button")
                     ) {
                         Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = strings.logout, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(strings.logout, style = MaterialTheme.typography.labelMedium, maxLines = 1)
                     }
                 }
             }
@@ -832,6 +834,31 @@ private fun SupplierAccessCard(
                                 fontWeight = FontWeight.Bold,
                                 color = semantic.onAmberContainer
                             )
+                        }
+                    }
+                    if (supplier.ratePerTon > 0.0) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = semantic.profitContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "माल रेट (प्रति टन)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = semantic.onProfitContainer
+                                )
+                                Text(
+                                    text = "${InrFormatter.format(supplier.ratePerTon)} / टन",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = semantic.profit
+                                )
+                            }
                         }
                     }
                 }

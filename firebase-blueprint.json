@@ -134,6 +134,10 @@
         "dateMillis": { "type": "number" },
         "note": { "type": "string" },
         "parchiPhotoBase64": { "type": "string" },
+        "meterPhotoBase64": { "type": "string" },
+        "odometerKm": { "type": "number" },
+        "dieselLiters": { "type": "number" },
+        "liveCameraCapture": { "type": "boolean" },
         "submittedByUid": { "type": "string" },
         "submittedByEmail": { "type": "string" },
         "submittedByName": { "type": "string" },
@@ -198,6 +202,9 @@
         "supplierName": { "type": "string" },
         "driverEmail": { "type": "string" },
         "driverKharchaAmount": { "type": "number" },
+        "billingMode": { "type": "string", "enum": ["FIXED", "PER_TON"] },
+        "weightTons": { "type": "number" },
+        "ratePerTon": { "type": "number" },
         "amount": { "type": "number" },
         "collectionType": {
           "type": "string",
@@ -397,6 +404,7 @@
         "distanceKm": { "type": "number" },
         "tripDriverKharcha": { "type": "number" },
         "salaryDriverKharcha": { "type": "number" },
+        "ratePerTon": { "type": "number" },
         "status": {
           "type": "string",
           "enum": ["PENDING", "APPROVED", "REJECTED", "BLOCKED"]

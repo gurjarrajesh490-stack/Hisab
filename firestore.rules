@@ -132,7 +132,7 @@ service cloud.firestore {
                        request.resource.data.ownerId == request.auth.uid &&
                        request.resource.data.keys().hasOnly([
                          'ownerId', 'firmName', 'email', 'supplierName', 'category',
-                         'routeLocation', 'distanceKm', 'tripDriverKharcha', 'salaryDriverKharcha',
+                         'routeLocation', 'distanceKm', 'tripDriverKharcha', 'salaryDriverKharcha', 'ratePerTon',
                          'status', 'statusNote', 'supplierUid', 'createdAt', 'updatedAt'
                        ]) &&
                        isStr(request.resource.data.firmName, 1, 80) &&
@@ -143,6 +143,7 @@ service cloud.firestore {
                        (!('distanceKm' in request.resource.data) || (request.resource.data.distanceKm is number && request.resource.data.distanceKm >= 0 && request.resource.data.distanceKm <= 50000)) &&
                        (!('tripDriverKharcha' in request.resource.data) || isNonNegNum(request.resource.data.tripDriverKharcha)) &&
                        (!('salaryDriverKharcha' in request.resource.data) || isNonNegNum(request.resource.data.salaryDriverKharcha)) &&
+                       (!('ratePerTon' in request.resource.data) || isNonNegNum(request.resource.data.ratePerTon)) &&
                        request.resource.data.status in ['PENDING', 'APPROVED', 'REJECTED', 'BLOCKED'] &&
                        isStr(request.resource.data.statusNote, 0, 240) &&
                        isStr(request.resource.data.supplierUid, 0, 128) &&
@@ -162,9 +163,10 @@ service cloud.firestore {
                            (!('distanceKm' in request.resource.data) || (request.resource.data.distanceKm is number && request.resource.data.distanceKm >= 0 && request.resource.data.distanceKm <= 50000)) &&
                            (!('tripDriverKharcha' in request.resource.data) || isNonNegNum(request.resource.data.tripDriverKharcha)) &&
                            (!('salaryDriverKharcha' in request.resource.data) || isNonNegNum(request.resource.data.salaryDriverKharcha)) &&
+                           (!('ratePerTon' in request.resource.data) || isNonNegNum(request.resource.data.ratePerTon)) &&
                            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                              'firmName', 'supplierName', 'category',
-                             'routeLocation', 'distanceKm', 'tripDriverKharcha', 'salaryDriverKharcha',
+                             'routeLocation', 'distanceKm', 'tripDriverKharcha', 'salaryDriverKharcha', 'ratePerTon',
                              'status', 'statusNote', 'updatedAt'
                            ])
                          ) ||
@@ -268,6 +270,7 @@ service cloud.firestore {
                          request.resource.data.keys().hasOnly([
                            'ownerId', 'truckId', 'truckNumber', 'expenseName', 'amount', 'approvedAmount',
                            'dateIso', 'dateMillis', 'note', 'parchiPhotoBase64',
+                           'meterPhotoBase64', 'odometerKm', 'dieselLiters', 'liveCameraCapture',
                            'submittedByUid', 'submittedByEmail', 'submittedByName', 'submittedByRole',
                            'status', 'rejectionReason', 'reviewedByName', 'reviewedAtMillis',
                            'approvedStaffEmails', 'createdAt', 'updatedAt'
@@ -280,6 +283,10 @@ service cloud.firestore {
                          isDateIso(request.resource.data.dateIso) &&
                          isStr(request.resource.data.note, 0, 500) &&
                          isStr(request.resource.data.parchiPhotoBase64, 0, 200000) &&
+                         (!('meterPhotoBase64' in request.resource.data) || isStr(request.resource.data.meterPhotoBase64, 0, 200000)) &&
+                         (!('odometerKm' in request.resource.data) || isNonNegNum(request.resource.data.odometerKm)) &&
+                         (!('dieselLiters' in request.resource.data) || isNonNegNum(request.resource.data.dieselLiters)) &&
+                         (!('liveCameraCapture' in request.resource.data) || request.resource.data.liveCameraCapture is bool) &&
                          isEmailList(request.resource.data.approvedStaffEmails) &&
                          hasTimestamps(request.resource.data) && (
                            (
@@ -306,6 +313,10 @@ service cloud.firestore {
                          isPosNum(request.resource.data.amount) &&
                          isNonNegNum(request.resource.data.approvedAmount) &&
                          isStr(request.resource.data.parchiPhotoBase64, 0, 200000) &&
+                         (!('meterPhotoBase64' in request.resource.data) || isStr(request.resource.data.meterPhotoBase64, 0, 200000)) &&
+                         (!('odometerKm' in request.resource.data) || isNonNegNum(request.resource.data.odometerKm)) &&
+                         (!('dieselLiters' in request.resource.data) || isNonNegNum(request.resource.data.dieselLiters)) &&
+                         (!('liveCameraCapture' in request.resource.data) || request.resource.data.liveCameraCapture is bool) &&
                          request.resource.data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
                          hasTimestamps(request.resource.data) && (
                            (
@@ -313,6 +324,7 @@ service cloud.firestore {
                              request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                                'truckId', 'truckNumber', 'expenseName', 'amount', 'approvedAmount',
                                'dateIso', 'dateMillis', 'note', 'parchiPhotoBase64',
+                               'meterPhotoBase64', 'odometerKm', 'dieselLiters', 'liveCameraCapture',
                                'status', 'rejectionReason', 'reviewedByName', 'reviewedAtMillis',
                                'approvedStaffEmails', 'updatedAt'
                              ])
@@ -327,6 +339,7 @@ service cloud.firestore {
                              request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                                'truckId', 'truckNumber', 'expenseName', 'amount', 'approvedAmount',
                                'dateIso', 'dateMillis', 'note', 'parchiPhotoBase64',
+                               'meterPhotoBase64', 'odometerKm', 'dieselLiters', 'liveCameraCapture',
                                'status', 'rejectionReason', 'updatedAt'
                              ]) &&
                              isApprovedStaffOfFleet(ownerId)
@@ -347,6 +360,7 @@ service cloud.firestore {
                          request.resource.data.keys().hasOnly([
                            'ownerId', 'truckId', 'truckNumber', 'partyName', 'routeNote',
                            'supplierId', 'supplierName', 'driverEmail', 'driverKharchaAmount',
+                           'billingMode', 'weightTons', 'ratePerTon',
                            'amount', 'collectionType', 'dateIso', 'dateMillis',
                            'collectedByUid', 'collectedByEmail', 'collectedByName', 'collectedByRole',
                            'approvedStaffEmails', 'createdAt', 'updatedAt'
@@ -357,6 +371,9 @@ service cloud.firestore {
                          (!('supplierName' in request.resource.data) || isStr(request.resource.data.supplierName, 0, 100)) &&
                          (!('driverEmail' in request.resource.data) || isStr(request.resource.data.driverEmail, 0, 120)) &&
                          (!('driverKharchaAmount' in request.resource.data) || isNonNegNum(request.resource.data.driverKharchaAmount)) &&
+                         (!('billingMode' in request.resource.data) || request.resource.data.billingMode in ['FIXED', 'PER_TON']) &&
+                         (!('weightTons' in request.resource.data) || isNonNegNum(request.resource.data.weightTons)) &&
+                         (!('ratePerTon' in request.resource.data) || isNonNegNum(request.resource.data.ratePerTon)) &&
                          isPosNum(request.resource.data.amount) &&
                          request.resource.data.collectionType in ['NAGAD_CASH', 'BANK_CREDIT'] &&
                          isDateIso(request.resource.data.dateIso) &&
@@ -381,6 +398,9 @@ service cloud.firestore {
                          (!('supplierName' in request.resource.data) || isStr(request.resource.data.supplierName, 0, 100)) &&
                          (!('driverEmail' in request.resource.data) || isStr(request.resource.data.driverEmail, 0, 120)) &&
                          (!('driverKharchaAmount' in request.resource.data) || isNonNegNum(request.resource.data.driverKharchaAmount)) &&
+                         (!('billingMode' in request.resource.data) || request.resource.data.billingMode in ['FIXED', 'PER_TON']) &&
+                         (!('weightTons' in request.resource.data) || isNonNegNum(request.resource.data.weightTons)) &&
+                         (!('ratePerTon' in request.resource.data) || isNonNegNum(request.resource.data.ratePerTon)) &&
                          isPosNum(request.resource.data.amount) &&
                          request.resource.data.collectionType in ['NAGAD_CASH', 'BANK_CREDIT'] &&
                          isDateIso(request.resource.data.dateIso) &&
@@ -389,6 +409,7 @@ service cloud.firestore {
                          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                            'truckId', 'truckNumber', 'partyName', 'routeNote',
                            'supplierId', 'supplierName', 'driverEmail', 'driverKharchaAmount',
+                           'billingMode', 'weightTons', 'ratePerTon',
                            'amount', 'collectionType', 'dateIso', 'dateMillis',
                            'approvedStaffEmails', 'updatedAt'
                          ]);

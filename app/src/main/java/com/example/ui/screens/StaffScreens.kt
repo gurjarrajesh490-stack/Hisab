@@ -26,6 +26,9 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -50,6 +53,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.model.ApprovalStatus
+import com.example.model.BhadaBillingModes
 import com.example.model.BhadaEntry
 import com.example.model.CashHandover
 import com.example.model.FleetWorkspace
@@ -136,11 +140,32 @@ fun StaffHomeScreen(
                                     onClick = onOpenLanguagePicker,
                                     onDarkBackground = true
                                 )
-                                IconButton(
+                                Surface(
                                     onClick = onSignOut,
-                                    modifier = Modifier.testTag("staff_sign_out_button")
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color.White.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                                    modifier = Modifier.height(38.dp).testTag("staff_sign_out_button")
                                 ) {
-                                    Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = strings.logout, tint = Color.White)
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.Logout,
+                                            contentDescription = strings.logout,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = strings.logout,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -450,6 +475,15 @@ fun StaffBhadaHandoverScreen(
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text("${b.truckNumber} • ${b.partyName}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                             Text(DateUtils.formatDisplayDate(b.dateIso), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (b.billingMode == BhadaBillingModes.PER_TON && b.weightTons > 0.0 && b.ratePerTon > 0.0) {
+                                val tonsStr = if (b.weightTons % 1.0 == 0.0) b.weightTons.toLong().toString() else b.weightTons.toString()
+                                Text(
+                                    text = "$tonsStr टन × ${InrFormatter.format(b.ratePerTon)}/टन",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = semantic.profit
+                                )
+                            }
                             if (b.routeNote.isNotBlank()) Text(b.routeNote, style = MaterialTheme.typography.bodySmall)
                             if (b.driverKharchaAmount > 0.0) {
                                 Text(
@@ -561,6 +595,52 @@ fun StaffMyExpensesScreen(
                             }
                         }
 
+                        if (exp.odometerKm > 0.0 || exp.dieselLiters > 0.0 || exp.liveCameraCapture) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (exp.odometerKm > 0.0) {
+                                    val kmStr = if (exp.odometerKm % 1.0 == 0.0) exp.odometerKm.toLong().toString() else exp.odometerKm.toString()
+                                    Surface(shape = RoundedCornerShape(6.dp), color = semantic.amberContainer) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Icon(Icons.Filled.Speed, contentDescription = null, tint = semantic.onAmberContainer, modifier = Modifier.size(12.dp))
+                                            Text("मीटर: $kmStr km", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = semantic.onAmberContainer)
+                                        }
+                                    }
+                                }
+                                if (exp.dieselLiters > 0.0) {
+                                    val lStr = if (exp.dieselLiters % 1.0 == 0.0) exp.dieselLiters.toLong().toString() else exp.dieselLiters.toString()
+                                    Surface(shape = RoundedCornerShape(6.dp), color = semantic.fastagContainer) {
+                                        Text(
+                                            text = "$lStr L",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = semantic.onFastagContainer,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                                if (exp.liveCameraCapture) {
+                                    Surface(shape = RoundedCornerShape(6.dp), color = semantic.profitContainer) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Icon(Icons.Filled.Verified, contentDescription = null, tint = semantic.profit, modifier = Modifier.size(12.dp))
+                                            Text("LIVE CAMERA", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = semantic.onProfitContainer)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         if (exp.note.isNotBlank()) Text(exp.note, style = MaterialTheme.typography.bodySmall)
 
                         if (exp.status == ApprovalStatus.APPROVED) {
@@ -592,15 +672,32 @@ fun StaffMyExpensesScreen(
                             }
                         }
 
-                        if (exp.parchiPhotoBase64.isNotBlank()) {
-                            OutlinedButton(
-                                onClick = { onViewParchiPhoto("${exp.truckNumber} • ${exp.expenseName}", exp.parchiPhotoBase64) },
-                                modifier = Modifier.height(38.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp)
-                            ) {
-                                Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("View Parchi Photo", style = MaterialTheme.typography.labelSmall)
+                        if (exp.meterPhotoBase64.isNotBlank() || exp.parchiPhotoBase64.isNotBlank()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (exp.meterPhotoBase64.isNotBlank()) {
+                                    OutlinedButton(
+                                        onClick = { onViewParchiPhoto("${exp.truckNumber} • डीजल मीटर लाइव फोटो", exp.meterPhotoBase64) },
+                                        border = BorderStroke(1.dp, semantic.amberAccent),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.onAmberContainer),
+                                        modifier = Modifier.height(38.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp)
+                                    ) {
+                                        Icon(Icons.Filled.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("मीटर फोटो", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                    }
+                                }
+                                if (exp.parchiPhotoBase64.isNotBlank()) {
+                                    OutlinedButton(
+                                        onClick = { onViewParchiPhoto("${exp.truckNumber} • ${exp.expenseName}", exp.parchiPhotoBase64) },
+                                        modifier = Modifier.height(38.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp)
+                                    ) {
+                                        Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("बिल / पर्ची फोटो", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                    }
+                                }
                             }
                         }
                     }

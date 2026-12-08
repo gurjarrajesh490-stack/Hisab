@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.truckhisab.dzire"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = providers.environmentVariable("APP_VERSION_CODE").orNull?.toIntOrNull() ?: 2
+    versionName = providers.environmentVariable("APP_VERSION_NAME").orNull ?: "1.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

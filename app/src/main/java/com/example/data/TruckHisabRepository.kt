@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.R
 import com.example.model.AccessStatus
 import com.example.model.ApprovalStatus
+import com.example.model.BhadaBillingModes
 import com.example.model.BhadaEntry
 import com.example.model.CashHandover
 import com.example.model.CollectionTypes
@@ -953,7 +954,11 @@ class TruckHisabRepository(
         note: String,
         parchiPhotoBase64: String,
         isOwner: Boolean,
-        submitterName: String
+        submitterName: String,
+        meterPhotoBase64: String = "",
+        odometerKm: Double = 0.0,
+        dieselLiters: Double = 0.0,
+        liveCameraCapture: Boolean = false
     ): Result<Unit> {
         val path = "fleets/${workspace.ownerId}/expenses"
         return try {
@@ -964,6 +969,7 @@ class TruckHisabRepository(
             require(amount > 0.0 && amount <= 100000000.0) { "Amount ₹0 se zyada hona chahiye" }
             require(dateIso.length == 10 && dateMillis > 0L) { "Valid date select karein" }
             require(parchiPhotoBase64.length <= 200000) { "Parchi photo size limit se zyada hai" }
+            require(meterPhotoBase64.length <= 200000) { "Meter photo size limit se zyada hai" }
 
             val status = if (isOwner) ApprovalStatus.APPROVED else ApprovalStatus.PENDING
             val role = if (isOwner) UserRoles.OWNER else UserRoles.STAFF
@@ -985,6 +991,10 @@ class TruckHisabRepository(
                     "dateMillis" to dateMillis,
                     "note" to note.trim().take(500),
                     "parchiPhotoBase64" to parchiPhotoBase64,
+                    "meterPhotoBase64" to meterPhotoBase64,
+                    "odometerKm" to odometerKm.coerceIn(0.0, 100000000.0),
+                    "dieselLiters" to dieselLiters.coerceIn(0.0, 1000000.0),
+                    "liveCameraCapture" to liveCameraCapture,
                     "submittedByUid" to uid,
                     "submittedByEmail" to email,
                     "submittedByName" to submitterName.trim().ifBlank { "User" }.take(60),
@@ -1077,13 +1087,18 @@ class TruckHisabRepository(
         dateIso: String,
         dateMillis: Long,
         note: String,
-        parchiPhotoBase64: String
+        parchiPhotoBase64: String,
+        meterPhotoBase64: String = "",
+        odometerKm: Double = 0.0,
+        dieselLiters: Double = 0.0,
+        liveCameraCapture: Boolean = false
     ): Result<Unit> {
         val path = "fleets/$ownerId/expenses/$expenseId"
         return try {
             requireUserId()
             require(amount > 0.0 && amount <= 100000000.0) { "Amount ₹0 se zyada hona chahiye" }
             require(parchiPhotoBase64.length <= 200000) { "Parchi photo size limit se zyada hai" }
+            require(meterPhotoBase64.length <= 200000) { "Meter photo size limit se zyada hai" }
 
             db.collection("fleets").document(ownerId).collection("expenses").document(expenseId).update(
                 mapOf(
@@ -1096,6 +1111,10 @@ class TruckHisabRepository(
                     "dateMillis" to dateMillis,
                     "note" to note.trim().take(500),
                     "parchiPhotoBase64" to parchiPhotoBase64,
+                    "meterPhotoBase64" to meterPhotoBase64,
+                    "odometerKm" to odometerKm.coerceIn(0.0, 100000000.0),
+                    "dieselLiters" to dieselLiters.coerceIn(0.0, 1000000.0),
+                    "liveCameraCapture" to liveCameraCapture,
                     "status" to ApprovalStatus.PENDING,
                     "rejectionReason" to "",
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -1141,7 +1160,10 @@ class TruckHisabRepository(
         supplierId: String = "",
         supplierName: String = "",
         driverEmail: String = "",
-        driverKharchaAmount: Double = 0.0
+        driverKharchaAmount: Double = 0.0,
+        billingMode: String = BhadaBillingModes.FIXED,
+        weightTons: Double = 0.0,
+        ratePerTon: Double = 0.0
     ): Result<Unit> {
         val path = "fleets/${workspace.ownerId}/bhada_entries"
         return try {
@@ -1163,6 +1185,13 @@ class TruckHisabRepository(
             val cleanDriverEmail = driverEmail.trim().lowercase().take(120)
                 .ifBlank { if (!isOwner) email else "" }
             val cleanDriverKharcha = driverKharchaAmount.coerceIn(0.0, 100000000.0)
+            val cleanBillingMode = if (billingMode == BhadaBillingModes.PER_TON) {
+                BhadaBillingModes.PER_TON
+            } else {
+                BhadaBillingModes.FIXED
+            }
+            val cleanWeightTons = weightTons.coerceIn(0.0, 1000000.0)
+            val cleanRatePerTon = ratePerTon.coerceIn(0.0, 100000000.0)
 
             db.collection("fleets").document(workspace.ownerId).collection("bhada_entries").document().set(
                 mapOf(
@@ -1175,6 +1204,9 @@ class TruckHisabRepository(
                     "supplierName" to supplierName.trim().take(100),
                     "driverEmail" to cleanDriverEmail,
                     "driverKharchaAmount" to cleanDriverKharcha,
+                    "billingMode" to cleanBillingMode,
+                    "weightTons" to cleanWeightTons,
+                    "ratePerTon" to cleanRatePerTon,
                     "amount" to amount,
                     "collectionType" to effectiveType,
                     "dateIso" to dateIso,
@@ -1511,6 +1543,7 @@ class TruckHisabRepository(
         distanceKm: Double = 0.0,
         tripDriverKharcha: Double = 0.0,
         salaryDriverKharcha: Double = 0.0,
+        ratePerTon: Double = 0.0,
         initialStatus: String,
         allSuppliers: List<SupplierAccess>,
         trucks: List<Truck>
@@ -1526,6 +1559,7 @@ class TruckHisabRepository(
             val cleanDistance = distanceKm.coerceIn(0.0, 50000.0)
             val cleanTripKharcha = tripDriverKharcha.coerceIn(0.0, 100000000.0)
             val cleanSalaryKharcha = salaryDriverKharcha.coerceIn(0.0, 100000000.0)
+            val cleanRatePerTon = ratePerTon.coerceIn(0.0, 100000000.0)
             require(cleanEmail.contains("@") && cleanEmail.length >= 5) { "Valid Supplier Email ID daalein" }
             require(cleanName.isNotBlank()) { "Supplier Name daalein" }
 
@@ -1541,6 +1575,7 @@ class TruckHisabRepository(
                     "distanceKm" to cleanDistance,
                     "tripDriverKharcha" to cleanTripKharcha,
                     "salaryDriverKharcha" to cleanSalaryKharcha,
+                    "ratePerTon" to cleanRatePerTon,
                     "status" to initialStatus,
                     "statusNote" to "",
                     "supplierUid" to "",
@@ -1560,6 +1595,7 @@ class TruckHisabRepository(
                 distanceKm = cleanDistance,
                 tripDriverKharcha = cleanTripKharcha,
                 salaryDriverKharcha = cleanSalaryKharcha,
+                ratePerTon = cleanRatePerTon,
                 status = initialStatus
             )
             val updatedSuppliers = allSuppliers + createdRecord
@@ -1587,6 +1623,7 @@ class TruckHisabRepository(
         distanceKm: Double,
         tripDriverKharcha: Double,
         salaryDriverKharcha: Double,
+        ratePerTon: Double = 0.0,
         allSuppliers: List<SupplierAccess>,
         trucks: List<Truck>
     ): Result<Unit> {
@@ -1601,6 +1638,7 @@ class TruckHisabRepository(
             val cleanDistance = distanceKm.coerceIn(0.0, 50000.0)
             val cleanTripKharcha = tripDriverKharcha.coerceIn(0.0, 100000000.0)
             val cleanSalaryKharcha = salaryDriverKharcha.coerceIn(0.0, 100000000.0)
+            val cleanRatePerTon = ratePerTon.coerceIn(0.0, 100000000.0)
 
             db.collection("supplier_access").document(supplier.id).update(
                 mapOf(
@@ -1610,6 +1648,7 @@ class TruckHisabRepository(
                     "distanceKm" to cleanDistance,
                     "tripDriverKharcha" to cleanTripKharcha,
                     "salaryDriverKharcha" to cleanSalaryKharcha,
+                    "ratePerTon" to cleanRatePerTon,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -1622,7 +1661,8 @@ class TruckHisabRepository(
                         routeLocation = cleanLocation,
                         distanceKm = cleanDistance,
                         tripDriverKharcha = cleanTripKharcha,
-                        salaryDriverKharcha = cleanSalaryKharcha
+                        salaryDriverKharcha = cleanSalaryKharcha,
+                        ratePerTon = cleanRatePerTon
                     )
                 } else it
             }
@@ -1692,7 +1732,8 @@ class TruckHisabRepository(
                     "routeLocation" to sup.routeLocation.take(100),
                     "distanceKm" to sup.distanceKm.coerceIn(0.0, 50000.0),
                     "tripDriverKharcha" to sup.tripDriverKharcha.coerceIn(0.0, 100000000.0),
-                    "salaryDriverKharcha" to sup.salaryDriverKharcha.coerceIn(0.0, 100000000.0)
+                    "salaryDriverKharcha" to sup.salaryDriverKharcha.coerceIn(0.0, 100000000.0),
+                    "ratePerTon" to sup.ratePerTon.coerceIn(0.0, 100000000.0)
                 )
             }
 

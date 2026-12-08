@@ -77,6 +77,7 @@ fun AddOrEditSupplierDialog(
         distanceKm: Double,
         tripDriverKharcha: Double,
         salaryDriverKharcha: Double,
+        ratePerTon: Double,
         autoApprove: Boolean
     ) -> Unit
 ) {
@@ -109,6 +110,13 @@ fun AddOrEditSupplierDialog(
     var salaryKharchaText by remember {
         mutableStateOf(
             existingSupplier?.salaryDriverKharcha?.takeIf { it > 0.0 }?.let {
+                if (it % 1.0 == 0.0) it.toLong().toString() else it.toString()
+            }.orEmpty()
+        )
+    }
+    var ratePerTonText by remember {
+        mutableStateOf(
+            existingSupplier?.ratePerTon?.takeIf { it > 0.0 }?.let {
                 if (it % 1.0 == 0.0) it.toLong().toString() else it.toString()
             }.orEmpty()
         )
@@ -239,14 +247,26 @@ fun AddOrEditSupplierDialog(
                             modifier = Modifier.fillMaxWidth().testTag("supplier_salary_kharcha_input")
                         )
 
+                        OutlinedTextField(
+                            value = ratePerTonText,
+                            onValueChange = { ratePerTonText = it.filter { c -> c.isDigit() || c == '.' } },
+                            label = { Text("माल का रेट प्रति टन (₹/टन — Optional)") },
+                            placeholder = { Text("यदि इस पार्टी में माल टन में जाता है, जैसे: 850") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth().testTag("supplier_rate_per_ton_input")
+                        )
+
                         val previewTrip = tripKharchaText.toDoubleOrNull() ?: 0.0
                         val previewSal = salaryKharchaText.toDoubleOrNull() ?: 0.0
+                        val previewTon = ratePerTonText.toDoubleOrNull() ?: 0.0
                         val locDisplay = routeLocation.trim().ifBlank { name.trim().ifBlank { "इस सप्लायर" } }
                         val distDisplay = distanceText.toDoubleOrNull()?.takeIf { it > 0.0 }?.let {
                             " (${if (it % 1.0 == 0.0) it.toLong() else it} km)"
                         }.orEmpty()
+                        val tonDisplay = if (previewTon > 0.0) " • रेट: ${InrFormatter.format(previewTon)}/टन" else ""
                         Text(
-                            text = "$locDisplay$distDisplay: ट्रिप खर्चा ${InrFormatter.format(previewTrip)} • सैलरी ड्राइवर अतिरिक्त ${InrFormatter.format(previewSal)} (ट्रिप जोड़ते समय कम-ज्यादा कर सकते हैं)",
+                            text = "$locDisplay$distDisplay$tonDisplay • ट्रिप खर्चा ${InrFormatter.format(previewTrip)} • सैलरी खर्चा ${InrFormatter.format(previewSal)}",
                             style = MaterialTheme.typography.labelSmall,
                             color = semantic.onAmberContainer
                         )
@@ -272,10 +292,11 @@ fun AddOrEditSupplierDialog(
                     val dist = distanceText.toDoubleOrNull() ?: 0.0
                     val tripAmt = tripKharchaText.toDoubleOrNull() ?: 0.0
                     val salAmt = salaryKharchaText.toDoubleOrNull() ?: 0.0
+                    val tonRate = ratePerTonText.toDoubleOrNull() ?: 0.0
                     when {
                         !isEdit && !cleanEmail.contains("@") -> err = "Valid Email ID daalein"
                         name.isBlank() -> err = "Supplier / Party Name daalein"
-                        dist < 0.0 || tripAmt < 0.0 || salAmt < 0.0 -> err = "दूरी और खर्चा 0 या उससे ज़्यादा होना चाहिए"
+                        dist < 0.0 || tripAmt < 0.0 || salAmt < 0.0 || tonRate < 0.0 -> err = "दूरी, रेट और खर्चा 0 या उससे ज़्यादा होना चाहिए"
                         else -> {
                             onSave(
                                 cleanEmail,
@@ -285,6 +306,7 @@ fun AddOrEditSupplierDialog(
                                 dist,
                                 tripAmt,
                                 salAmt,
+                                tonRate,
                                 autoApprove
                             )
                             onDismiss()

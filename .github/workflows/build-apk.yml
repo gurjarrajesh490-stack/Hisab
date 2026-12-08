@@ -141,6 +141,13 @@ jobs:
 
       - name: Build APK & AAB
         run: |
+          RUN_NUM="${GITHUB_RUN_NUMBER:-1}"
+          export APP_VERSION_CODE=$((100 + RUN_NUM))
+          export APP_VERSION_NAME="1.${RUN_NUM}"
+          echo "APP_VERSION_CODE=$APP_VERSION_CODE" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=$APP_VERSION_NAME" >> "$GITHUB_ENV"
+          echo "Building Truck Hisab v${APP_VERSION_NAME} (versionCode=${APP_VERSION_CODE}) for in-place update..."
+
           if [ -f ./gradlew ] && [ -f ./gradle/wrapper/gradle-wrapper.jar ]; then
             chmod +x ./gradlew
             GRADLE_CMD="./gradlew"
@@ -173,13 +180,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          RELEASE_NOTES="Direct APK aur AAB download karein (bina ZIP ke). Verified Firebase SHA-1 signing enabled. Updated: $(date -u '+%Y-%m-%d %H:%M UTC')"
+          RELEASE_NOTES="Version: v${APP_VERSION_NAME} (Build ${APP_VERSION_CODE}) — Purane app ko uninstall kiye bina direct update ho jayega. Verified Firebase SHA-1 signing enabled. Updated: $(date -u '+%Y-%m-%d %H:%M UTC')"
           if gh release view latest >/dev/null 2>&1; then
             gh release upload latest release-files/Truck-Hisab.apk release-files/Truck-Hisab.aab --clobber
-            gh release edit latest --title "Truck Hisab Latest (APK & AAB)" --notes "$RELEASE_NOTES"
+            gh release edit latest --title "Truck Hisab v${APP_VERSION_NAME} (APK & AAB)" --notes "$RELEASE_NOTES"
           else
             gh release create latest release-files/Truck-Hisab.apk release-files/Truck-Hisab.aab \
-              --title "Truck Hisab Latest (APK & AAB)" \
+              --title "Truck Hisab v${APP_VERSION_NAME} (APK & AAB)" \
               --notes "$RELEASE_NOTES"
           fi
 
