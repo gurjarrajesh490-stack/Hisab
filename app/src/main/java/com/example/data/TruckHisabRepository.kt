@@ -1957,4 +1957,60 @@ class TruckHisabRepository(
             Result.failure(e)
         }
     }
+
+    // --- GOOGLE PLAY POLICY: IN-APP ACCOUNT & CLOUD DATA DELETION ---
+
+    suspend fun deleteCurrentUserAccountAndData(deleteOwnerFleetData: Boolean): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("User logged in nahi hai."))
+        val uid = user.uid
+        return try {
+            if (deleteOwnerFleetData) {
+                val fleetRef = db.collection("fleets").document(uid)
+                val refsToDelete = mutableListOf<com.google.firebase.firestore.DocumentReference>()
+
+                val subCollections = listOf(
+                    "trucks",
+                    "expenses",
+                    "bhada_entries",
+                    "cash_handovers",
+                    "supplier_entries",
+                    "partners",
+                    "owner_withdrawals"
+                )
+                subCollections.forEach { sub ->
+                    val snap = fleetRef.collection(sub).get().await()
+                    snap.documents.forEach { refsToDelete.add(it.reference) }
+                }
+
+                val staffSnap = db.collection("staff_access").whereEqualTo("ownerId", uid).get().await()
+                staffSnap.documents.forEach { refsToDelete.add(it.reference) }
+
+                val supplierSnap = db.collection("supplier_access").whereEqualTo("ownerId", uid).get().await()
+                supplierSnap.documents.forEach { refsToDelete.add(it.reference) }
+
+                refsToDelete.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { batch.delete(it) }
+                    batch.commit().await()
+                }
+
+                val fleetSnap = fleetRef.get().await()
+                if (fleetSnap.exists()) {
+                    fleetRef.delete().await()
+                }
+            }
+
+            user.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException) {
+            Result.failure(
+                IllegalStateException("सुरक्षा के लिए कृपया एक बार Sign Out करके दोबारा Google से Login करें, फिर Delete Account दबाएँ।")
+            )
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "fleets/$uid")
+            Result.failure(e)
+        }
+    }
 }

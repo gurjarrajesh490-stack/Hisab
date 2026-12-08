@@ -608,6 +608,19 @@ fun AiParchiScannerDialog(
                 val readyItems = editableEntries.filter { it.selected && it.amount > 0 }
                 if (scanState is AiScanUiState.Success && readyItems.isNotEmpty()) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Surface(
+                        color = semantic.amberContainer.copy(alpha = 0.55f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ai_scan_accuracy_notice")
+                    ) {
+                        Text(
+                            text = "AI सूचना: AI द्वारा पढ़ी गई रकम और कोड केवल ड्राफ़्ट हैं — सेव करने से पहले मिलान ज़रूर करें।",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = semantic.onAmberContainer,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

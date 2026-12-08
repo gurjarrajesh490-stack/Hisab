@@ -89,8 +89,11 @@ import com.example.ui.components.AiParchiScannerDialog
 import com.example.ui.components.ApproveExpenseDialog
 import com.example.ui.components.CashHandoverDialog
 import com.example.ui.components.CustomDateRangeDialog
+import com.example.ui.components.DeleteAccountConfirmDialog
 import com.example.ui.components.LanguagePickerDialog
 import com.example.ui.components.LanguageSelectionScreen
+import com.example.ui.components.LegalPoliciesDialog
+import com.example.ui.components.LegalPolicyTab
 import com.example.ui.components.OwnerEditSupplierEntryDialog
 import com.example.ui.components.ParchiPhotoViewerDialog
 import com.example.ui.components.QuickExpenseEntryDialog
@@ -142,6 +145,7 @@ fun AppContent() {
     var selectedLanguage by remember { mutableStateOf(LanguagePrefs.getSavedLanguage(context)) }
     var hasChosenLanguage by remember { mutableStateOf(LanguagePrefs.hasChosenLanguage(context)) }
     var showLanguagePicker by remember { mutableStateOf(false) }
+    var activeLegalTab by remember { mutableStateOf<LegalPolicyTab?>(null) }
 
     DisposableEffect(auth) {
         val listener = FirebaseAuth.AuthStateListener { fa ->
@@ -159,6 +163,8 @@ fun AppContent() {
         if (user == null) {
             AuthScreen(
                 onOpenLanguagePicker = { showLanguagePicker = true },
+                onOpenTerms = { activeLegalTab = LegalPolicyTab.TERMS },
+                onOpenPrivacy = { activeLegalTab = LegalPolicyTab.PRIVACY },
                 onAuthSuccess = { currentUser = auth.currentUser }
             )
         } else if (!hasChosenLanguage) {
@@ -175,7 +181,9 @@ fun AppContent() {
             key(user.uid) {
                 AuthenticatedRoot(
                     uid = user.uid,
-                    onOpenLanguagePicker = { showLanguagePicker = true }
+                    onOpenLanguagePicker = { showLanguagePicker = true },
+                    onOpenTerms = { activeLegalTab = LegalPolicyTab.TERMS },
+                    onOpenPrivacy = { activeLegalTab = LegalPolicyTab.PRIVACY }
                 )
             }
         }
@@ -191,13 +199,22 @@ fun AppContent() {
                 }
             )
         }
+
+        activeLegalTab?.let { tab ->
+            LegalPoliciesDialog(
+                initialTab = tab,
+                onDismiss = { activeLegalTab = null }
+            )
+        }
     }
 }
 
 @Composable
 private fun AuthenticatedRoot(
     uid: String,
-    onOpenLanguagePicker: () -> Unit
+    onOpenLanguagePicker: () -> Unit,
+    onOpenTerms: () -> Unit,
+    onOpenPrivacy: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -214,6 +231,7 @@ private fun AuthenticatedRoot(
     val streamError by vm.streamError.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(message) {
         message?.let {
@@ -309,6 +327,9 @@ private fun AuthenticatedRoot(
                 workspace = ws,
                 snackbarHostState = snackbarHostState,
                 onOpenLanguagePicker = onOpenLanguagePicker,
+                onOpenTerms = onOpenTerms,
+                onOpenPrivacy = onOpenPrivacy,
+                onRequestDeleteAccount = { showDeleteAccountDialog = true },
                 onSignOut = performSignOut
             )
         }
@@ -320,6 +341,9 @@ private fun AuthenticatedRoot(
                 staffAccess = sess.access,
                 snackbarHostState = snackbarHostState,
                 onOpenLanguagePicker = onOpenLanguagePicker,
+                onOpenTerms = onOpenTerms,
+                onOpenPrivacy = onOpenPrivacy,
+                onRequestDeleteAccount = { showDeleteAccountDialog = true },
                 onSignOut = performSignOut
             )
         }
@@ -331,9 +355,27 @@ private fun AuthenticatedRoot(
                 supplierAccess = sess.access,
                 snackbarHostState = snackbarHostState,
                 onOpenLanguagePicker = onOpenLanguagePicker,
+                onOpenTerms = onOpenTerms,
+                onOpenPrivacy = onOpenPrivacy,
+                onRequestDeleteAccount = { showDeleteAccountDialog = true },
                 onSignOut = performSignOut
             )
         }
+    }
+
+    if (showDeleteAccountDialog) {
+        DeleteAccountConfirmDialog(
+            isOwner = session is SessionResolution.OwnerReady,
+            userEmail = vm.currentEmail,
+            isBusy = isBusy,
+            onDismiss = { showDeleteAccountDialog = false },
+            onConfirmDelete = {
+                vm.deleteAccountAndData {
+                    showDeleteAccountDialog = false
+                    performSignOut()
+                }
+            }
+        )
     }
 }
 
@@ -350,6 +392,9 @@ private fun OwnerAppShell(
     workspace: FleetWorkspace,
     snackbarHostState: SnackbarHostState,
     onOpenLanguagePicker: () -> Unit,
+    onOpenTerms: () -> Unit,
+    onOpenPrivacy: () -> Unit,
+    onRequestDeleteAccount: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -579,6 +624,9 @@ private fun OwnerAppShell(
                             onEditOwnerNikasi = { editingNikasi = it },
                             onDeleteOwnerNikasi = { vm.deleteOwnerWithdrawal(it) },
                             onOpenLanguagePicker = onOpenLanguagePicker,
+                            onOpenTerms = onOpenTerms,
+                            onOpenPrivacy = onOpenPrivacy,
+                            onRequestDeleteAccount = onRequestDeleteAccount,
                             onSignOut = onSignOut
                         )
                     }
@@ -868,6 +916,9 @@ private fun StaffAppShell(
     staffAccess: StaffAccess,
     snackbarHostState: SnackbarHostState,
     onOpenLanguagePicker: () -> Unit,
+    onOpenTerms: () -> Unit,
+    onOpenPrivacy: () -> Unit,
+    onRequestDeleteAccount: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -967,6 +1018,9 @@ private fun StaffAppShell(
                                 showAiScanner = true
                             },
                             onOpenLanguagePicker = onOpenLanguagePicker,
+                            onOpenTerms = onOpenTerms,
+                            onOpenPrivacy = onOpenPrivacy,
+                            onRequestDeleteAccount = onRequestDeleteAccount,
                             onSignOut = onSignOut
                         )
 
@@ -1096,6 +1150,9 @@ private fun SupplierAppShell(
     supplierAccess: SupplierAccess,
     snackbarHostState: SnackbarHostState,
     onOpenLanguagePicker: () -> Unit,
+    onOpenTerms: () -> Unit,
+    onOpenPrivacy: () -> Unit,
+    onRequestDeleteAccount: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -1180,7 +1237,10 @@ private fun SupplierAppShell(
                         SupplierTab.SUMMARY -> SupplierSummaryScreen(
                             workspace = workspace,
                             supplierAccess = supplierAccess,
-                            entries = supplierEntries
+                            entries = supplierEntries,
+                            onOpenTerms = onOpenTerms,
+                            onOpenPrivacy = onOpenPrivacy,
+                            onRequestDeleteAccount = onRequestDeleteAccount
                         )
                     }
                     }

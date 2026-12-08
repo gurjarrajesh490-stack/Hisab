@@ -58,6 +58,7 @@ import com.example.model.SupplierEntry
 import com.example.model.SupplierEntryStatus
 import com.example.model.SupplierEntryTypes
 import com.example.ui.components.LanguageSwitcherPill
+import com.example.ui.components.PlayComplianceAccountCard
 import com.example.ui.theme.LocalTruckSemanticColors
 import com.example.util.DateUtils
 import com.example.util.InrFormatter
@@ -490,7 +491,10 @@ private fun SupplierOwnEntryCard(
 fun SupplierSummaryScreen(
     workspace: FleetWorkspace?,
     supplierAccess: SupplierAccess,
-    entries: List<SupplierEntry>
+    entries: List<SupplierEntry>,
+    onOpenTerms: () -> Unit = {},
+    onOpenPrivacy: () -> Unit = {},
+    onRequestDeleteAccount: () -> Unit = {}
 ) {
     val semantic = LocalTruckSemanticColors.current
     val strings = LocalAppStrings.current
@@ -665,6 +669,14 @@ fun SupplierSummaryScreen(
                     }
                 }
             }
+        }
+
+        item {
+            PlayComplianceAccountCard(
+                onOpenTerms = onOpenTerms,
+                onOpenPrivacy = onOpenPrivacy,
+                onRequestDeleteAccount = onRequestDeleteAccount
+            )
         }
 
         item { Spacer(Modifier.height(16.dp)) }

@@ -1193,6 +1193,28 @@ class TruckHisabViewModel(
         }
     }
 
+    // --- GOOGLE PLAY POLICY: IN-APP ACCOUNT & DATA DELETION ---
+
+    fun deleteAccountAndData(onDeleted: () -> Unit) {
+        val isOwner = _session.value is SessionResolution.OwnerReady
+        viewModelScope.launch {
+            _isBusy.value = true
+            stopObservers()
+            val res = repository.deleteCurrentUserAccountAndData(deleteOwnerFleetData = isOwner)
+            _isBusy.value = false
+            res.fold(
+                onSuccess = {
+                    _message.value = "अकाउंट और डेटा स्थायी रूप से डिलीट हो गया।"
+                    onDeleted()
+                },
+                onFailure = { err ->
+                    _message.value = err.localizedMessage ?: "Account delete karne mein error aaya"
+                    refreshSession()
+                }
+            )
+        }
+    }
+
     private fun runAction(successMsg: String, block: suspend () -> Result<Unit>) {
         viewModelScope.launch {
             _isBusy.value = true

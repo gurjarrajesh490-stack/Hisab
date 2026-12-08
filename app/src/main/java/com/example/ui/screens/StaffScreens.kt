@@ -60,6 +60,7 @@ import com.example.model.TruckExpense
 import com.example.ui.components.AiScanEntryBannerCard
 import com.example.ui.components.ExpenseCodeQuickCard
 import com.example.ui.components.LanguageSwitcherPill
+import com.example.ui.components.PlayComplianceAccountCard
 import com.example.ui.theme.LocalTruckSemanticColors
 import com.example.util.DateUtils
 import com.example.util.ExpenseCodeHelper
@@ -79,6 +80,9 @@ fun StaffHomeScreen(
     onTapCashHandover: () -> Unit,
     onOpenAiScanner: () -> Unit,
     onOpenLanguagePicker: () -> Unit,
+    onOpenTerms: () -> Unit = {},
+    onOpenPrivacy: () -> Unit = {},
+    onRequestDeleteAccount: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val semantic = LocalTruckSemanticColors.current
@@ -315,6 +319,14 @@ fun StaffHomeScreen(
                 expenseItems = expenseItems,
                 onSelectExpense = { onTapQuickExpense(it) },
                 showAddCustomButton = false
+            )
+        }
+
+        item {
+            PlayComplianceAccountCard(
+                onOpenTerms = onOpenTerms,
+                onOpenPrivacy = onOpenPrivacy,
+                onRequestDeleteAccount = onRequestDeleteAccount
             )
         }
 

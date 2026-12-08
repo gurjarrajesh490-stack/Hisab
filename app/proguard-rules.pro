@@ -1,21 +1,28 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Truck Hisab — Play Store Release ProGuard / R8 Rules
+# Preserve Firestore POJO data models, Firebase annotations, and AI structured output models
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+-keepattributes Signature
+-keepattributes *Annotation*
+-keepattributes SourceFile,LineNumberTable
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Keep @androidx.annotation.Keep classes & members
+-keep @androidx.annotation.Keep class * { *; }
+-keepclassmembers class * {
+    @androidx.annotation.Keep *;
+}
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Keep Firestore document models and enum/constant helpers used in reflection serialization
+-keep class com.example.model.** { *; }
+-keepclassmembers class com.example.model.** { *; }
+
+# Keep AI scanner models used for JSON parsing
+-keep class com.example.ai.** { *; }
+
+# Keep Firebase Firestore PropertyName / IgnoreExtraProperties annotations and annotated fields
+-keepclassmembers class * {
+    @com.google.firebase.firestore.PropertyName *;
+    @com.google.firebase.firestore.Exclude *;
+}
+
+# Keep Kotlin Metadata for reflection / serialization
+-keep class kotlin.Metadata { *; }

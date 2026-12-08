@@ -68,6 +68,7 @@ import com.example.model.SupplierEntry
 import com.example.model.SupplierEntryStatus
 import com.example.model.SupplierEntryTypes
 import com.example.ui.components.LanguageSwitcherPill
+import com.example.ui.components.PlayComplianceAccountCard
 import com.example.ui.theme.LocalTruckSemanticColors
 import com.example.util.DateUtils
 import com.example.util.InrFormatter
@@ -98,6 +99,9 @@ fun OwnerManageScreen(
     onEditOwnerNikasi: (OwnerWithdrawal) -> Unit,
     onDeleteOwnerNikasi: (String) -> Unit,
     onOpenLanguagePicker: () -> Unit,
+    onOpenTerms: () -> Unit = {},
+    onOpenPrivacy: () -> Unit = {},
+    onRequestDeleteAccount: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     var activeSection by rememberSaveable { mutableStateOf(ManageSection.STAFF) }
@@ -387,6 +391,14 @@ fun OwnerManageScreen(
                     }
                 }
             }
+        }
+
+        item {
+            PlayComplianceAccountCard(
+                onOpenTerms = onOpenTerms,
+                onOpenPrivacy = onOpenPrivacy,
+                onRequestDeleteAccount = onRequestDeleteAccount
+            )
         }
 
         item { Spacer(Modifier.height(16.dp)) }
