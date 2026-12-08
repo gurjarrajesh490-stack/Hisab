@@ -74,9 +74,6 @@ jobs:
             keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-          echo "google-services.json present: $([ -f app/google-services.json ] && echo YES || echo NO)"
-          echo "debug.keystore present: $([ -f debug.keystore ] && echo YES || echo NO)"
-
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -92,24 +89,24 @@ jobs:
           fi
 
           set +e
-          "$GRADLE_CMD" :app:assembleDebug --no-daemon --no-configuration-cache --no-build-cache --console=plain > build.log 2>&1
+          "$GRADLE_CMD" :app:assembleDebug --no-daemon --no-configuration-cache --no-build-cache --console=plain -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" > build.log 2>&1
           BUILD_EXIT=$?
           set -e
 
           if [ "$BUILD_EXIT" -ne 0 ]; then
-            echo "========== REAL ERROR =========="
-            echo "google-services.json: $([ -f app/google-services.json ] && echo YES || echo MISSING)"
-            ERROR_LINES=$(grep -E "e: |ERROR:|FAILURE:|What went wrong:|Execution failed for task|> |Caused by:" build.log | head -n 20)
-            if [ -z "$ERROR_LINES" ]; then
-              ERROR_LINES=$(tail -n 25 build.log)
+            GS_STATUS=$([ -f app/google-services.json ] && echo "YES" || echo "MISSING")
+            ERR_BLOCK=$(grep -E "^e: |Execution failed for task|What went wrong|FAILURE:|Caused by:|Unresolved reference|resource .* not found|AAPT:" build.log | grep -v "^> Task " | tail -n 12)
+            if [ -z "$ERR_BLOCK" ]; then
+              ERR_BLOCK=$(tail -n 20 build.log)
             fi
-            echo "$ERROR_LINES"
-            FIRST_ERR=$(echo "$ERROR_LINES" | tr '\n' ' ' | cut -c1-400)
-            echo "::error title=Gradle Build Error::$FIRST_ERR"
+            echo "google-services.json=$GS_STATUS"
+            echo "$ERR_BLOCK"
+            ONE_LINE=$(printf "google-services.json=%s | %s" "$GS_STATUS" "$(echo "$ERR_BLOCK" | tr '\n' ' ' | cut -c1-450)")
+            echo "::error::$ONE_LINE"
             exit "$BUILD_EXIT"
           fi
 
-          tail -n 15 build.log
+          tail -n 10 build.log
 
       - name: Upload Truck Hisab APK
         uses: actions/upload-artifact@v4
