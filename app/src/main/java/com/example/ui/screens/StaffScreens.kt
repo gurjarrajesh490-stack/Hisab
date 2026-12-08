@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.CurrencyRupee
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Payments
@@ -63,7 +64,7 @@ import com.example.model.StaffAccess
 import com.example.model.StaffCashSummary
 import com.example.model.TruckExpense
 import com.example.ui.components.AiScanEntryBannerCard
-import com.example.ui.components.ExpenseCodeQuickCard
+import com.example.ui.components.ExpenseCategoryPickerDialog
 import com.example.ui.components.LanguageSwitcherPill
 import com.example.ui.components.PlayComplianceAccountCard
 import com.example.ui.theme.LocalTruckSemanticColors
@@ -93,6 +94,7 @@ fun StaffHomeScreen(
     val semantic = LocalTruckSemanticColors.current
     val strings = LocalAppStrings.current
     val cashInHand = cashSummary?.cashInHand ?: 0.0
+    var showExpensePicker by rememberSaveable { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
@@ -308,28 +310,44 @@ fun StaffHomeScreen(
             }
         }
 
-        // Primary Cash Buttons
+        // Primary Quick Action Buttons (Expense + Nagad Bhada + Cash Handover)
         item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
-                    onClick = onTapNagadBhada,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = semantic.profit, contentColor = Color.White),
-                    modifier = Modifier.weight(1f).height(52.dp).testTag("staff_nagad_bhada_button")
+                    onClick = { showExpensePicker = true },
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEA580C), contentColor = Color.White),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .testTag("staff_open_expense_picker_button")
                 ) {
-                    Icon(Icons.Filled.CurrencyRupee, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(strings.nagadBhada, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Icon(Icons.Filled.LocalGasStation, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("खर्चा लिखें (Expense • डीजल, टायर, टोल...)", fontWeight = FontWeight.ExtraBold, maxLines = 1)
                 }
-                Button(
-                    onClick = onTapCashHandover,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = semantic.fastag, contentColor = Color.White),
-                    modifier = Modifier.weight(1f).height(52.dp).testTag("staff_cash_handover_button")
-                ) {
-                    Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(strings.cashHandover, fontWeight = FontWeight.Bold, maxLines = 1)
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = onTapNagadBhada,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = semantic.profit, contentColor = Color.White),
+                        modifier = Modifier.weight(1f).height(52.dp).testTag("staff_nagad_bhada_button")
+                    ) {
+                        Icon(Icons.Filled.CurrencyRupee, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(strings.nagadBhada, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    Button(
+                        onClick = onTapCashHandover,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = semantic.fastag, contentColor = Color.White),
+                        modifier = Modifier.weight(1f).height(52.dp).testTag("staff_cash_handover_button")
+                    ) {
+                        Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(strings.cashHandover, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
                 }
             }
         }
@@ -337,15 +355,6 @@ fun StaffHomeScreen(
         // AI Handwritten Page & Code Scanner for Drivers/Staff
         item {
             AiScanEntryBannerCard(onClick = onOpenAiScanner)
-        }
-
-        // Numbered Code Quick-Tap Truck Expense List for Staff / Drivers
-        item {
-            ExpenseCodeQuickCard(
-                expenseItems = expenseItems,
-                onSelectExpense = { onTapQuickExpense(it) },
-                showAddCustomButton = false
-            )
         }
 
         item {
@@ -357,6 +366,18 @@ fun StaffHomeScreen(
         }
 
         item { Spacer(Modifier.height(16.dp)) }
+    }
+
+    if (showExpensePicker) {
+        ExpenseCategoryPickerDialog(
+            expenseItems = expenseItems,
+            showAddCustomButton = false,
+            onSelectExpense = { selectedCanonical ->
+                showExpensePicker = false
+                onTapQuickExpense(selectedCanonical)
+            },
+            onDismiss = { showExpensePicker = false }
+        )
     }
 }
 

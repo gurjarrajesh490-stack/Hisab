@@ -78,7 +78,7 @@ import com.example.model.FleetSummary
 import com.example.model.FleetWorkspace
 import com.example.model.Truck
 import com.example.model.TruckStats
-import com.example.ui.components.ExpenseCodeQuickCard
+import com.example.ui.components.ExpenseCategoryPickerDialog
 import com.example.ui.components.LanguageSwitcherPill
 import com.example.ui.theme.LocalTruckSemanticColors
 import com.example.util.DateUtils
@@ -115,6 +115,9 @@ fun OwnerTrucksScreen(
     val strings = LocalAppStrings.current
     val totalPendingCount = summary.pendingExpenseCount + summary.pendingHandoverCount + summary.pendingSupplierCount
     var showMonthlyPnLDialog by remember { mutableStateOf(false) }
+    var showExpensePicker by remember { mutableStateOf(false) }
+    var expensePickerTruckId by remember { mutableStateOf<String?>(null) }
+    var expensePickerTruckLabel by remember { mutableStateOf<String?>(null) }
 
     val currentMonthName = remember {
         DateUtils.periodLabel(DateFilterMode.CURRENT_MONTH, "", "")
@@ -392,11 +395,15 @@ fun OwnerTrucksScreen(
                 ) {
                     ModernHubActionCard(
                         title = "खर्चा लिखें",
-                        subtitle = "डीजल पंप ⛽ व बिल फोटो",
+                        subtitle = "डीजल पंप ⛽ व सभी खर्चे",
                         icon = Icons.Filled.LocalGasStation,
                         accentStart = Color(0xFFEA580C),
                         accentEnd = Color(0xFFF59E0B),
-                        onClick = { onTapQuickExpense(expenseItems.firstOrNull() ?: "Diesel", activeTruck?.id) },
+                        onClick = {
+                            expensePickerTruckId = activeTruck?.id
+                            expensePickerTruckLabel = activeTruck?.truckNumber
+                            showExpensePicker = true
+                        },
                         modifier = Modifier.weight(1f).testTag("hub_tab_expense")
                     )
                     ModernHubActionCard(
@@ -502,17 +509,7 @@ fun OwnerTrucksScreen(
             }
         }
 
-        // 4. Permanent Numbered Code Quick-Tap Truck Expense List
-        item {
-            ExpenseCodeQuickCard(
-                expenseItems = expenseItems,
-                onSelectExpense = { itemName -> onTapQuickExpense(itemName, activeTruck?.id) },
-                showAddCustomButton = true,
-                onTapAddExpenseName = onTapAddExpenseName
-            )
-        }
-
-        // 5. My Trucks (Gaadi) Section Header
+        // 4. My Trucks (Gaadi) Section Header
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -567,13 +564,31 @@ fun OwnerTrucksScreen(
                         onSelectTruck(if (isSelected) null else stats.truck.id)
                     },
                     onEdit = { onTapEditTruck(stats.truck) },
-                    onAddExpense = { onTapQuickExpense(expenseItems.firstOrNull() ?: "Diesel", stats.truck.id) },
+                    onAddExpense = {
+                        expensePickerTruckId = stats.truck.id
+                        expensePickerTruckLabel = stats.truck.truckNumber
+                        showExpensePicker = true
+                    },
                     onAddBhada = { onTapAddBhada(stats.truck.id) }
                 )
             }
         }
 
         item { Spacer(Modifier.height(16.dp)) }
+    }
+
+    if (showExpensePicker) {
+        ExpenseCategoryPickerDialog(
+            expenseItems = expenseItems,
+            truckLabel = expensePickerTruckLabel,
+            showAddCustomButton = true,
+            onTapAddExpenseName = onTapAddExpenseName,
+            onSelectExpense = { selectedCanonical ->
+                showExpensePicker = false
+                onTapQuickExpense(selectedCanonical, expensePickerTruckId)
+            },
+            onDismiss = { showExpensePicker = false }
+        )
     }
 
     if (showMonthlyPnLDialog) {
