@@ -59,8 +59,8 @@ private val DarkSemanticColors = TruckSemanticColors(
     amberAccent = SaffronBright,
     amberContainer = DarkPrimaryContainer,
     onAmberContainer = DarkOnPrimaryContainer,
-    heroStart = Color(0xFF0A1628),
-    heroEnd = Color(0xFF1A3152)
+    heroStart = Color(0xFF0F1D3A),
+    heroEnd = Color(0xFF1B335E)
 )
 
 val LocalTruckSemanticColors = staticCompositionLocalOf { LightSemanticColors }
@@ -88,6 +88,10 @@ private val LightColorScheme = lightColorScheme(
     onSurface = InkPrimary,
     surfaceVariant = LedgerSurfaceVariant,
     onSurfaceVariant = InkSecondary,
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = Color(0xFFF8FAFE),
+    surfaceContainer = Color(0xFFF1F4FA),
+    surfaceContainerHigh = Color(0xFFEAEFF7),
     outline = LedgerOutline,
     outlineVariant = LedgerOutlineSubtle
 )
@@ -115,15 +119,19 @@ private val DarkColorScheme = darkColorScheme(
     onSurface = DarkOnSurface,
     surfaceVariant = DarkSurfaceVariant,
     onSurfaceVariant = DarkOnSurfaceVariant,
+    surfaceContainerLowest = Color(0xFF070A12),
+    surfaceContainerLow = Color(0xFF0F1522),
+    surfaceContainer = Color(0xFF141C2B),
+    surfaceContainerHigh = Color(0xFF1B263B),
     outline = DarkOutline,
-    outlineVariant = Color(0xFF1E293B)
+    outlineVariant = Color(0xFF202E46)
 )
 
 val TruckShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(30.dp)
 )
 
 @Composable

@@ -464,7 +464,10 @@ private fun OwnerAppShell(
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
                 if (!useRail) {
-                    NavigationBar {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 4.dp
+                    ) {
                         navItems.forEach { (tab, label, icon) ->
                             NavigationBarItem(
                                 selected = currentTab == tab,
@@ -966,7 +969,10 @@ private fun StaffAppShell(
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
                 if (!useRail) {
-                    NavigationBar {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 4.dp
+                    ) {
                         navItems.forEach { (tab, label, icon) ->
                             NavigationBarItem(
                                 selected = currentTab == tab,
@@ -1183,7 +1189,10 @@ private fun SupplierAppShell(
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
                 if (!useRail) {
-                    NavigationBar {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 4.dp
+                    ) {
                         navItems.forEach { (tab, label, icon) ->
                             NavigationBarItem(
                                 selected = currentTab == tab,

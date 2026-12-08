@@ -9,6 +9,8 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -27,6 +29,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 object GoogleAuthHelper {
 
     private const val TAG = "Auth"
+
+    @Volatile
+    private var interactiveSignInActive = false
 
     private tailrec fun Context.findActivity(): Activity? = when (this) {
         is Activity -> this
@@ -48,6 +53,8 @@ object GoogleAuthHelper {
             onAuthSuccess()
             return
         }
+        if (interactiveSignInActive) return
+
         val clientId = try {
             context.getString(R.string.default_web_client_id)
         } catch (_: Exception) {
@@ -89,6 +96,7 @@ object GoogleAuthHelper {
 
     /**
      * Interactive Google Sign-In using GetSignInWithGoogleOption (one option per request).
+     * Surfaces Play Services / SHA-1 configuration diagnostics clearly instead of silent bounce-back.
      */
     fun onGoogleSignInClicked(
         context: Context,
@@ -101,7 +109,7 @@ object GoogleAuthHelper {
         val clientId = try {
             context.getString(R.string.default_web_client_id)
         } catch (_: Exception) {
-            onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
+            onAuthError("Google Sign-In configuration missing: default_web_client_id not found.")
             return
         }
 
@@ -116,25 +124,63 @@ object GoogleAuthHelper {
             .addCredentialOption(signInOption)
             .build()
 
+        interactiveSignInActive = true
         scope.launch {
             try {
                 val result = credentialManager.getCredential(activity, request)
                 val cred = result.credential
                 if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                    Firebase.auth.signInWithCredential(
-                        GoogleAuthProvider.getCredential(token, null)
-                    ).await()
-                    onAuthSuccess()
+                    try {
+                        Firebase.auth.signInWithCredential(
+                            GoogleAuthProvider.getCredential(token, null)
+                        ).await()
+                        onAuthSuccess()
+                    } catch (firebaseErr: Exception) {
+                        Log.e(TAG, "Firebase signInWithCredential failed", firebaseErr)
+                        onAuthError(
+                            "Firebase Auth एरर: ${firebaseErr.localizedMessage ?: "Firebase में Google Sign-In चालू नहीं है या नेटवर्क समस्या है।"}"
+                        )
+                    }
                 } else {
-                    onAuthError("Unexpected credential type received.")
+                    onAuthError("Unexpected credential type received: ${cred.type}")
                 }
             } catch (e: GetCredentialCancellationException) {
-                Log.w(TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-                onAuthCancelled()
+                val rawMsg = e.errorMessage?.toString().orEmpty().ifBlank { e.message.orEmpty() }
+                Log.w(TAG, "Google Sign-In cancelled/interrupted: $rawMsg", e)
+                val lower = rawMsg.lowercase()
+                val looksLikeConfigError =
+                    lower.contains("28444") ||
+                        lower.contains("developer") ||
+                        lower.contains("console") ||
+                        lower.contains("sha") ||
+                        lower.contains("10:") ||
+                        lower.contains("16:")
+                if (looksLikeConfigError) {
+                    onAuthError(
+                        "Google Login SHA-1 कॉन्फ़िगरेशन मैच नहीं हुआ ($rawMsg)। कृपया सही debug.keystore से बने नवीनतम APK को इंस्टॉल करें।"
+                    )
+                } else {
+                    // Play Services sometimes returns CancellationException when SHA-1 mismatches OAuth client
+                    onAuthError(
+                        "लॉगिन पूरा नहीं हुआ। अगर आपने ईमेल चुना था फिर भी लॉगिन नहीं हुआ, तो इस APK की Signing Key (SHA-1) Firebase से मैच नहीं कर रही है। (${rawMsg.ifBlank { "Cancelled" }})"
+                    )
+                }
+            } catch (e: NoCredentialException) {
+                val rawMsg = e.errorMessage?.toString().orEmpty().ifBlank { e.message.orEmpty() }
+                Log.e(TAG, "NoCredentialException during Google Sign-In: $rawMsg", e)
+                onAuthError(
+                    "इस डिवाइस पर Google अकाउंट उपलब्ध नहीं है या Google Play Services अपडेट चाहिए। ($rawMsg)"
+                )
+            } catch (e: GetCredentialException) {
+                val rawMsg = e.errorMessage?.toString().orEmpty().ifBlank { e.message.orEmpty() }
+                Log.e(TAG, "GetCredentialException: ${e.type} - $rawMsg", e)
+                onAuthError("Google Login एरर: ${rawMsg.ifBlank { e.type }}")
             } catch (e: Exception) {
                 Log.e(TAG, "Google Sign-In failed", e)
                 onAuthError(e.localizedMessage ?: "Login fail ho gaya. Dobara try karein.")
+            } finally {
+                interactiveSignInActive = false
             }
         }
     }

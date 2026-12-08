@@ -1,19 +1,27 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -21,21 +29,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountBalanceWallet
-import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,6 +63,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
@@ -74,6 +85,7 @@ fun AuthScreen(
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val semantic = LocalTruckSemanticColors.current
     val strings = LocalAppStrings.current
+    val isDark = isSystemInDarkTheme()
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -92,138 +104,218 @@ fun AuthScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(semantic.heroStart, semantic.heroEnd, MaterialTheme.colorScheme.background)
-                )
-            )
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 560.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 18.dp),
+                .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Brand Header + Language Switcher
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            // 1. Full-bleed edge-to-edge native Android Hero Banner
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(330.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = semantic.amberAccent
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.LocalShipping,
-                            contentDescription = "Truck Hisab Logo",
-                            tint = Color.White,
-                            modifier = Modifier
-                                .padding(10.dp)
-                                .size(28.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = strings.appTitle,
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = Color.White
-                        )
-                        Text(
-                            text = "Truck Fleet Expense, Billing & Cash Handover",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.85f)
-                        )
-                    }
-                }
-                Spacer(Modifier.width(8.dp))
-                LanguageSwitcherPill(
-                    onClick = onOpenLanguagePicker,
-                    onDarkBackground = true
+                Image(
+                    painter = painterResource(id = R.drawable.img_highway_truck_hero_1796232725600),
+                    contentDescription = "Indian highway commercial truck illustration",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
                 )
-            }
-
-            Spacer(Modifier.height(16.dp))
-
-            // Hero Highway Truck Illustration Card
-            Card(
-                shape = RoundedCornerShape(22.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Box(modifier = Modifier.fillMaxWidth().height(172.dp)) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_highway_truck_hero_1796232725600),
-                        contentDescription = "Indian highway commercial truck illustration",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(Color.Transparent, semantic.heroStart.copy(alpha = 0.86f))
+                // Top readability gradient + bottom seamless blend into background
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color(0xAA081122),
+                                    0.32f to Color(0x33081122),
+                                    0.72f to MaterialTheme.colorScheme.background.copy(alpha = 0.82f),
+                                    1.0f to MaterialTheme.colorScheme.background
                                 )
                             )
-                    )
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(16.dp)
+                        )
+                )
+
+                // Floating App Bar (Status-bar safe)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = semantic.amberAccent,
+                            shadowElevation = 6.dp
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.LocalShipping,
+                                contentDescription = "Truck Hisab Logo",
+                                tint = Color.White,
+                                modifier = Modifier
+                                    .padding(9.dp)
+                                    .size(24.dp)
+                            )
+                        }
                         Text(
-                            text = "Owner & Staff Control",
+                            text = strings.appTitle,
                             style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold,
                             color = Color.White
                         )
-                        Text(
-                            text = "Gaadi ka Bhada, Parchi photo kharcha approval, Nagad Cash-in-Hand aur Owner verification — sab ek jagah.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.92f)
-                        )
                     }
+
+                    LanguageSwitcherPill(
+                        onClick = onOpenLanguagePicker,
+                        onDarkBackground = true
+                    )
                 }
-            }
 
-            Spacer(Modifier.height(16.dp))
-
-            // Primary Login Card (above the fold, immediately tappable)
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 2.dp,
-                shadowElevation = 4.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
+                // Bottom Hero Title Block
                 Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 22.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (errorMessage != null) {
-                        Surface(
-                            color = semantic.kharchaContainer,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = semantic.amberAccent.copy(alpha = 0.22f),
+                        border = BorderStroke(1.dp, semantic.amberAccent.copy(alpha = 0.55f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            Icon(
+                                imageVector = Icons.Filled.VerifiedUser,
+                                contentDescription = null,
+                                tint = semantic.amberAccent,
+                                modifier = Modifier.size(14.dp)
+                            )
                             Text(
-                                text = errorMessage!!,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = semantic.onKharchaContainer,
-                                modifier = Modifier.padding(12.dp)
+                                text = "SMART FLEET HISAB",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isDark) Color(0xFFFFE0A3) else semantic.onAmberContainer
                             )
                         }
                     }
+
+                    Text(
+                        text = "गाड़ी का पूरा हिसाब,\nअब एक टैप में",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "भाड़ा • खर्चा • ड्राइवर सैलरी • सप्लायर लेजर",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // 2. Compact Tactile 3-Role Pill Row (Native Android feel, zero web-card clutter)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                RoleMiniTile(
+                    icon = Icons.Filled.AdminPanelSettings,
+                    title = "Owner",
+                    subtitle = "फ़्लीट कंट्रोल",
+                    accent = semantic.amberAccent,
+                    modifier = Modifier.weight(1f)
+                )
+                RoleMiniTile(
+                    icon = Icons.Filled.Badge,
+                    title = "Staff",
+                    subtitle = "ड्राइवर / मुनीम",
+                    accent = semantic.fastag,
+                    modifier = Modifier.weight(1f)
+                )
+                RoleMiniTile(
+                    icon = Icons.Filled.Storefront,
+                    title = "Supplier",
+                    subtitle = "बिल व पेमेंट",
+                    accent = semantic.profit,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Spacer(Modifier.height(18.dp))
+
+            // 3. Elevated Native Bottom-Sheet Style Action Surface
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                tonalElevation = 3.dp,
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 22.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    AnimatedVisibility(
+                        visible = errorMessage != null,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        Surface(
+                            color = semantic.kharchaContainer,
+                            border = BorderStroke(1.dp, semantic.kharcha.copy(alpha = 0.45f)),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("auth_error_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = semantic.kharcha,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = errorMessage.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = semantic.onKharchaContainer
+                                )
+                            }
+                        }
+                    }
+
+                    // Native High-Contrast Pill Google Sign-In Button
+                    val btnContainer = if (isDark) Color.White else semantic.heroStart
+                    val btnContent = if (isDark) Color(0xFF0D1526) else Color.White
 
                     Button(
                         onClick = {
@@ -247,10 +339,11 @@ fun AuthScreen(
                             )
                         },
                         enabled = !isLoading,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(50),
+                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = semantic.heroStart,
-                            contentColor = Color.White
+                            containerColor = btnContainer,
+                            contentColor = btnContent
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -260,10 +353,10 @@ fun AuthScreen(
                         if (isLoading) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(22.dp),
-                                color = Color.White,
+                                color = btnContent,
                                 strokeWidth = 2.5.dp
                             )
-                            Spacer(Modifier.width(10.dp))
+                            Spacer(Modifier.width(12.dp))
                             Text(
                                 text = strings.loggingIn,
                                 style = MaterialTheme.typography.titleMedium,
@@ -272,15 +365,15 @@ fun AuthScreen(
                         } else {
                             Surface(
                                 shape = CircleShape,
-                                color = Color.White,
-                                modifier = Modifier.size(28.dp)
+                                color = if (isDark) Color(0xFFEDF2FA) else Color.White,
+                                modifier = Modifier.size(30.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Text(
                                         text = "G",
                                         style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = semantic.heroStart
+                                        fontWeight = FontWeight.Black,
+                                        color = Color(0xFF1A73E8)
                                     )
                                 }
                             }
@@ -288,124 +381,170 @@ fun AuthScreen(
                             Text(
                                 text = strings.loginWithGoogle,
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
-                    Text(
-                        text = "3-Role Login: Owner apna Transport setup karein; Staff (Driver/Munim) aur Supplier apne Owner-approved Email ID se login karein.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        modifier = Modifier.fillMaxWidth()
+                    // Compact Native Feature Micro-Chips (1 crisp row)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                        FeatureMicroChip(
+                            icon = Icons.Filled.AutoAwesome,
+                            label = "AI पर्ची स्कैन",
+                            tint = semantic.amberAccent,
+                            modifier = Modifier.weight(1f)
+                        )
+                        FeatureMicroChip(
+                            icon = Icons.Filled.PictureAsPdf,
+                            label = "PDF लेजर",
+                            tint = semantic.profit,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    // Clean Single-Line Legal Footer (Zero awkward wrapping)
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "लॉगिन करने पर आप हमारी नीतियों से सहमत होते हैं",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "लॉगिन करने पर आप हमारी Terms & Conditions और Privacy Policy से सहमत होते हैं।",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
+                            TextButton(
+                                onClick = onOpenTerms,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.testTag("auth_terms_button")
                             ) {
-                                TextButton(
-                                    onClick = onOpenTerms,
-                                    modifier = Modifier.testTag("auth_terms_button")
-                                ) {
-                                    Text(
-                                        text = "Terms & Conditions",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
                                 Text(
-                                    text = "•",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = "Terms",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
                                 )
-                                TextButton(
-                                    onClick = onOpenPrivacy,
-                                    modifier = Modifier.testTag("auth_privacy_button")
-                                ) {
-                                    Text(
-                                        text = "Privacy Policy",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
+                            }
+                            Text(
+                                text = "•",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            TextButton(
+                                onClick = onOpenPrivacy,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.testTag("auth_privacy_button")
+                            ) {
+                                Text(
+                                    text = "Privacy Policy",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
                             }
                         }
                     }
-
-                    Spacer(Modifier.height(2.dp))
-
-                    FeatureHighlightRow(
-                        icon = Icons.Filled.Groups,
-                        tint = semantic.amberAccent,
-                        title = "Owner, Staff & Supplier Login",
-                        subtitle = "Staff aur Supplier dono ko Email ID se Approve, Reject ya Block kabhi bhi karein."
-                    )
-                    FeatureHighlightRow(
-                        icon = Icons.Filled.AccountBalanceWallet,
-                        tint = semantic.fastag,
-                        title = "Supplier Hisab: Approve, Edit & Reject",
-                        subtitle = "Supplier apna hisab daalein — Owner Approve, Reject ya Edit karein, aur Supplier ko live status dikhe."
-                    )
-                    FeatureHighlightRow(
-                        icon = Icons.Filled.PictureAsPdf,
-                        tint = semantic.profit,
-                        title = "Parchi Photo, Partners & Audit PDF",
-                        subtitle = "Bill/Parchi photo approval, Partner share hisab aur Owner Nikasi alag ledger mein."
-                    )
                 }
             }
+
+            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.navigationBarsPadding())
         }
     }
 }
 
 @Composable
-private fun FeatureHighlightRow(
+private fun RoleMiniTile(
     icon: ImageVector,
-    tint: Color,
     title: String,
-    subtitle: String
+    subtitle: String,
+    accent: Color,
+    modifier: Modifier = Modifier
 ) {
-    Row(verticalAlignment = Alignment.Top) {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(tint.copy(alpha = 0.14f)),
-            contentAlignment = Alignment.Center
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        tonalElevation = 1.dp,
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = title,
-                tint = tint,
-                modifier = Modifier.size(22.dp)
-            )
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accent.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = accent,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
             )
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun FeatureMicroChip(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

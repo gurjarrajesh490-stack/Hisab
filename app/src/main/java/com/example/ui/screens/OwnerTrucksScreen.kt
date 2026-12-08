@@ -48,6 +48,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -100,17 +102,32 @@ fun OwnerTrucksScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Hero Fleet Banner
+        // 1. Hero Fleet Banner (Modern Native FinTech Balance Card)
         item {
             Card(
-                shape = RoundedCornerShape(22.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+                shape = RoundedCornerShape(26.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(Brush.linearGradient(listOf(semantic.heroStart, semantic.heroEnd)))
+                        .drawBehind {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        semantic.amberAccent.copy(alpha = 0.22f),
+                                        Color.Transparent
+                                    ),
+                                    center = Offset(size.width * 0.92f, size.height * 0.12f),
+                                    radius = size.width * 0.55f
+                                ),
+                                radius = size.width * 0.55f,
+                                center = Offset(size.width * 0.92f, size.height * 0.12f)
+                            )
+                        }
                         .padding(18.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -233,7 +250,7 @@ fun OwnerTrucksScreen(
             }
         }
 
-        // 3. Quick Actions Bar
+        // 3. Quick Actions Bar (Tactile Native Pill Buttons)
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -241,11 +258,12 @@ fun OwnerTrucksScreen(
             ) {
                 Button(
                     onClick = { onTapAddBhada(activeTruck?.id) },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(50),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = semantic.profit, contentColor = Color.White),
                     modifier = Modifier
                         .weight(1f)
-                        .height(50.dp)
+                        .height(52.dp)
                         .testTag("owner_add_bhada_button")
                 ) {
                     Icon(Icons.Filled.CurrencyRupee, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -254,10 +272,11 @@ fun OwnerTrucksScreen(
                 }
                 OutlinedButton(
                     onClick = onTapAddTruck,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier
                         .weight(1f)
-                        .height(50.dp)
+                        .height(52.dp)
                         .testTag("owner_add_truck_button")
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -350,11 +369,12 @@ private fun HeroKpiTile(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = Color.White.copy(alpha = 0.11f),
+        shape = RoundedCornerShape(16.dp),
+        color = Color.White.copy(alpha = 0.10f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
         modifier = modifier
     ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
