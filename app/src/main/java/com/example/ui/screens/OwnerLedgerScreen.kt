@@ -324,7 +324,7 @@ fun OwnerLedgerScreen(
                             },
                             onViewMeterPhoto = {
                                 if (e.meterPhotoBase64.isNotBlank()) {
-                                    onViewParchiPhoto("${e.truckNumber} • डीजल मीटर लाइव फोटो", e.meterPhotoBase64)
+                                    onViewParchiPhoto("${e.truckNumber} • डीजल पंप ⛽ मीटर फोटो (Time + GPS)", e.meterPhotoBase64)
                                 }
                             },
                             onApprove = { onApproveExpense(e) },
@@ -570,7 +570,7 @@ private fun LedgerExpenseCard(
                                 horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Icon(Icons.Filled.Verified, contentDescription = null, tint = semantic.profit, modifier = Modifier.size(12.dp))
-                                Text("LIVE CAMERA", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = semantic.onProfitContainer)
+                                Text("LIVE • GPS+TIME", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = semantic.onProfitContainer)
                             }
                         }
                     }
@@ -612,7 +612,7 @@ private fun LedgerExpenseCard(
                         ) {
                             Icon(Icons.Filled.PhotoCamera, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("मीटर फोटो", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            Text("पंप ⛽ मीटर फोटो", style = MaterialTheme.typography.labelSmall, maxLines = 1)
                         }
                     }
                     if (expense.parchiPhotoBase64.isNotBlank()) {

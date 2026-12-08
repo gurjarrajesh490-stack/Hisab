@@ -160,7 +160,7 @@ fun OwnerApprovalsScreen(
                     },
                     onViewMeterPhoto = {
                         if (exp.meterPhotoBase64.isNotBlank()) {
-                            onViewParchiPhoto("${exp.truckNumber} • डीजल मीटर लाइव फोटो", exp.meterPhotoBase64)
+                            onViewParchiPhoto("${exp.truckNumber} • डीजल पंप ⛽ मीटर फोटो (Time + GPS)", exp.meterPhotoBase64)
                         }
                     }
                 )
@@ -363,7 +363,7 @@ private fun PendingExpenseCard(
                                 horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Icon(Icons.Filled.Verified, contentDescription = null, tint = semantic.profit, modifier = Modifier.size(13.dp))
-                                Text("LIVE CAMERA", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = semantic.onProfitContainer)
+                                Text("LIVE • GPS+TIME", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = semantic.onProfitContainer)
                             }
                         }
                     }
@@ -390,7 +390,7 @@ private fun PendingExpenseCard(
                         ) {
                             Icon(Icons.Filled.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(5.dp))
-                            Text("मीटर फोटो देखें", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            Text("पंप ⛽ मीटर फोटो", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                         }
                     }
                     if (expense.parchiPhotoBase64.isNotBlank()) {

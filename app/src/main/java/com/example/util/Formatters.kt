@@ -186,8 +186,26 @@ object ParchiPhotoHelper {
     private const val MAX_DIMENSION_PX = 720
 
     suspend fun compressUriToBase64(context: Context, uri: Uri): Result<String> =
+        compressInternal(context, uri, titleTag = null, truckNumber = null, stamp = null)
+
+    suspend fun compressUriWithLiveStampToBase64(
+        context: Context,
+        uri: Uri,
+        titleTag: String,
+        truckNumber: String,
+        stamp: LivePhotoStampData
+    ): Result<String> = compressInternal(context, uri, titleTag, truckNumber, stamp)
+
+    private suspend fun compressInternal(
+        context: Context,
+        uri: Uri,
+        titleTag: String?,
+        truckNumber: String?,
+        stamp: LivePhotoStampData?
+    ): Result<String> =
         withContext(Dispatchers.IO) {
             try {
+                val targetMaxDim = if (stamp != null) 880 else MAX_DIMENSION_PX
                 val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 context.contentResolver.openInputStream(uri)?.use { stream ->
                     BitmapFactory.decodeStream(stream, null, boundsOpts)
@@ -195,7 +213,7 @@ object ParchiPhotoHelper {
 
                 var sampleSize = 1
                 val maxSide = max(boundsOpts.outWidth, boundsOpts.outHeight)
-                while (maxSide / sampleSize > MAX_DIMENSION_PX * 2) {
+                while (maxSide / sampleSize > targetMaxDim * 2) {
                     sampleSize *= 2
                 }
 
@@ -204,14 +222,28 @@ object ParchiPhotoHelper {
                     BitmapFactory.decodeStream(stream, null, decodeOpts)
                 } ?: return@withContext Result.failure(IllegalStateException("Photo read nahi ho payi"))
 
-                val scaled = scaleDownIfNeeded(decoded, MAX_DIMENSION_PX)
-                if (scaled !== decoded) decoded.recycle()
+                val oriented = LivePhotoStampHelper.applyExifOrientation(context, uri, decoded)
+                val scaled = scaleDownIfNeeded(oriented, targetMaxDim)
+                if (scaled !== oriented) oriented.recycle()
 
-                val qualities = listOf(68, 52, 40, 28, 20)
+                val finalBitmap = if (stamp != null) {
+                    val stamped = LivePhotoStampHelper.drawLiveProofWatermark(
+                        source = scaled,
+                        titleTag = titleTag.orEmpty(),
+                        truckNumber = truckNumber.orEmpty(),
+                        stamp = stamp
+                    )
+                    scaled.recycle()
+                    stamped
+                } else {
+                    scaled
+                }
+
+                val qualities = listOf(72, 58, 46, 36, 26, 20)
                 var encoded = ""
                 for (q in qualities) {
                     val out = ByteArrayOutputStream()
-                    scaled.compress(Bitmap.CompressFormat.JPEG, q, out)
+                    finalBitmap.compress(Bitmap.CompressFormat.JPEG, q, out)
                     val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
                     if (b64.length <= MAX_BASE64_CHARS) {
                         encoded = b64
@@ -219,16 +251,16 @@ object ParchiPhotoHelper {
                     }
                 }
                 if (encoded.isBlank()) {
-                    val tiny = scaleDownIfNeeded(scaled, 420)
+                    val tiny = scaleDownIfNeeded(finalBitmap, 520)
                     val out = ByteArrayOutputStream()
-                    tiny.compress(Bitmap.CompressFormat.JPEG, 25, out)
+                    tiny.compress(Bitmap.CompressFormat.JPEG, 28, out)
                     encoded = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-                    if (tiny !== scaled) tiny.recycle()
+                    if (tiny !== finalBitmap) tiny.recycle()
                 }
-                scaled.recycle()
+                finalBitmap.recycle()
 
                 if (encoded.length > MAX_BASE64_CHARS) {
-                    Result.failure(IllegalStateException("Parchi photo bahut badi hai, chhoti photo select karein"))
+                    Result.failure(IllegalStateException("Photo bahut badi hai, dobara koshish karein"))
                 } else {
                     Result.success(encoded)
                 }

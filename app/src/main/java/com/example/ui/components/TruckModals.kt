@@ -36,9 +36,10 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.LocalGasStation
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -95,6 +96,8 @@ import com.example.ui.theme.LocalTruckSemanticColors
 import com.example.util.DateUtils
 import com.example.util.ExpenseCodeHelper
 import com.example.util.InrFormatter
+import com.example.util.LivePhotoStampData
+import com.example.util.LivePhotoStampHelper
 import com.example.util.LocalAppLanguage
 import com.example.util.LocalAppStrings
 import com.example.util.ParchiPhotoHelper
@@ -220,9 +223,10 @@ fun QuickExpenseEntryDialog(
     var note by remember { mutableStateOf(resubmitExpense?.note?.ifBlank { initialNote } ?: initialNote) }
     var parchiBase64 by remember { mutableStateOf(resubmitExpense?.parchiPhotoBase64.orEmpty()) }
     var meterPhotoBase64 by remember { mutableStateOf(resubmitExpense?.meterPhotoBase64.orEmpty()) }
-    var odometerKmText by remember { mutableStateOf(resubmitExpense?.odometerKm?.let { formatCleanDecimal(it) }.orEmpty()) }
     var dieselLitersText by remember { mutableStateOf(resubmitExpense?.dieselLiters?.let { formatCleanDecimal(it) }.orEmpty()) }
     var liveCameraCapture by remember { mutableStateOf(resubmitExpense?.liveCameraCapture ?: false) }
+    var lastMeterStamp by remember { mutableStateOf<LivePhotoStampData?>(null) }
+    var lastBillStamp by remember { mutableStateOf<LivePhotoStampData?>(null) }
     var photoBusy by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
 
@@ -233,7 +237,7 @@ fun QuickExpenseEntryDialog(
     val meterPreviewBitmap = remember(meterPhotoBase64) { ParchiPhotoHelper.decodeBase64ToImageBitmap(meterPhotoBase64) }
     val isDiesel = remember(expenseName) { isDieselExpenseName(expenseName) }
 
-    // Live Camera Capture launcher (Driver Meter & Expense Proof)
+    // Live Camera Capture launcher — stamps real Date, Time & GPS Location onto photo
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { captured ->
@@ -242,12 +246,27 @@ fun QuickExpenseEntryDialog(
             photoBusy = true
             errorText = null
             scope.launch {
-                ParchiPhotoHelper.compressUriToBase64(context, capturedUri).fold(
+                val stamp = LivePhotoStampHelper.captureStampData(context)
+                val titleTag = if (pendingCameraTarget == "METER") {
+                    "DIESEL PUMP METER"
+                } else {
+                    expenseName.ifBlank { "EXPENSE PROOF" }.uppercase()
+                }
+                val truckNum = selectedTruck?.truckNumber.orEmpty()
+                ParchiPhotoHelper.compressUriWithLiveStampToBase64(
+                    context = context,
+                    uri = capturedUri,
+                    titleTag = titleTag,
+                    truckNumber = truckNum,
+                    stamp = stamp
+                ).fold(
                     onSuccess = { b64 ->
                         if (pendingCameraTarget == "METER") {
                             meterPhotoBase64 = b64
+                            lastMeterStamp = stamp
                         } else {
                             parchiBase64 = b64
+                            lastBillStamp = stamp
                         }
                         liveCameraCapture = true
                     },
@@ -258,11 +277,13 @@ fun QuickExpenseEntryDialog(
         }
     }
 
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            val uri = createTempExpensePhotoUri(context, if (pendingCameraTarget == "METER") "meter" else "expense")
+    val cameraAndLocationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val cameraGranted = results[Manifest.permission.CAMERA] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        if (cameraGranted) {
+            val uri = createTempExpensePhotoUri(context, if (pendingCameraTarget == "METER") "pump_meter" else "expense")
             pendingCameraUri = uri
             cameraLauncher.launch(uri)
         } else {
@@ -273,13 +294,23 @@ fun QuickExpenseEntryDialog(
     fun launchLiveCamera(target: String) {
         pendingCameraTarget = target
         errorText = null
-        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            val uri = createTempExpensePhotoUri(context, if (target == "METER") "meter" else "expense")
+        val cameraGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        val locationGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+        if (cameraGranted && locationGranted) {
+            val uri = createTempExpensePhotoUri(context, if (target == "METER") "pump_meter" else "expense")
             pendingCameraUri = uri
             cameraLauncher.launch(uri)
         } else {
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            val toRequest = buildList {
+                if (!cameraGranted) add(Manifest.permission.CAMERA)
+                if (!locationGranted) {
+                    add(Manifest.permission.ACCESS_FINE_LOCATION)
+                    add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                }
+            }.toTypedArray()
+            cameraAndLocationPermissionLauncher.launch(toRequest)
         }
     }
 
@@ -551,44 +582,33 @@ fun QuickExpenseEntryDialog(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Speed,
+                                    imageVector = Icons.Filled.LocalGasStation,
                                     contentDescription = null,
                                     tint = semantic.onAmberContainer,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = "डीजल मीटर (Odometer) लाइव फोटो",
+                                    text = "डीजल पंप ⛽ मीटर लाइव फोटो",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = semantic.onAmberContainer
                                 )
                             }
                             Text(
-                                text = "डीजल डलवाते समय गाड़ी के मीटर की लाइव फोटो कैमरा से खींचें।",
+                                text = "डीजल पंप मशीन के मीटर की लाइव फोटो खींचें — Date, Time और GPS Location फोटो पर अपने-आप छप जाएगी।",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = semantic.onAmberContainer.copy(alpha = 0.85f)
+                                color = semantic.onAmberContainer.copy(alpha = 0.88f)
                             )
 
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(
-                                    value = odometerKmText,
-                                    onValueChange = { odometerKmText = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                                    label = { Text("मीटर (KM)") },
-                                    placeholder = { Text("e.g. 142580") },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    modifier = Modifier.weight(1.1f).testTag("diesel_odometer_km_input")
-                                )
-                                OutlinedTextField(
-                                    value = dieselLitersText,
-                                    onValueChange = { dieselLitersText = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                                    label = { Text("लीटर (L)") },
-                                    placeholder = { Text("e.g. 250") },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    modifier = Modifier.weight(0.9f).testTag("diesel_liters_input")
-                                )
-                            }
+                            OutlinedTextField(
+                                value = dieselLitersText,
+                                onValueChange = { dieselLitersText = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                                label = { Text("डीजल (लीटर — Optional)") },
+                                placeholder = { Text("e.g. 250") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.fillMaxWidth().testTag("diesel_liters_input")
+                            )
 
                             Button(
                                 onClick = { launchLiveCamera("METER") },
@@ -608,9 +628,9 @@ fun QuickExpenseEntryDialog(
                                 Spacer(Modifier.width(8.dp))
                                 Text(
                                     text = when {
-                                        photoBusy && pendingCameraTarget == "METER" -> "मीटर फोटो सेव हो रही है..."
-                                        meterPhotoBase64.isNotBlank() -> "मीटर फोटो दोबारा खींचें (Live)"
-                                        else -> "कैमरा से मीटर लाइव फोटो खींचें"
+                                        photoBusy && pendingCameraTarget == "METER" -> "GPS + Time स्टैम्प लग रहा है..."
+                                        meterPhotoBase64.isNotBlank() -> "पंप ⛽ मीटर फोटो दोबारा खींचें"
+                                        else -> "पंप ⛽ मीटर लाइव फोटो खींचें"
                                     },
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1
@@ -618,38 +638,60 @@ fun QuickExpenseEntryDialog(
                             }
 
                             if (meterPreviewBitmap != null) {
-                                Box(modifier = Modifier.fillMaxWidth()) {
-                                    Image(
-                                        bitmap = meterPreviewBitmap,
-                                        contentDescription = "Diesel Meter Live Photo Preview",
-                                        contentScale = ContentScale.Crop,
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(130.dp)
                                             .clip(RoundedCornerShape(12.dp))
-                                    )
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = semantic.profit,
-                                        modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                                            .background(Color(0xFF0B1324))
                                     ) {
+                                        Image(
+                                            bitmap = meterPreviewBitmap,
+                                            contentDescription = "Diesel Pump Meter Live Photo Preview",
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(175.dp)
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = semantic.profit,
+                                            modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(Icons.Filled.Verified, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                                Text("LIVE PUMP • GPS+TIME", style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                meterPhotoBase64 = ""
+                                                lastMeterStamp = null
+                                            },
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(6.dp)
+                                                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
+                                        ) {
+                                            Icon(Icons.Filled.Delete, contentDescription = "Remove Pump Meter Photo", tint = Color.White)
+                                        }
+                                    }
+                                    lastMeterStamp?.let { st ->
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            Icon(Icons.Filled.Verified, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
-                                            Text("LIVE METER", style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.Bold)
+                                            Icon(Icons.Filled.LocationOn, contentDescription = null, tint = semantic.profit, modifier = Modifier.size(14.dp))
+                                            Text(
+                                                text = "${st.dateTimeText} • ${st.locationLine}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = semantic.onAmberContainer
+                                            )
                                         }
-                                    }
-                                    IconButton(
-                                        onClick = { meterPhotoBase64 = "" },
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(6.dp)
-                                            .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
-                                    ) {
-                                        Icon(Icons.Filled.Delete, contentDescription = "Remove Meter Photo", tint = Color.White)
                                     }
                                 }
                             }
@@ -669,9 +711,14 @@ fun QuickExpenseEntryDialog(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = if (isDiesel) "डीजल बिल / पर्ची फोटो (Live Camera)" else "खर्चा / बिल लाइव फोटो (Live Camera)",
+                            text = if (isDiesel) "डीजल बिल / पर्ची फोटो (Time + GPS)" else "खर्चा लाइव फोटो (Date • Time • Location)",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "लाइव कैमरा से खींची फोटो पर Date, Time और GPS Location अपने-आप छप जाएगी।",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -690,7 +737,7 @@ fun QuickExpenseEntryDialog(
                                 Icon(Icons.Filled.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = if (photoBusy && pendingCameraTarget == "BILL") "Saving..." else "लाइव कैमरा फोटो",
+                                    text = if (photoBusy && pendingCameraTarget == "BILL") "GPS+Time..." else "लाइव कैमरा फोटो",
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1
                                 )
@@ -716,43 +763,63 @@ fun QuickExpenseEntryDialog(
                         }
 
                         if (previewBitmap != null) {
-                            Box(modifier = Modifier.fillMaxWidth()) {
-                                Image(
-                                    bitmap = previewBitmap,
-                                    contentDescription = "Selected Parchi photo preview",
-                                    contentScale = ContentScale.Crop,
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(130.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                )
-                                if (liveCameraCapture) {
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = semantic.profit,
-                                        modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        .background(Color(0xFF0B1324))
+                                ) {
+                                    Image(
+                                        bitmap = previewBitmap,
+                                        contentDescription = "Selected Expense photo preview",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(175.dp)
+                                    )
+                                    if (liveCameraCapture) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = semantic.profit,
+                                            modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
                                         ) {
-                                            Icon(Icons.Filled.Verified, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
-                                            Text("LIVE CAMERA", style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.Bold)
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(Icons.Filled.Verified, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                                Text("LIVE • GPS+TIME", style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.Bold)
+                                            }
                                         }
                                     }
+                                    IconButton(
+                                        onClick = {
+                                            parchiBase64 = ""
+                                            lastBillStamp = null
+                                            if (meterPhotoBase64.isBlank()) liveCameraCapture = false
+                                        },
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(6.dp)
+                                            .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
+                                    ) {
+                                        Icon(Icons.Filled.Delete, contentDescription = "Remove Photo", tint = Color.White)
+                                    }
                                 }
-                                IconButton(
-                                    onClick = {
-                                        parchiBase64 = ""
-                                        if (meterPhotoBase64.isBlank()) liveCameraCapture = false
-                                    },
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(6.dp)
-                                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
-                                ) {
-                                    Icon(Icons.Filled.Delete, contentDescription = "Remove Photo", tint = Color.White)
+                                lastBillStamp?.let { st ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(Icons.Filled.LocationOn, contentDescription = null, tint = semantic.profit, modifier = Modifier.size(14.dp))
+                                        Text(
+                                            text = "${st.dateTimeText} • ${st.locationLine}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -773,7 +840,7 @@ fun QuickExpenseEntryDialog(
                 onClick = {
                     val truck = selectedTruck
                     val amount = amountText.toDoubleOrNull() ?: 0.0
-                    val odoKm = if (isDiesel) odometerKmText.toDoubleOrNull() ?: 0.0 else 0.0
+                    val odoKm = resubmitExpense?.odometerKm ?: 0.0
                     val liters = if (isDiesel) dieselLitersText.toDoubleOrNull() ?: 0.0 else 0.0
                     val meterPhoto = if (isDiesel) meterPhotoBase64 else ""
                     when {
