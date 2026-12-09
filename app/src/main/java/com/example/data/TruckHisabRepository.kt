@@ -1355,6 +1355,57 @@ class TruckHisabRepository(
         }
     }
 
+    suspend fun renamePartyRecords(
+        ownerId: String,
+        newPartyName: String,
+        bhadaIds: List<String>,
+        supplierEntryIds: List<String>,
+        linkedSupplierId: String = ""
+    ): Result<Int> {
+        val path = "fleets/$ownerId/rename_party"
+        return try {
+            val uid = requireUserId()
+            require(uid == ownerId) { "Only Owner can rename a party" }
+            val cleanName = newPartyName.trim().take(60)
+            require(cleanName.isNotBlank()) { "कृपया सही पार्टी का नाम लिखें" }
+
+            val fleetRef = db.collection("fleets").document(ownerId)
+            val ops = mutableListOf<Pair<DocumentReference, Map<String, Any>>>()
+
+            if (linkedSupplierId.isNotBlank()) {
+                ops += db.collection("supplier_access").document(linkedSupplierId) to mapOf(
+                    "supplierName" to cleanName,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            }
+            bhadaIds.distinct().forEach { id ->
+                ops += fleetRef.collection("bhada_entries").document(id) to mapOf(
+                    "partyName" to cleanName,
+                    "supplierName" to cleanName,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            }
+            supplierEntryIds.distinct().forEach { id ->
+                ops += fleetRef.collection("supplier_entries").document(id) to mapOf(
+                    "supplierName" to cleanName,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            }
+
+            ops.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { (ref, fields) -> batch.update(ref, fields) }
+                batch.commit().await()
+            }
+            Result.success(ops.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     // --- CASH HANDOVER TO OWNER (APPROVE / REJECT / RESUBMIT) ---
 
     suspend fun submitCashHandover(

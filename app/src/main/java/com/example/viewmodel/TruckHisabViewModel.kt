@@ -1214,6 +1214,39 @@ class TruckHisabViewModel(
         }
     }
 
+    fun renamePartyRecords(
+        oldPartyName: String,
+        newPartyName: String,
+        bhadaIds: List<String>,
+        supplierEntryIds: List<String>,
+        linkedSupplierId: String = ""
+    ) {
+        val ws = _workspace.value ?: return
+        val cleanNew = newPartyName.trim().take(60)
+        if (cleanNew.isBlank() || cleanNew == oldPartyName.trim()) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repository.renamePartyRecords(
+                    ownerId = ws.ownerId,
+                    newPartyName = cleanNew,
+                    bhadaIds = bhadaIds,
+                    supplierEntryIds = supplierEntryIds,
+                    linkedSupplierId = linkedSupplierId
+                ).fold(
+                    onSuccess = { updatedCount ->
+                        _message.value = "पार्टी का नाम '$cleanNew' अपडेट हो गया ($updatedCount रिकॉर्ड)!"
+                    },
+                    onFailure = { err ->
+                        _message.value = err.localizedMessage ?: "पार्टी का नाम अपडेट नहीं हो सका"
+                    }
+                )
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
     // --- CASH HANDOVER TO OWNER ---
 
     fun submitCashHandover(

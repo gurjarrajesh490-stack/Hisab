@@ -109,6 +109,7 @@ fun OwnerManageScreen(
     onEditSupplierEntry: (SupplierEntry) -> Unit = {},
     onDeleteSupplierEntry: (String) -> Unit = {},
     onDeletePartyAllRecords: (partyName: String, bhadaIds: List<String>, supplierEntryIds: List<String>) -> Unit = { _, _, _ -> },
+    onRenamePartyRecords: (oldName: String, newName: String, bhadaIds: List<String>, supplierEntryIds: List<String>, linkedSupplierId: String) -> Unit = { _, _, _, _, _ -> },
     onTapAddPartner: () -> Unit,
     onDeletePartner: (String) -> Unit,
     onTapAddOwnerNikasi: () -> Unit,
@@ -266,6 +267,16 @@ fun OwnerManageScreen(
                                     selectedParty.supplierEmail
                                 )
                             },
+                            onRenameParty = { newName ->
+                                onRenamePartyRecords(
+                                    selectedParty.displayName,
+                                    newName,
+                                    selectedParty.bhadaEntries.map { it.id },
+                                    selectedParty.supplierEntries.map { it.id },
+                                    selectedParty.linkedSupplier?.id.orEmpty()
+                                )
+                                selectedPartyKey = newName.trim().lowercase(java.util.Locale.US).replace(Regex("\\s+"), " ")
+                            },
                             onEditBhada = onEditBhada,
                             onDeleteBhada = onDeleteBhada,
                             onEditSupplierEntry = onEditSupplierEntry,
@@ -296,12 +307,17 @@ fun OwnerManageScreen(
                         Button(
                             onClick = onTapAddSupplier,
                             shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = semantic.profit, contentColor = Color.White),
-                            modifier = Modifier.fillMaxWidth().height(52.dp).testTag("manage_add_supplier_button")
+                            modifier = Modifier.fillMaxWidth().testTag("manage_add_supplier_button")
                         ) {
                             Icon(Icons.Filled.Storefront, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
-                            Text("+ Add Party / Supplier (Route & Rate)", fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "+ Add Party / Supplier (Route & Rate)",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2
+                            )
                         }
                     }
 
@@ -339,6 +355,15 @@ fun OwnerManageScreen(
                                         party.linkedSupplier?.id.orEmpty(),
                                         party.supplierEmail
                                     )
+                                },
+                                onRenameParty = { newName ->
+                                    onRenamePartyRecords(
+                                        party.displayName,
+                                        newName,
+                                        party.bhadaEntries.map { it.id },
+                                        party.supplierEntries.map { it.id },
+                                        party.linkedSupplier?.id.orEmpty()
+                                    )
                                 }
                             )
                         }
@@ -351,12 +376,17 @@ fun OwnerManageScreen(
                     Button(
                         onClick = onTapAddPartner,
                         shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = semantic.heroStart, contentColor = Color.White),
-                        modifier = Modifier.fillMaxWidth().height(52.dp).testTag("manage_add_partner_button")
+                        modifier = Modifier.fillMaxWidth().testTag("manage_add_partner_button")
                     ) {
                         Icon(Icons.Filled.Groups, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("+ Add Partner (Truck / Overall Fleet)", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "+ Add Partner (Truck / Overall Fleet)",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2
+                        )
                     }
                 }
 

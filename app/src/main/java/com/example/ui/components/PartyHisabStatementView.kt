@@ -5,7 +5,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -90,12 +89,12 @@ private val PhonePeBlue = Color(0xFF1D4ED8)
 private val BankIndigo = Color(0xFF4338CA)
 private val DangerRed = Color(0xFFDC2626)
 
-private val ColDateW = 80.dp
-private val ColMatW = 104.dp
-private val ColWtRateW = 102.dp
-private val ColAmtW = 82.dp
-private val ColPayW = 176.dp
-private val ColActionW = 86.dp
+// Proportional full-width column weights so the ENTIRE statement fits on mobile width with ZERO horizontal scroll!
+private const val ColDateWeight = 0.15f
+private const val ColMatWeight = 0.26f
+private const val ColAmtWeight = 0.16f
+private const val ColPayWeight = 0.30f
+private const val ColActionWeight = 0.13f
 
 data class PartyDirectoryItem(
     val key: String,
@@ -217,10 +216,13 @@ fun buildPartyDirectory(
 fun PartyDirectoryRowCard(
     party: PartyDirectoryItem,
     onOpenKhata: () -> Unit,
-    onSharePdf: () -> Unit
+    onSharePdf: () -> Unit,
+    onRenameParty: (newName: String) -> Unit = {}
 ) {
     val semantic = LocalTruckSemanticColors.current
     val isAdvance = party.balanceDue < -0.5
+    val isPlaceholderName = party.displayName.equals("Old Hisab Party", ignoreCase = true)
+    var showRenameDialog by remember { mutableStateOf(false) }
 
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -247,26 +249,58 @@ fun PartyDirectoryRowCard(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = NavyHeader.copy(alpha = 0.12f),
+                        color = MaterialTheme.colorScheme.primaryContainer,
                         modifier = Modifier.size(42.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Filled.Storefront,
                                 contentDescription = null,
-                                tint = NavyHeader,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = party.displayName,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = party.displayName,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (isPlaceholderName) semantic.amberContainer else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                modifier = Modifier
+                                    .clickable { showRenameDialog = true }
+                                    .testTag("rename_party_btn_${party.displayName}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Edit,
+                                        contentDescription = "पार्टी का नाम बदलें",
+                                        tint = if (isPlaceholderName) semantic.onAmberContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = if (isPlaceholderName) "नाम बदलें" else "नाम",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isPlaceholderName) semantic.onAmberContainer else MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+                        }
                         val sub = buildString {
                             append("${party.tripCount} ट्रिप")
                             val payCount = party.supplierEntries.count {
@@ -290,7 +324,7 @@ fun PartyDirectoryRowCard(
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                     contentDescription = "खाता देखें",
-                    tint = NavyHeader
+                    tint = MaterialTheme.colorScheme.primary
                 )
             }
 
@@ -363,6 +397,17 @@ fun PartyDirectoryRowCard(
             }
         }
     }
+
+    if (showRenameDialog) {
+        RenamePartyDialog(
+            currentName = party.displayName,
+            onDismiss = { showRenameDialog = false },
+            onConfirmRename = { newName ->
+                onRenameParty(newName)
+                showRenameDialog = false
+            }
+        )
+    }
 }
 
 private sealed interface StatementActionTarget {
@@ -393,6 +438,7 @@ fun PartyKhataStatementDetail(
     firmName: String,
     onBack: () -> Unit,
     onSharePdf: () -> Unit,
+    onRenameParty: (newName: String) -> Unit = {},
     onEditBhada: (BhadaEntry) -> Unit,
     onDeleteBhada: (String) -> Unit,
     onEditSupplierEntry: (SupplierEntry) -> Unit,
@@ -404,7 +450,9 @@ fun PartyKhataStatementDetail(
     val semantic = LocalTruckSemanticColors.current
     var pendingDeleteBhada by remember { mutableStateOf<BhadaEntry?>(null) }
     var pendingDeleteSupplierEntry by remember { mutableStateOf<SupplierEntry?>(null) }
+    var activePaymentAction by remember { mutableStateOf<SupplierEntry?>(null) }
     var showBulkDeleteConfirm by remember { mutableStateOf(false) }
+    var showRenameDialog by remember { mutableStateOf(false) }
 
     // Build chronological statement rows preserving EVERY individual payment line (just like the screenshot)
     val statementRows = remember(party.bhadaEntries, party.supplierEntries) {
@@ -453,8 +501,12 @@ fun PartyKhataStatementDetail(
                 }
             } else {
                 dateTrips.forEachIndexed { idx, (_, _, target) ->
-                    // Show all payments for this date on the first trip row so totals never double-count
-                    val paysForRow = if (idx == 0) datePays else emptyList()
+                    // Distribute same-date payments across rows cleanly without ever double-counting
+                    val paysForRow = when {
+                        dateTrips.size == 1 -> datePays
+                        idx < dateTrips.lastIndex -> listOfNotNull(datePays.getOrNull(idx))
+                        else -> if (datePays.size > idx) datePays.subList(idx, datePays.size) else emptyList()
+                    }
                     when (target) {
                         is StatementActionTarget.TripBhada -> {
                             val b = target.bhada
@@ -466,7 +518,7 @@ fun PartyKhataStatementDetail(
                                 .filter { it.isNotBlank() }
                                 .joinToString(" → ")
                             val wtRate = if (b.billingMode == BhadaBillingModes.PER_TON && b.weightTons > 0.0 && b.ratePerTon > 0.0) {
-                                "${fmtWt(b.weightTons)} × ${fmtRt(b.ratePerTon)}"
+                                "${fmtCompactWt(b.weightTons)}×${fmtRt(b.ratePerTon)}"
                             } else "—"
                             rows += PartyStatementDisplayRow(
                                 key = "bhada_${b.id}",
@@ -552,23 +604,44 @@ fun PartyKhataStatementDetail(
             }
         }
 
-        // Exact Statement Title Header ("खाता विवरण — राकेश")
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = "खाता विवरण — ${party.displayName}",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.ExtraBold,
-                color = NavyHeader
-            )
+        // Exact Statement Title Header ("खाता विवरण — राकेश") — High contrast in BOTH Light & Dark Mode + 1-Tap Rename!
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "खाता विवरण — ${party.displayName}",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(
+                    onClick = { showRenameDialog = true },
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .height(34.dp)
+                        .testTag("party_detail_rename_button")
+                ) {
+                    Icon(Icons.Filled.Edit, contentDescription = "पार्टी का नाम बदलें", modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("नाम बदलें", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                }
+            }
             Text(
                 text = "माल आपूर्ति एवं जमा राशि (PhonePe व Cash) का विवरण • $firmName",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            HorizontalDivider(thickness = 2.dp, color = NavyHeader, modifier = Modifier.padding(top = 4.dp))
+            HorizontalDivider(thickness = 2.dp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 2.dp))
         }
 
-        // Horizontally Scrollable Navy Statement Table with Edit & Delete as the LAST column
+        // Full Mobile-Width Navy Statement Table (ZERO horizontal scrolling — all 5 columns fit cleanly on screen!)
         if (statementRows.isEmpty()) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
@@ -593,194 +666,207 @@ fun PartyKhataStatementDetail(
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = "←→ स्वाइप करें • अंतिम कॉलम में Edit (✏️) व Delete (🗑️) विकल्प • जमा राशि पर टैप कर एडिट करें",
+                        text = "पूरा खाता एक स्क्रीन पर • किसी भी जमा राशि या ✏️/🗑️ पर टैप कर एडिट/डिलीट करें",
                         style = MaterialTheme.typography.labelSmall,
+                        fontSize = 10.sp,
                         color = NavyHeader,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(NavyHeader.copy(alpha = 0.07f))
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .background(NavyHeader.copy(alpha = 0.08f))
+                            .padding(horizontal = 8.dp, vertical = 5.dp)
                     )
 
-                    Column(
+                    // Navy Table Header Row (Fits 100% mobile width!)
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
+                            .background(NavyHeader)
+                            .padding(horizontal = 4.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Navy Table Header Row
+                        StatementHeaderCell("दिनांक", Modifier.weight(ColDateWeight))
+                        StatementHeaderCell("माल व भाव", Modifier.weight(ColMatWeight))
+                        StatementHeaderCell("राशि ₹", Modifier.weight(ColAmtWeight), TextAlign.End)
+                        StatementHeaderCell("जमा विवरण", Modifier.weight(ColPayWeight))
+                        StatementHeaderCell("एडिट", Modifier.weight(ColActionWeight), TextAlign.Center)
+                    }
+
+                    // Data Rows
+                    statementRows.forEachIndexed { idx, row ->
+                        val rowBg = if (idx % 2 == 1) Color(0xFFF8FAFC) else Color.White
                         Row(
                             modifier = Modifier
-                                .background(NavyHeader)
-                                .padding(vertical = 9.dp),
+                                .fillMaxWidth()
+                                .background(rowBg)
+                                .border(0.5.dp, GridLine)
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            StatementHeaderCell("दिनांक", ColDateW)
-                            StatementHeaderCell("माल का विवरण", ColMatW)
-                            StatementHeaderCell("वजन × भाव", ColWtRateW)
-                            StatementHeaderCell("कुल राशि (₹)", ColAmtW, TextAlign.End)
-                            StatementHeaderCell("जमा विवरण (माध्यम एवं राशि)", ColPayW)
-                            StatementHeaderCell("एडिट / डिलीट", ColActionW, TextAlign.Center)
-                        }
-
-                        // Data Rows
-                        statementRows.forEachIndexed { idx, row ->
-                            val rowBg = if (idx % 2 == 1) Color(0xFFF8FAFC) else Color.White
-                            Row(
+                            // 1. Compact Date ("4-11-26" — single line, zero wrap!)
+                            Text(
+                                text = if (row.isFirstOfDate) fmtCompactDate(row.dateIso) else "",
+                                fontSize = 9.5.sp,
+                                lineHeight = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF0F172A),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Clip,
                                 modifier = Modifier
-                                    .background(rowBg)
-                                    .border(0.5.dp, GridLine)
-                                    .padding(vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                // 1. Date
-                                Text(
-                                    text = if (row.isFirstOfDate) fmtShortDate(row.dateIso) else "",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF0F172A),
-                                    modifier = Modifier.width(ColDateW).padding(horizontal = 6.dp)
-                                )
+                                    .weight(ColDateWeight)
+                                    .padding(horizontal = 2.dp)
+                            )
 
-                                // 2. Material (+ optional route sub-label)
-                                Column(modifier = Modifier.width(ColMatW).padding(horizontal = 6.dp)) {
+                            // 2. Material + Weight×Rate stacked cleanly
+                            Column(
+                                modifier = Modifier
+                                    .weight(ColMatWeight)
+                                    .padding(horizontal = 2.dp),
+                                verticalArrangement = Arrangement.spacedBy(1.dp)
+                            ) {
+                                Text(
+                                    text = row.materialLabel,
+                                    fontSize = 10.sp,
+                                    lineHeight = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (row.totalAmount <= 0.0) CashGreen else Color(0xFF0F172A),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (row.weightRateLabel != "—") {
                                     Text(
-                                        text = row.materialLabel,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (row.totalAmount <= 0.0) CashGreen else Color(0xFF0F172A),
-                                        maxLines = 2,
+                                        text = row.weightRateLabel,
+                                        fontSize = 9.sp,
+                                        lineHeight = 11.sp,
+                                        color = Color(0xFF475569),
+                                        maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    if (row.routeSubLabel.isNotBlank()) {
-                                        Text(
-                                            text = row.routeSubLabel,
-                                            fontSize = 9.5.sp,
-                                            color = Color(0xFF64748B),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
                                 }
+                                if (row.routeSubLabel.isNotBlank()) {
+                                    Text(
+                                        text = row.routeSubLabel,
+                                        fontSize = 8.5.sp,
+                                        lineHeight = 10.sp,
+                                        color = Color(0xFF64748B),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
 
-                                // 3. Weight x Rate
-                                Text(
-                                    text = row.weightRateLabel,
-                                    fontSize = 11.sp,
-                                    color = Color(0xFF1E293B),
-                                    modifier = Modifier.width(ColWtRateW).padding(horizontal = 6.dp)
-                                )
+                            // 3. Total Amount (₹)
+                            Text(
+                                text = if (row.totalAmount > 0.0) fmtIndian(row.totalAmount) else "—",
+                                fontSize = 10.sp,
+                                lineHeight = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF0F172A),
+                                textAlign = TextAlign.End,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier
+                                    .weight(ColAmtWeight)
+                                    .padding(horizontal = 2.dp)
+                            )
 
-                                // 4. Total Amount (₹)
-                                Text(
-                                    text = if (row.totalAmount > 0.0) fmtIndian(row.totalAmount) else "—",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF0F172A),
-                                    textAlign = TextAlign.End,
-                                    modifier = Modifier.width(ColAmtW).padding(horizontal = 6.dp)
-                                )
-
-                                // 5. जमा विवरण (माध्यम एवं राशि) — Individual clickable Cash (green) & PhonePe (blue) lines!
-                                Column(
-                                    modifier = Modifier.width(ColPayW).padding(horizontal = 6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    if (row.paymentsOnRow.isEmpty()) {
-                                        Text("—", fontSize = 11.5.sp, color = Color(0xFF94A3B8))
-                                    } else {
-                                        row.paymentsOnRow.forEachIndexed { pIdx, pay ->
-                                            if (pIdx > 0) {
-                                                HorizontalDivider(color = GridLine, thickness = 0.6.dp)
-                                            }
-                                            val cat = SupplierLedgerMatcher.classifyPaymentCategory("${pay.itemTitle} ${pay.note}")
-                                            val (label, col) = when (cat) {
-                                                "UPI" -> "PhonePe" to PhonePeBlue
-                                                "BANK" -> "Bank" to BankIndigo
-                                                else -> "Cash (नकद)" to CashGreen
-                                            }
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clickable { onEditSupplierEntry(pay) }
-                                                    .padding(vertical = 1.dp),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    text = label,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = col,
-                                                    maxLines = 1
-                                                )
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                                ) {
-                                                    Text(
-                                                        text = "₹ ${fmtIndian(pay.amount)}",
-                                                        fontSize = 11.5.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = Color(0xFF0F172A),
-                                                        maxLines = 1
-                                                    )
-                                                    Icon(
-                                                        imageVector = Icons.Filled.Delete,
-                                                        contentDescription = "जमा डिलीट करें",
-                                                        tint = DangerRed.copy(alpha = 0.72f),
-                                                        modifier = Modifier
-                                                            .size(15.dp)
-                                                            .clickable { pendingDeleteSupplierEntry = pay }
-                                                    )
-                                                }
-                                            }
+                            // 4. जमा विवरण — Stacked Cash (green) & PhonePe (blue) lines; tap to Edit/Delete!
+                            Column(
+                                modifier = Modifier
+                                    .weight(ColPayWeight)
+                                    .padding(horizontal = 3.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                if (row.paymentsOnRow.isEmpty()) {
+                                    Text("—", fontSize = 10.sp, color = Color(0xFF94A3B8))
+                                } else {
+                                    row.paymentsOnRow.forEachIndexed { pIdx, pay ->
+                                        if (pIdx > 0) {
+                                            HorizontalDivider(color = GridLine, thickness = 0.5.dp)
+                                        }
+                                        val cat = SupplierLedgerMatcher.classifyPaymentCategory("${pay.itemTitle} ${pay.note}")
+                                        val (shortLabel, col) = when (cat) {
+                                            "UPI" -> "PhonePe" to PhonePeBlue
+                                            "BANK" -> "Bank" to BankIndigo
+                                            else -> "Cash" to CashGreen
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { activePaymentAction = pay }
+                                                .padding(vertical = 1.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = shortLabel,
+                                                fontSize = 9.sp,
+                                                lineHeight = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = col,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                            Text(
+                                                text = "₹${fmtIndian(pay.amount)}",
+                                                fontSize = 9.5.sp,
+                                                lineHeight = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFF0F172A),
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
                                         }
                                     }
                                 }
+                            }
 
-                                // 6. LAST COLUMN: Edit (✏️) & Delete (🗑️)
-                                Row(
-                                    modifier = Modifier.width(ColActionW).padding(horizontal = 2.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    IconButton(
-                                        onClick = {
+                            // 5. LAST COLUMN: Compact stacked Edit (✏️) & Delete (🗑️) — ALWAYS visible!
+                            Column(
+                                modifier = Modifier
+                                    .weight(ColActionWeight)
+                                    .padding(horizontal = 1.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(width = 34.dp, height = 22.dp)
+                                        .clickable {
                                             when (val t = row.primaryTarget) {
                                                 is StatementActionTarget.TripBhada -> onEditBhada(t.bhada)
                                                 is StatementActionTarget.SupplierRecord -> onEditSupplierEntry(t.entry)
                                             }
-                                        },
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .testTag("party_row_edit_${row.key}")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Edit,
-                                            contentDescription = "एंट्री एडिट करें",
-                                            tint = PhonePeBlue,
-                                            modifier = Modifier.size(19.dp)
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = {
+                                        }
+                                        .testTag("party_row_edit_${row.key}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Edit,
+                                        contentDescription = "एंट्री एडिट करें",
+                                        tint = PhonePeBlue,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(width = 34.dp, height = 22.dp)
+                                        .clickable {
                                             when (val t = row.primaryTarget) {
                                                 is StatementActionTarget.TripBhada -> pendingDeleteBhada = t.bhada
                                                 is StatementActionTarget.SupplierRecord -> pendingDeleteSupplierEntry = t.entry
                                             }
-                                        },
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .testTag("party_row_delete_${row.key}")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Delete,
-                                            contentDescription = "एंट्री डिलीट करें",
-                                            tint = DangerRed,
-                                            modifier = Modifier.size(19.dp)
-                                        )
-                                    }
+                                        }
+                                        .testTag("party_row_delete_${row.key}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Delete,
+                                        contentDescription = "एंट्री डिलीट करें",
+                                        tint = DangerRed,
+                                        modifier = Modifier.size(16.dp)
+                                    )
                                 }
                             }
                         }
@@ -910,6 +996,54 @@ fun PartyKhataStatementDetail(
         )
     }
 
+    // Quick Edit / Delete Dialog when tapping any Cash / PhonePe payment line
+    activePaymentAction?.let { pay ->
+        val cat = SupplierLedgerMatcher.classifyPaymentCategory("${pay.itemTitle} ${pay.note}")
+        val modeLabel = when (cat) {
+            "UPI" -> "PhonePe / UPI"
+            "BANK" -> "Bank"
+            else -> "Cash (नकद)"
+        }
+        AlertDialog(
+            onDismissRequest = { activePaymentAction = null },
+            title = { Text("जमा एंट्री ($modeLabel)", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("${fmtShortDate(pay.dateIso)} • ${InrFormatter.format(pay.amount)}\n${pay.note.ifBlank { pay.itemTitle }}")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        activePaymentAction = null
+                        onEditSupplierEntry(pay)
+                    }
+                ) { Text("एडिट करें") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            activePaymentAction = null
+                            pendingDeleteSupplierEntry = pay
+                        }
+                    ) { Text("डिलीट करें", color = DangerRed, fontWeight = FontWeight.Bold) }
+                    TextButton(onClick = { activePaymentAction = null }) { Text("बंद करें") }
+                }
+            }
+        )
+    }
+
+    // Rename Party Dialog
+    if (showRenameDialog) {
+        RenamePartyDialog(
+            currentName = party.displayName,
+            onDismiss = { showRenameDialog = false },
+            onConfirmRename = { newName ->
+                onRenameParty(newName)
+                showRenameDialog = false
+            }
+        )
+    }
+
     // Bulk Clear Party Records Confirmation Dialog
     if (showBulkDeleteConfirm) {
         val totalCnt = party.bhadaEntries.size + party.supplierEntries.size
@@ -941,18 +1075,78 @@ fun PartyKhataStatementDetail(
 }
 
 @Composable
+private fun RenamePartyDialog(
+    currentName: String,
+    onDismiss: () -> Unit,
+    onConfirmRename: (String) -> Unit
+) {
+    var nameText by remember(currentName) {
+        mutableStateOf(if (currentName.equals("Old Hisab Party", ignoreCase = true)) "" else currentName)
+    }
+    var err by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("पार्टी का नाम बदलें", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "नया नाम डालें — इस पार्टी की सभी ट्रिप और जमा एंट्री पर नया नाम तुरंत अपडेट हो जाएगा।",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = nameText,
+                    onValueChange = {
+                        nameText = it
+                        err = null
+                    },
+                    label = { Text("पार्टी का सही नाम *") },
+                    placeholder = { Text("जैसे: राकेश / मुकेश") },
+                    isError = err != null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("rename_party_name_input")
+                )
+                if (err != null) {
+                    Text(err!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val clean = nameText.trim()
+                    if (clean.length < 2) {
+                        err = "कृपया सही नाम लिखें (कम से कम 2 अक्षर)"
+                    } else {
+                        onConfirmRename(clean)
+                    }
+                },
+                modifier = Modifier.testTag("rename_party_confirm_button")
+            ) { Text("नाम सेव करें") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("रद्द करें") }
+        }
+    )
+}
+
+@Composable
 private fun StatementHeaderCell(
     text: String,
-    width: Dp,
+    modifier: Modifier = Modifier,
     align: TextAlign = TextAlign.Start
 ) {
     Text(
         text = text,
         color = Color.White,
-        fontSize = 11.5.sp,
+        fontSize = 10.sp,
+        lineHeight = 12.sp,
         fontWeight = FontWeight.Bold,
         textAlign = align,
-        modifier = Modifier.width(width).padding(horizontal = 6.dp)
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.padding(horizontal = 2.dp)
     )
 }
 
@@ -1180,9 +1374,23 @@ private fun fmtShortDate(iso: String): String {
     return "$d-$m-$y"
 }
 
+private fun fmtCompactDate(iso: String): String {
+    val parts = iso.trim().split("-")
+    if (parts.size != 3) return iso
+    val y = parts[0].takeLast(2)
+    val m = parts[1].toIntOrNull() ?: return iso
+    val d = parts[2].toIntOrNull() ?: return iso
+    return "$d-$m-$y"
+}
+
 private fun fmtWt(tons: Double): String {
     return if (tons % 1.0 == 0.0) tons.toLong().toString()
     else String.format(Locale.US, "%.3f", tons)
+}
+
+private fun fmtCompactWt(tons: Double): String {
+    return if (tons % 1.0 == 0.0) tons.toLong().toString()
+    else String.format(Locale.US, "%.3f", tons).trimEnd('0').trimEnd('.')
 }
 
 private fun fmtRt(rate: Double): String {

@@ -687,6 +687,9 @@ private fun OwnerAppShell(
                             onDeletePartyAllRecords = { pName, bIds, sIds ->
                                 vm.deletePartyAllRecords(pName, bIds, sIds)
                             },
+                            onRenamePartyRecords = { oldName, newName, bIds, sIds, supId ->
+                                vm.renamePartyRecords(oldName, newName, bIds, sIds, supId)
+                            },
                             onTapAddPartner = { showAddPartner = true },
                             onDeletePartner = { vm.deletePartner(it) },
                             onTapAddOwnerNikasi = { showAddNikasi = true },

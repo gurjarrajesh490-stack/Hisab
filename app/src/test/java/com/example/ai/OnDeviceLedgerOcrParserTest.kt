@@ -316,4 +316,117 @@ class OnDeviceLedgerOcrParserTest {
         assertEquals(1, res.paymentsReceived.size)
         assertEquals(10000.0, res.totalReceivedAmount, 1.0)
     }
+
+    /**
+     * Exact regression test for the user's real PDF "राकेश खाता विवरण (Rakesh Ledger) (1).pdf":
+     * - Spaced Devanagari title: "खा ता वि वरण — रा केश"
+     * - Tightly stacked 2-line payment cells (only 16px vertical spacing between top & bottom lines —
+     *   previously caused clusterBoxesIntoRows to merge both lines and drop ₹1,03,700!)
+     * - Mid-table subtotal "कुल योग (2-12-26 तक)" + "बकाया राशि (Balance): ₹ 31,234"
+     * - Post-subtotal row on 3-12-26 ("50.070 × 700 (नीचे 750 अंकित)" = 35,049 + PhonePe 30,000)
+     * - Exact totals: 12 trips = ₹ 3,96,483 | 17 जमा = ₹ 3,60,200 (Cash ₹ 2,38,200 + PhonePe ₹ 1,22,000) | Balance ₹ 36,283
+     */
+    @Test
+    fun parseRakeshLedgerOne_tightlyStackedCashAndPhonePe_capturesAll17PaymentsAnd360200() {
+        val boxes = mutableListOf<OcrWordBox>()
+
+        // Spaced Devanagari title without solid words
+        boxes += box("खा", 60, 40, 26, 26)
+        boxes += box("ता", 90, 40, 24, 26)
+        boxes += box("वि", 122, 40, 22, 26)
+        boxes += box("वरण", 148, 40, 44, 26)
+        boxes += box("—", 198, 40, 20, 26)
+        boxes += box("रा", 224, 40, 22, 26)
+        boxes += box("केश", 250, 40, 36, 26)
+
+        // Header row (5 columns)
+        boxes += box("दि", 68, 100, 22, 22)
+        boxes += box("नां", 92, 100, 22, 22)
+        boxes += box("क", 116, 100, 18, 22)
+        boxes += box("मा", 205, 100, 24, 22)
+        boxes += box("ल", 232, 100, 18, 22)
+        boxes += box("का", 256, 100, 22, 22)
+        boxes += box("विवरण", 282, 100, 56, 22)
+        boxes += box("वजन", 410, 100, 44, 22)
+        boxes += box("×", 458, 100, 14, 22)
+        boxes += box("भाव", 476, 100, 42, 22)
+        boxes += box("कुल", 630, 100, 36, 22)
+        boxes += box("राशि", 670, 100, 42, 22)
+        boxes += box("(₹)", 716, 100, 24, 22)
+        boxes += box("जमा", 760, 100, 40, 22)
+        boxes += box("विवरण", 804, 100, 56, 22)
+
+        fun addTripRow(
+            y: Int,
+            date: String?,
+            mat: String,
+            wtRate: String,
+            amt: String,
+            payTop: Pair<String, String>?,
+            payBottom: Pair<String, String>? = null
+        ) {
+            if (date != null) boxes += box(date, 68, y, 96, 20)
+            boxes += box(mat, 205, y, 120, 20)
+            boxes += box(wtRate, 410, y, 140, 20)
+            boxes += box(amt, 664, y, 70, 20)
+            if (payTop != null) {
+                boxes += box(payTop.first, 760, y - 6, 110, 18)
+                boxes += box(payTop.second, 960, y - 6, 90, 18)
+            }
+            if (payBottom != null) {
+                // Tightly spaced ONLY 16px below payTop!
+                boxes += box(payBottom.first, 760, y + 10, 110, 18)
+                boxes += box(payBottom.second, 960, y + 10, 90, 18)
+            }
+        }
+
+        // All 12 trips + all 17 payments from "राकेश खाता विवरण (Rakesh Ledger) (1).pdf"
+        addTripRow(160, "4-11-26", "सफेद डस्ट", "44.710 × 700", "31,297", "PhonePe" to "₹ 14,000", "Cash (नकद)" to "₹ 16,500")
+        addTripRow(220, "11-11-26", "20 mm", "46.640 × 780", "36,379", "Cash (नकद)" to "₹ 37,000")
+        addTripRow(280, null, "नीली डस्ट", "53.790 × 500", "26,895", "Cash (नकद)" to "₹ 21,700", "PhonePe" to "₹ 5,000")
+        addTripRow(340, "12-11-26", "नीली डस्ट", "46.330 × 700", "32,431", "Cash (नकद)" to "₹ 20,000")
+        addTripRow(400, null, "20 mm", "50.840 × 780", "39,655", "Cash (नकद)" to "₹ 20,000")
+        addTripRow(460, "18-11-26", "नीली डस्ट", "52.470 × 500", "26,235", "Cash (नकद)" to "₹ 20,000", "PhonePe" to "₹ 10,000")
+        addTripRow(520, "21-11-26", "सफेद डस्ट", "52.995 × 700", "37,096", "Cash (नकद)" to "₹ 18,000", "PhonePe" to "₹ 18,000")
+        addTripRow(580, "25-11-26", "सफेद डस्ट", "51.530 × 700", "36,071", "Cash (नकद)" to "₹ 25,000")
+        addTripRow(640, "30-11-26", "नीली डस्ट", "53.940 × 500", "26,970", "Cash (नकद)" to "₹ 40,000")
+        addTripRow(700, null, "20 mm", "52.840 × 780", "41,215", "PhonePe" to "₹ 15,000")
+        addTripRow(760, "2-12-26", "नीली डस्ट", "54.380 × 500", "27,190", "PhonePe" to "₹ 30,000", "Cash (नकद)" to "₹ 20,000")
+
+        // Mid-table subtotal rows (MUST NOT stop parsing the 3-12-26 row below!)
+        boxes += box("कुल योग (2-12-26 तक)", 68, 815, 220, 20)
+        boxes += box("3,61,434", 664, 815, 80, 20)
+        boxes += box("3,30,200", 960, 815, 80, 20)
+        boxes += box("बकाया राशि (Balance): ₹ 31,234", 410, 848, 320, 20)
+
+        // Post-subtotal row on 3-12-26
+        addTripRow(905, "3-12-26", "सफेद डस्ट", "50.070 × 700 (नीचे 750 अंकित)", "35,049", "PhonePe" to "₹ 30,000")
+
+        // Bottom summary footer
+        boxes += box("कुल माल राशि", 68, 975, 130, 20)
+        boxes += box("3,96,483", 250, 975, 90, 20)
+        boxes += box("कुल जमा (PhonePe: ₹ 1,22,000 + Cash: ₹ 2,38,200)", 380, 975, 360, 20)
+        boxes += box("3,60,200", 760, 975, 90, 20)
+        boxes += box("शेष बकाया", 880, 975, 90, 20)
+        boxes += box("36,283", 980, 975, 70, 20)
+
+        val res = OnDeviceLedgerOcrParser.parseTableFromWordBoxes(
+            pages = listOf(boxes),
+            typedText = "",
+            expenseItems = listOf("Diesel", "Tyre", "Toll", "FASTag", "Driver Bhatta")
+        )
+        assertNotNull(res)
+        val r = res!!
+        assertEquals("राकेश", r.detectedPartyName)
+        assertEquals(12, r.bhadaEntries.size)
+        assertEquals(396483.0, r.totalBilledAmount, 1.0)
+        assertEquals(17, r.paymentsReceived.size)
+        assertEquals(360200.0, r.totalReceivedAmount, 1.0)
+
+        val cashTotal = r.paymentsReceived.filter { it.mode.equals("Cash", ignoreCase = true) }.sumOf { it.amount }
+        val upiTotal = r.paymentsReceived.filter { it.mode.equals("UPI", ignoreCase = true) }.sumOf { it.amount }
+        assertEquals(238200.0, cashTotal, 1.0)
+        assertEquals(122000.0, upiTotal, 1.0)
+        assertEquals(36283.0, r.totalBilledAmount - r.totalReceivedAmount, 1.0)
+    }
 }

@@ -284,13 +284,15 @@ fun AiParchiScannerDialog(
             activeEditBhadaId = null
             activeEditPaymentId = null
 
-            detectedPartyName = res.detectedPartyName
+            val fallbackFromPdf = extractPartyNameFromPdfFileName(selectedPdfFileName)
+            val resolvedParty = res.detectedPartyName.trim().ifBlank { fallbackFromPdf }
+            detectedPartyName = resolvedParty
             detectedRouteLocation = res.detectedRouteLocation
             detectedRatePerTon = res.detectedRatePerTon
             val alreadyExists = existingSuppliers.any {
-                it.supplierName.trim().equals(res.detectedPartyName.trim(), ignoreCase = true)
+                it.supplierName.trim().equals(resolvedParty.trim(), ignoreCase = true)
             }
-            autoCreateParty = isOwner && res.detectedPartyName.isNotBlank() && !alreadyExists
+            autoCreateParty = isOwner && resolvedParty.isNotBlank() && !alreadyExists
 
             val detected = res.detectedTruckNumber
             if (detected.isNotBlank()) {
@@ -1191,14 +1193,43 @@ fun AiParchiScannerDialog(
                                                     color = semantic.onProfitContainer
                                                 )
                                             }
+                                            if (existingSuppliers.isNotEmpty()) {
+                                                FlowRow(
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    existingSuppliers.take(8).forEach { sup ->
+                                                        FilterChip(
+                                                            selected = detectedPartyName.trim().equals(sup.supplierName.trim(), ignoreCase = true),
+                                                            onClick = {
+                                                                detectedPartyName = sup.supplierName
+                                                                localError = null
+                                                            },
+                                                            label = { Text(sup.supplierName, style = MaterialTheme.typography.labelSmall) }
+                                                        )
+                                                    }
+                                                }
+                                            }
                                             OutlinedTextField(
                                                 value = detectedPartyName,
-                                                onValueChange = { detectedPartyName = it },
-                                                label = { Text("पार्टी का नाम") },
-                                                placeholder = { Text("जैसे: AR Tender / Balaji Crusher") },
+                                                onValueChange = {
+                                                    detectedPartyName = it
+                                                    if (it.isNotBlank()) localError = null
+                                                },
+                                                label = { Text("पार्टी का नाम *") },
+                                                placeholder = { Text("जैसे: राकेश / मुकेश / Balaji Crusher") },
+                                                isError = detectedPartyName.isBlank(),
                                                 singleLine = true,
                                                 modifier = Modifier.fillMaxWidth().testTag("ai_detected_party_input")
                                             )
+                                            if (detectedPartyName.isBlank()) {
+                                                Text(
+                                                    text = "कृपया पार्टी का सही नाम लिखें (ताकि खाता सही पार्टी के नाम से दिखे)",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = semantic.kharcha
+                                                )
+                                            }
                                             if (partyAlreadyExists) {
                                                 Text(
                                                     text = "✓ यह पार्टी पहले से आपकी लिस्ट में मौजूद है — सारा हिसाब इसी पार्टी से जुड़ जाएगा।",
@@ -1655,13 +1686,16 @@ fun AiParchiScannerDialog(
                         Button(
                             onClick = {
                                 val truck = selectedTruck
+                                val cleanParty = detectedPartyName.trim()
                                 if (truck == null) {
                                     localError = "कृपया पहले गाड़ी चुनें।"
+                                } else if (isOwner && (readyBhada.isNotEmpty() || readyPayments.isNotEmpty()) && cleanParty.isBlank()) {
+                                    localError = "कृपया ऊपर पार्टी का नाम लिखें (जैसे: राकेश / मुकेश)।"
                                 } else {
                                     onConfirmAutoAdd(
                                         truck,
-                                        detectedPartyName.trim(),
-                                        isOwner && autoCreateParty && !partyAlreadyExists && detectedPartyName.isNotBlank(),
+                                        cleanParty,
+                                        isOwner && autoCreateParty && !partyAlreadyExists && cleanParty.isNotBlank(),
                                         detectedRouteLocation.trim(),
                                         detectedRatePerTon,
                                         readyExpenses,
@@ -1699,6 +1733,42 @@ fun AiParchiScannerDialog(
             }
         }
     }
+}
+
+/**
+ * Extracts a clean party name from PDF file names such as:
+ * "राकेश खाता विवरण (Rakesh Ledger) (1).pdf" -> "राकेश"
+ * "Rakesh_Ledger_2026.pdf" -> "Rakesh"
+ */
+private fun extractPartyNameFromPdfFileName(fileName: String?): String {
+    if (fileName.isNullOrBlank()) return ""
+    var s = fileName.trim()
+        .replace(Regex("(?i)\\.pdf$"), "")
+        .replace(Regex("\\(\\d+\\)"), " ")
+        .replace('_', ' ')
+        .trim()
+    // Strip standard ledger/statement boilerplate words
+    val beforeParen = s.substringBefore("(").trim()
+    val inParen = s.substringAfter("(", "").substringBefore(")").trim()
+
+    fun stripBoilerplate(raw: String): String {
+        return raw
+            .replace(Regex("खा\\s*ता\\s*वि\\s*[वब]\\s*र\\s*[णन]?"), " ")
+            .replace(Regex("(?i)\\b(party|ledger|statement|report|hisab|khata|account|old|bill|doc|wa\\d+|\\d{4}[-.]\\d{2}[-.]\\d{2}|\\d{6,})\\b"), " ")
+            .replace(Regex("[—–\\-:_=|~()]+"), " ")
+            .replace(Regex("\\s{2,}"), " ")
+            .trim()
+    }
+
+    val primary = stripBoilerplate(beforeParen)
+    if (primary.length >= 2 && primary.any { it.isLetter() } && !primary.equals("खाता विवरण", ignoreCase = true)) {
+        return primary.take(50)
+    }
+    val secondary = stripBoilerplate(inParen)
+    if (secondary.length >= 2 && secondary.any { it.isLetter() }) {
+        return secondary.take(50)
+    }
+    return ""
 }
 
 @Composable

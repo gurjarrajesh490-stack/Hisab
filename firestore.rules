@@ -545,12 +545,13 @@ service cloud.firestore {
                          isStr(request.resource.data.parchiPhotoBase64, 0, 200000) &&
                          request.resource.data.status in ['PENDING', 'APPROVED', 'EDITED', 'REJECTED'] &&
                          hasTimestamps(request.resource.data) && (
-                           // Owner approves, rejects, or edits Supplier's hisab entry
+                           // Owner approves, rejects, edits, or renames party on Supplier's hisab entry
                            (
                              isOwner(ownerId) &&
                              request.resource.data.originalAmount == resource.data.originalAmount &&
+                             isStr(request.resource.data.supplierName, 1, 80) &&
                              request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-                               'truckId', 'truckNumber', 'itemTitle', 'entryType',
+                               'truckId', 'truckNumber', 'supplierName', 'itemTitle', 'entryType',
                                'amount', 'dateIso', 'dateMillis', 'billNumber', 'note',
                                'status', 'ownerEdited', 'ownerEditNote', 'rejectionReason',
                                'reviewedByName', 'reviewedAtMillis', 'updatedAt'

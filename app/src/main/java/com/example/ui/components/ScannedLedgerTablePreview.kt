@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +18,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -69,17 +67,14 @@ private val PaymentUpiBlue = Color(0xFF1D4ED8)
 private val PaymentCashGreen = Color(0xFF15803D)
 private val PaymentBankIndigo = Color(0xFF4338CA)
 
-private val ColDateWidth = 78.dp
-private val ColMaterialWidth = 96.dp
-private val ColLoadingWidth = 96.dp
-private val ColUnloadingWidth = 98.dp
-private val ColWeightRateWidth = 104.dp
-private val ColAmountWidth = 84.dp
-private val ColPaymentWidth = 154.dp
+private const val ScanColDateWeight = 0.16f
+private const val ScanColMatWeight = 0.30f
+private const val ScanColAmtWeight = 0.18f
+private const val ScanColPayWeight = 0.36f
 
 /**
- * Interactive 7-Column Chronological Statement Table matching the Navy (#162A5B) layout:
- * दिनांक | माल का विवरण | लोडिंग स्थान | अनलोडिंग स्थान | वजन × भाव | कुल राशि (₹) | जमा विवरण (माध्यम एवं राशि)
+ * Full Mobile-Width Chronological Statement Table (ZERO horizontal scrolling!) matching the Navy (#162A5B) layout:
+ * दिनांक | माल व भाव | राशि ₹ | जमा विवरण (Cash / PhonePe)
  * Tapping any trip or payment row selects it for immediate inline editing below.
  */
 @Composable
@@ -92,8 +87,6 @@ fun ScannedLedgerStatementTable(
     onSelectPaymentToEdit: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val hScroll = rememberScrollState()
-
     val sortedTrips = remember(bhadaList.toList()) {
         bhadaList.filter { it.selected }.sortedBy { it.dateIso }
     }
@@ -113,7 +106,7 @@ fun ScannedLedgerStatementTable(
     Surface(
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, NavyTableHeader.copy(alpha = 0.35f)),
-        color = MaterialTheme.colorScheme.surface,
+        color = Color.White,
         modifier = modifier
             .fillMaxWidth()
             .testTag("scanned_7col_statement_table")
@@ -124,12 +117,12 @@ fun ScannedLedgerStatementTable(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(NavyTableHeader.copy(alpha = 0.08f))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "क्रम से ट्रिप व जमा तालिका (←→ स्क्रॉल करें)",
+                    text = "क्रम से ट्रिप व जमा तालिका",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = NavyTableHeader
@@ -137,30 +130,24 @@ fun ScannedLedgerStatementTable(
                 Text(
                     text = "गलत हो तो टैप कर एडिट करें",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = Color(0xFF475569)
                 )
             }
 
-            // Horizontally scrollable 7-column table
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(hScroll)
-            ) {
+            // Full-width 4-column table (ZERO horizontal scroll!)
+            Column(modifier = Modifier.fillMaxWidth()) {
                 // Navy Header Row
                 Row(
                     modifier = Modifier
+                        .fillMaxWidth()
                         .background(NavyTableHeader)
-                        .padding(vertical = 8.dp),
+                        .padding(horizontal = 4.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    HeaderTableCell("दिनांक", ColDateWidth)
-                    HeaderTableCell("माल का\nविवरण", ColMaterialWidth)
-                    HeaderTableCell("लोडिंग\nस्थान", ColLoadingWidth)
-                    HeaderTableCell("अनलोडिंग\nस्थान", ColUnloadingWidth)
-                    HeaderTableCell("वजन × भाव", ColWeightRateWidth)
-                    HeaderTableCell("कुल राशि\n(₹)", ColAmountWidth, TextAlign.End)
-                    HeaderTableCell("जमा विवरण (माध्यम एवं राशि)", ColPaymentWidth)
+                    HeaderTableCell("दिनांक", Modifier.weight(ScanColDateWeight))
+                    HeaderTableCell("माल व भाव", Modifier.weight(ScanColMatWeight))
+                    HeaderTableCell("राशि ₹", Modifier.weight(ScanColAmtWeight), TextAlign.End)
+                    HeaderTableCell("जमा विवरण", Modifier.weight(ScanColPayWeight))
                 }
 
                 // Chronological Date-Grouped Rows
@@ -173,6 +160,7 @@ fun ScannedLedgerStatementTable(
                         val isPayActive = datePays.any { it.id == activeEditPaymentId }
                         Row(
                             modifier = Modifier
+                                .fillMaxWidth()
                                 .background(
                                     if (isPayActive) Color(0xFFDCFCE7)
                                     else if (dateIdx % 2 == 1) Color(0xFFF8FAFC)
@@ -182,19 +170,17 @@ fun ScannedLedgerStatementTable(
                                 .clickable {
                                     datePays.firstOrNull()?.let { onSelectPaymentToEdit(it.id) }
                                 }
-                                .padding(vertical = 6.dp),
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            BodyTableCell(displayDate, ColDateWidth, fontWeight = FontWeight.Bold)
-                            BodyTableCell("जमा प्राप्त", ColMaterialWidth, color = PaymentCashGreen)
-                            BodyTableCell("—", ColLoadingWidth, color = Color(0xFF64748B))
-                            BodyTableCell("—", ColUnloadingWidth, color = Color(0xFF64748B))
-                            BodyTableCell("—", ColWeightRateWidth, color = Color(0xFF64748B))
-                            BodyTableCell("—", ColAmountWidth, TextAlign.End, color = Color(0xFF64748B))
+                            BodyTableCell(displayDate, Modifier.weight(ScanColDateWeight), fontWeight = FontWeight.Bold)
+                            BodyTableCell("जमा प्राप्त", Modifier.weight(ScanColMatWeight), color = PaymentCashGreen, fontWeight = FontWeight.Bold)
+                            BodyTableCell("—", Modifier.weight(ScanColAmtWeight), TextAlign.End, color = Color(0xFF64748B))
                             PaymentColumnCell(
                                 payments = datePays,
                                 activePaymentId = activeEditPaymentId,
-                                onSelectPayment = onSelectPaymentToEdit
+                                onSelectPayment = onSelectPaymentToEdit,
+                                modifier = Modifier.weight(ScanColPayWeight)
                             )
                         }
                     } else {
@@ -206,11 +192,15 @@ fun ScannedLedgerStatementTable(
                             }
                             val isTripActive = trip.id == activeEditBhadaId
                             val wtRateStr = if (trip.weightTons > 0.0 && trip.ratePerTon > 0.0) {
-                                "${formatWeightShort(trip.weightTons)} × ${formatRateShort(trip.ratePerTon)}"
-                            } else "—"
+                                "${formatWeightShort(trip.weightTons)}×${formatRateShort(trip.ratePerTon)}"
+                            } else ""
+                            val routeStr = listOf(trip.loadingLocation, trip.unloadingLocation)
+                                .filter { it.isNotBlank() }
+                                .joinToString(" → ")
 
                             Row(
                                 modifier = Modifier
+                                    .fillMaxWidth()
                                     .background(
                                         if (isTripActive) Color(0xFFDBEAFE)
                                         else if (dateIdx % 2 == 1) Color(0xFFF8FAFC)
@@ -218,40 +208,62 @@ fun ScannedLedgerStatementTable(
                                     )
                                     .border(0.5.dp, TableGridBorder)
                                     .clickable { onSelectTripToEdit(trip.id) }
-                                    .padding(vertical = 6.dp),
+                                    .padding(horizontal = 4.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 BodyTableCell(
                                     text = if (idx == 0) displayDate else "",
-                                    width = ColDateWidth,
+                                    modifier = Modifier.weight(ScanColDateWeight),
                                     fontWeight = FontWeight.Bold
                                 )
-                                BodyTableCell(
-                                    text = trip.materialType.takeIf { it.isNotBlank() }
-                                        ?.let { MaterialTypes.displayLabel(it) } ?: "माल / ट्रिप",
-                                    width = ColMaterialWidth
-                                )
-                                BodyTableCell(
-                                    text = trip.loadingLocation.ifBlank { "—" },
-                                    width = ColLoadingWidth,
-                                    color = if (trip.loadingLocation.isBlank()) Color(0xFF94A3B8) else Color(0xFF1E293B)
-                                )
-                                BodyTableCell(
-                                    text = trip.unloadingLocation.ifBlank { "—" },
-                                    width = ColUnloadingWidth,
-                                    color = if (trip.unloadingLocation.isBlank()) Color(0xFF94A3B8) else Color(0xFF1E293B)
-                                )
-                                BodyTableCell(text = wtRateStr, width = ColWeightRateWidth)
+                                Column(
+                                    modifier = Modifier
+                                        .weight(ScanColMatWeight)
+                                        .padding(horizontal = 2.dp),
+                                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                                ) {
+                                    Text(
+                                        text = trip.materialType.takeIf { it.isNotBlank() }
+                                            ?.let { MaterialTypes.displayLabel(it) } ?: "माल / ट्रिप",
+                                        color = Color(0xFF0F172A),
+                                        fontSize = 10.sp,
+                                        lineHeight = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (wtRateStr.isNotBlank()) {
+                                        Text(
+                                            text = wtRateStr,
+                                            color = Color(0xFF475569),
+                                            fontSize = 9.sp,
+                                            lineHeight = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (routeStr.isNotBlank()) {
+                                        Text(
+                                            text = routeStr,
+                                            color = Color(0xFF64748B),
+                                            fontSize = 8.5.sp,
+                                            lineHeight = 10.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                                 BodyTableCell(
                                     text = formatSimpleInr(trip.amount),
-                                    width = ColAmountWidth,
+                                    modifier = Modifier.weight(ScanColAmtWeight),
                                     align = TextAlign.End,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.ExtraBold
                                 )
                                 PaymentColumnCell(
                                     payments = assignedPays,
                                     activePaymentId = activeEditPaymentId,
-                                    onSelectPayment = onSelectPaymentToEdit
+                                    onSelectPayment = onSelectPaymentToEdit,
+                                    modifier = Modifier.weight(ScanColPayWeight)
                                 )
                             }
                         }
@@ -293,26 +305,26 @@ fun ScannedLedgerStatementTable(
 @Composable
 private fun HeaderTableCell(
     text: String,
-    width: Dp,
+    modifier: Modifier = Modifier,
     align: TextAlign = TextAlign.Start
 ) {
     Text(
         text = text,
         color = Color.White,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
+        fontSize = 10.sp,
+        lineHeight = 12.sp,
         fontWeight = FontWeight.Bold,
         textAlign = align,
-        modifier = Modifier
-            .width(width)
-            .padding(horizontal = 6.dp)
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.padding(horizontal = 2.dp)
     )
 }
 
 @Composable
 private fun BodyTableCell(
     text: String,
-    width: Dp,
+    modifier: Modifier = Modifier,
     align: TextAlign = TextAlign.Start,
     fontWeight: FontWeight = FontWeight.Normal,
     color: Color = Color(0xFF0F172A)
@@ -320,15 +332,14 @@ private fun BodyTableCell(
     Text(
         text = text,
         color = color,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
+        fontSize = 9.5.sp,
+        lineHeight = 12.sp,
         fontWeight = fontWeight,
         textAlign = align,
-        maxLines = 2,
+        maxLines = 1,
+        softWrap = false,
         overflow = TextOverflow.Ellipsis,
-        modifier = Modifier
-            .width(width)
-            .padding(horizontal = 6.dp)
+        modifier = modifier.padding(horizontal = 2.dp)
     )
 }
 
@@ -336,128 +347,61 @@ private fun BodyTableCell(
 private fun PaymentColumnCell(
     payments: List<ScannedPaymentDraft>,
     activePaymentId: String?,
-    onSelectPayment: (String) -> Unit
+    onSelectPayment: (String) -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val cashPayments = payments.filter {
-        val m = it.mode.lowercase(Locale.US)
-        !m.contains("upi") && !m.contains("phone") && !m.contains("bank")
-    }
-    val phonePePayments = payments.filter {
-        val m = it.mode.lowercase(Locale.US)
-        m.contains("upi") || m.contains("phone")
-    }
-    val bankPayments = payments.filter {
-        it.mode.lowercase(Locale.US).contains("bank")
-    }
-
-    val cashTotal = cashPayments.sumOf { it.amount }
-    val phonePeTotal = phonePePayments.sumOf { it.amount }
-    val bankTotal = bankPayments.sumOf { it.amount }
-
-    val cashSelected = cashPayments.any { it.id == activePaymentId }
-    val phonePeSelected = phonePePayments.any { it.id == activePaymentId }
-    val bankSelected = bankPayments.any { it.id == activePaymentId }
-
     Column(
-        modifier = Modifier
-            .width(ColPaymentWidth)
-            .padding(horizontal = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+        modifier = modifier.padding(horizontal = 3.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        // Line 1: Cash (नकद) — always shown in green
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    if (cashSelected) Color(0xFFBBF7D0) else Color.Transparent,
-                    RoundedCornerShape(4.dp)
-                )
-                .clickable(enabled = cashPayments.isNotEmpty()) {
-                    cashPayments.firstOrNull()?.let { onSelectPayment(it.id) }
+        if (payments.isEmpty()) {
+            Text("—", fontSize = 9.5.sp, color = Color(0xFF94A3B8))
+        } else {
+            payments.forEachIndexed { idx, pay ->
+                if (idx > 0) {
+                    HorizontalDivider(color = Color(0xFFCBD5E1), thickness = 0.5.dp)
                 }
-                .padding(horizontal = 2.dp, vertical = 1.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Cash (नकद)",
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = PaymentCashGreen,
-                maxLines = 1
-            )
-            Text(
-                text = "₹ ${formatSimpleInr(cashTotal)}",
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (cashTotal > 0.0) Color(0xFF0F172A) else Color(0xFF94A3B8),
-                maxLines = 1
-            )
-        }
-
-        HorizontalDivider(color = Color(0xFFCBD5E1), thickness = 0.6.dp)
-
-        // Line 2: PhonePe — always shown in blue
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    if (phonePeSelected) Color(0xFFDBEAFE) else Color.Transparent,
-                    RoundedCornerShape(4.dp)
-                )
-                .clickable(enabled = phonePePayments.isNotEmpty()) {
-                    phonePePayments.firstOrNull()?.let { onSelectPayment(it.id) }
+                val modeLower = pay.mode.lowercase(Locale.US)
+                val (label, col, activeBg) = when {
+                    modeLower.contains("upi") || modeLower.contains("phone") ->
+                        Triple("PhonePe", PaymentUpiBlue, Color(0xFFDBEAFE))
+                    modeLower.contains("bank") ->
+                        Triple("Bank", PaymentBankIndigo, Color(0xFFE0E7FF))
+                    else ->
+                        Triple("Cash", PaymentCashGreen, Color(0xFFBBF7D0))
                 }
-                .padding(horizontal = 2.dp, vertical = 1.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "PhonePe",
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = PaymentUpiBlue,
-                maxLines = 1
-            )
-            Text(
-                text = "₹ ${formatSimpleInr(phonePeTotal)}",
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (phonePeTotal > 0.0) Color(0xFF0F172A) else Color(0xFF94A3B8),
-                maxLines = 1
-            )
-        }
-
-        if (bankTotal > 0.0) {
-            HorizontalDivider(color = Color(0xFFCBD5E1), thickness = 0.6.dp)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        if (bankSelected) Color(0xFFE0E7FF) else Color.Transparent,
-                        RoundedCornerShape(4.dp)
+                val isSelected = pay.id == activePaymentId
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            if (isSelected) activeBg else Color.Transparent,
+                            RoundedCornerShape(4.dp)
+                        )
+                        .clickable { onSelectPayment(pay.id) }
+                        .padding(horizontal = 2.dp, vertical = 1.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 9.sp,
+                        lineHeight = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = col,
+                        maxLines = 1,
+                        softWrap = false
                     )
-                    .clickable(enabled = bankPayments.isNotEmpty()) {
-                        bankPayments.firstOrNull()?.let { onSelectPayment(it.id) }
-                    }
-                    .padding(horizontal = 2.dp, vertical = 1.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Bank",
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = PaymentBankIndigo,
-                    maxLines = 1
-                )
-                Text(
-                    text = "₹ ${formatSimpleInr(bankTotal)}",
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF0F172A),
-                    maxLines = 1
-                )
+                    Text(
+                        text = "₹${formatSimpleInr(pay.amount)}",
+                        fontSize = 9.5.sp,
+                        lineHeight = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF0F172A),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
     }

@@ -32,6 +32,7 @@ data class OcrWordBox(
 ) {
     val centerX: Int get() = (left + right) / 2
     val centerY: Int get() = (top + bottom) / 2
+    val width: Int get() = (right - left).coerceAtLeast(1)
     val height: Int get() = (bottom - top).coerceAtLeast(1)
 }
 
@@ -91,6 +92,10 @@ object OnDeviceLedgerOcrParser {
      */
     private val PAYMENT_SEGMENT_REGEX = Regex(
         "(?i)(phone\\s*pe|gpay|google\\s*pay|paytm|upi|cash\\s*\\([^)]{0,24}\\)|cash|bank\\s*(?:rtgs|neft|imps)?|rtgs|neft|imps|नकद\\s*(?:मिला)?|बैंक\\s*(?:आया|जमा)?|जमा|आया|मिला|एडवांस|jama|aaya|aya|mila|received|paid|advance)\\s*[:\\-]?\\s*(?:(?:₹|rs\\.?|inr|र|रु\\.?)\\s*|(?:[fFtT?27]\\s+)(?=\\d{2,}|\\d,\\d))?(\\d{1,3}(?:,\\d{2,3})+|\\d+(?:\\.\\d{1,2})?)(?:\\s*(?:rs\\.?|₹|/-))?"
+    )
+
+    private val PAYMENT_MODE_LABEL_REGEX = Regex(
+        "(?i)(phone\\s*pe|gpay|google\\s*pay|paytm|upi|cash\\s*\\([^)]{0,24}\\)|cash|bank\\s*(?:rtgs|neft|imps)?|rtgs|neft|imps|नकद\\s*(?:मिला)?|बैंक\\s*(?:आया|जमा)?)"
     )
 
     private val SUMMARY_COMPACT_KEYWORDS = listOf(
@@ -374,7 +379,12 @@ object OnDeviceLedgerOcrParser {
                 val unloadingCell = cleanLocationCell(cellText(LedgerColType.UNLOADING))
                 val weightRateCell = cellText(LedgerColType.WEIGHT_RATE)
                 val amountCell = cellText(LedgerColType.AMOUNT)
-                val paymentCell = cellText(LedgerColType.PAYMENT)
+                val paymentSubLines = splitBoxesIntoVerticalSubLines(cells[LedgerColType.PAYMENT].orEmpty())
+                    .map { lineBoxes ->
+                        normalizeIndicDigits(lineBoxes.sortedBy { it.left }.joinToString(" ") { it.text }).trim()
+                    }
+                    .filter { it.isNotBlank() }
+                val paymentCell = paymentSubLines.joinToString(" | ")
 
                 // 1) Update activeDate from DATE cell (or fallback start of row)
                 val rowDate = extractDateIso(dateCell) ?: extractDateIso(normalizedRow.take(14))
@@ -477,32 +487,36 @@ object OnDeviceLedgerOcrParser {
                     }
                 }
 
-                // 6) Parse Payment(s) from PAYMENT cell (supports Rs 7+, multiple stacked lines, and split label/amount rows!)
-                if (paymentCell.isNotBlank()) {
-                    val extractedPayments = parsePaymentCell(
-                        cell = paymentCell,
-                        carriedMode = pendingPaymentMode,
-                        carriedLabel = pendingPaymentLabel
-                    )
-                    if (extractedPayments.isNotEmpty()) {
-                        extractedPayments.forEachIndexed { pIdx, (mode, label, amt) ->
-                            paymentList += ScannedPaymentDraft(
-                                id = "tbl_pay_${pageIdx}_${rowCounter}_${pIdx}_$nowMs",
-                                partyName = detectedParty.ifBlank { "Old Hisab Party" },
-                                amount = amt,
-                                mode = mode,
-                                dateIso = activeDate,
-                                note = label,
-                                rawLine = paymentCell.take(120),
-                                selected = true
-                            )
+                // 6) Parse Payment(s) from PAYMENT cell — process EACH vertical sub-line independently
+                // so stacked 2-line cells (e.g. "PhonePe ₹ 14,000" above "Cash (नकद) ₹ 16,500") NEVER merge or drop!
+                if (paymentSubLines.isNotEmpty()) {
+                    var subIdx = 0
+                    paymentSubLines.forEach { subLine ->
+                        val extractedPayments = parsePaymentCell(
+                            cell = subLine,
+                            carriedMode = pendingPaymentMode,
+                            carriedLabel = pendingPaymentLabel
+                        )
+                        if (extractedPayments.isNotEmpty()) {
+                            extractedPayments.forEach { (mode, label, amt) ->
+                                paymentList += ScannedPaymentDraft(
+                                    id = "tbl_pay_${pageIdx}_${rowCounter}_${subIdx++}_$nowMs",
+                                    partyName = detectedParty.ifBlank { "Old Hisab Party" },
+                                    amount = amt,
+                                    mode = mode,
+                                    dateIso = activeDate,
+                                    note = label,
+                                    rawLine = subLine.take(120),
+                                    selected = true
+                                )
+                            }
+                            pendingPaymentMode = null
+                            pendingPaymentLabel = null
+                        } else if (PAYMENT_KEYWORDS.any { subLine.lowercase(Locale.US).contains(it) }) {
+                            val mode = resolvePaymentMode(subLine)
+                            pendingPaymentMode = mode
+                            pendingPaymentLabel = cleanPaymentNote(subLine, mode)
                         }
-                        pendingPaymentMode = null
-                        pendingPaymentLabel = null
-                    } else if (PAYMENT_KEYWORDS.any { paymentCell.lowercase(Locale.US).contains(it) }) {
-                        val mode = resolvePaymentMode(paymentCell)
-                        pendingPaymentMode = mode
-                        pendingPaymentLabel = cleanPaymentNote(paymentCell, mode)
                     }
                 }
             }
@@ -563,13 +577,25 @@ object OnDeviceLedgerOcrParser {
         val rows = mutableListOf<MutableList<OcrWordBox>>()
         for (wb in sorted) {
             val matchingRow = rows.lastOrNull { row ->
+                // NEVER merge two boxes that occupy the same horizontal column span when vertically separated
+                // (prevents stacked 2-line Cash + PhonePe cells from collapsing into one scrambled row!).
+                val hasStackedSameColumnBox = row.any { existing ->
+                    val overlapX = (minOf(wb.right, existing.right) - maxOf(wb.left, existing.left)).coerceAtLeast(0)
+                    val minW = minOf(wb.width, existing.width).coerceAtLeast(1)
+                    val overlapsHorizontally = overlapX.toDouble() / minW.toDouble() >= 0.25
+                    val minBoxH = minOf(wb.height, existing.height).coerceAtLeast(8)
+                    val verticallySeparated = abs(wb.centerY - existing.centerY) >= minBoxH * 0.45
+                    overlapsHorizontally && verticallySeparated
+                }
+                if (hasStackedSameColumnBox) return@lastOrNull false
+
                 val avgCy = row.map { it.centerY }.average()
                 val avgTop = row.map { it.top }.average()
                 val avgBottom = row.map { it.bottom }.average()
                 val overlap = (minOf(wb.bottom.toDouble(), avgBottom) - maxOf(wb.top.toDouble(), avgTop)).coerceAtLeast(0.0)
                 val minH = minOf(wb.height.toDouble(), (avgBottom - avgTop).coerceAtLeast(1.0))
                 val hasStrongVerticalOverlap = (overlap / minH) >= 0.38
-                val tol = (maxOf(medianH, wb.height) * 0.62).coerceAtLeast(10.0)
+                val tol = (maxOf(medianH, wb.height) * 0.56).coerceAtLeast(9.0)
                 hasStrongVerticalOverlap || abs(wb.centerY - avgCy) <= tol
             }
             if (matchingRow != null) {
@@ -579,6 +605,39 @@ object OnDeviceLedgerOcrParser {
             }
         }
         return rows.map { row -> row.sortedBy { it.left } }
+    }
+
+    /**
+     * Splits boxes inside a single PAYMENT table cell into distinct top-to-bottom sub-lines
+     * so stacked payments (e.g. "PhonePe ₹ 14,000" above "Cash (नकद) ₹ 16,500") are always
+     * read independently and never scrambled horizontally.
+     */
+    private fun splitBoxesIntoVerticalSubLines(boxes: List<OcrWordBox>): List<List<OcrWordBox>> {
+        if (boxes.size <= 1) return if (boxes.isEmpty()) emptyList() else listOf(boxes)
+        val sorted = boxes.sortedWith(compareBy<OcrWordBox> { it.centerY }.thenBy { it.left })
+        val subLines = mutableListOf<MutableList<OcrWordBox>>()
+        for (wb in sorted) {
+            val match = subLines.lastOrNull { line ->
+                val hasSameXStacked = line.any { existing ->
+                    val overlapX = (minOf(wb.right, existing.right) - maxOf(wb.left, existing.left)).coerceAtLeast(0)
+                    val minW = minOf(wb.width, existing.width).coerceAtLeast(1)
+                    val overlapsX = overlapX.toDouble() / minW.toDouble() >= 0.20
+                    val minBoxH = minOf(wb.height, existing.height).coerceAtLeast(8)
+                    overlapsX && abs(wb.centerY - existing.centerY) >= minBoxH * 0.40
+                }
+                if (hasSameXStacked) return@lastOrNull false
+
+                val avgCy = line.map { it.centerY }.average()
+                val avgH = line.map { it.height }.average().coerceAtLeast(10.0)
+                abs(wb.centerY - avgCy) <= (minOf(avgH, wb.height.toDouble()) * 0.55).coerceAtLeast(8.0)
+            }
+            if (match != null) {
+                match.add(wb)
+            } else {
+                subLines.add(mutableListOf(wb))
+            }
+        }
+        return subLines.map { line -> line.sortedBy { it.left } }
     }
 
     /**
@@ -624,19 +683,19 @@ object OnDeviceLedgerOcrParser {
         sorted.forEach { wb ->
             val t = compactForKeywordMatch(normalizeIndicDigits(wb.text).lowercase(Locale.US))
             val type = when {
-                t.contains("दिनांक") || t.contains("तारीख") || t == "date" || t == "दि" || t == "नां" || t == "क" && grouped.containsKey(LedgerColType.DATE) ->
+                t.contains("दिनांक") || t.contains("तारीख") || t == "date" || t == "दि" || t == "नां" || (t == "क" && grouped.containsKey(LedgerColType.DATE)) ->
                     LedgerColType.DATE
                 t.contains("अनलोडिंग") || t.contains("unloading") || t.contains("अनल") ->
                     LedgerColType.UNLOADING
                 t.contains("लोडिंग") || t.contains("loading") || t.contains("लोडि") ->
                     LedgerColType.LOADING
-                t.contains("माल") || t.contains("item") || t.contains("material") ->
+                t.contains("माल") || t.contains("item") || t.contains("material") || t == "मा" || (t == "ल" && grouped.containsKey(LedgerColType.MATERIAL)) ->
                     LedgerColType.MATERIAL
-                t.contains("वजन") || t.contains("भाव") || t.contains("weight") || t.contains("rate") || t == "×" || t == "x" ->
+                t.contains("वजन") || t.contains("भाव") || t.contains("weight") || t.contains("rate") || t == "×" || t == "x" || t == "भा" || (t == "व" && grouped.containsKey(LedgerColType.WEIGHT_RATE)) ->
                     LedgerColType.WEIGHT_RATE
                 t.contains("जमा") || t.contains("माध्यम") || t.contains("payment") || t.contains("paid") || t.contains("received") ->
                     LedgerColType.PAYMENT
-                t.contains("कुल") || t.contains("राशि") || t.contains("(₹)") || t.contains("amount") -> {
+                t.contains("कुल") || t.contains("राशि") || t.contains("(₹)") || t.contains("amount") || t == "रा" || (t == "शि" && (grouped.containsKey(LedgerColType.AMOUNT) || grouped.containsKey(LedgerColType.PAYMENT))) -> {
                     // "राशि" appears in BOTH "कुल राशि (₹)" and "जमा विवरण (माध्यम एवं राशि)" — disambiguate by X position!
                     val existingPayment = grouped[LedgerColType.PAYMENT]?.minOfOrNull { it.left }
                     if (existingPayment != null && wb.left >= existingPayment - 10) {
@@ -759,18 +818,21 @@ object OnDeviceLedgerOcrParser {
         return 0.0 to 0.0
     }
 
-    private fun parseRupeeCellAmount(cell: String, minAmount: Double = 10.0): Double {
-        if (cell.isBlank()) return 0.0
+    private fun extractAllRupeeCellAmounts(cell: String, minAmount: Double = 1.0): List<Double> {
+        if (cell.isBlank()) return emptyList()
         val cleaned = cell
             .replace("₹", " ")
             .replace("र", " ")
             .replace(Regex("(?i)rs\\.?|inr"), " ")
             .trim()
-        val candidates = AMOUNT_TOKEN_REGEX.findAll(cleaned)
+        return AMOUNT_TOKEN_REGEX.findAll(cleaned)
             .mapNotNull { it.groupValues[1].replace(",", "").toDoubleOrNull() }
             .filter { it >= minAmount && it <= 50_000_000.0 }
             .toList()
-        return candidates.lastOrNull() ?: 0.0
+    }
+
+    private fun parseRupeeCellAmount(cell: String, minAmount: Double = 10.0): Double {
+        return extractAllRupeeCellAmounts(cell, minAmount).lastOrNull() ?: 0.0
     }
 
     private fun parsePaymentCell(
@@ -781,6 +843,24 @@ object OnDeviceLedgerOcrParser {
         val results = mutableListOf<Triple<String, String, Double>>()
         val withoutPhones = PHONE_LIKE_REGEX.replace(cell, " ")
         val matches = PAYMENT_SEGMENT_REGEX.findAll(withoutPhones).toList()
+
+        // Guard against scrambled multi-line cells like "PhonePe Cash (नकद) ₹ 14,000 ₹ 16,500"
+        // where labels appear grouped before amounts so regex only catches 1 pair instead of both!
+        val modeLabels = PAYMENT_MODE_LABEL_REGEX.findAll(withoutPhones).map { it.groupValues[1].trim() }.toList()
+        val allAmounts = extractAllRupeeCellAmounts(withoutPhones, minAmount = 1.0)
+        if (modeLabels.size >= 2 && allAmounts.size >= 2 && matches.size < minOf(modeLabels.size, allAmounts.size)) {
+            val pairCount = minOf(modeLabels.size, allAmounts.size)
+            for (i in 0 until pairCount) {
+                val rawLabel = modeLabels[i]
+                val amt = allAmounts[i]
+                if (amt >= 1.0) {
+                    val mode = resolvePaymentMode(rawLabel)
+                    results += Triple(mode, cleanPaymentNote(rawLabel, mode), amt)
+                }
+            }
+            if (results.isNotEmpty()) return results
+        }
+
         if (matches.isNotEmpty()) {
             matches.forEach { pm ->
                 val rawLabel = pm.groupValues[1].trim()
@@ -1233,10 +1313,11 @@ object OnDeviceLedgerOcrParser {
             }
         } else null
 
-        // 2) Fallback when OCR drops the em-dash completely (e.g. "खाता विवरण राकेश" or "राकेश खाता विवरण Page 1 of 1")
+        // 2) Fallback when OCR drops the em-dash completely or inserts spaces inside Devanagari syllables
+        // (e.g. "खा ता वि वरण रा केश" or "खाता विवरण राकेश" or "राकेश खाता विवरण Page 1 of 1")
         val rawCandidate = candidateFromSplit ?: line
-            .replace(Regex("खाता\\s*वि[वब]र[णन]?", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("खाला\\s*वि[वब]र[णन]?", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("खा\\s*ता\\s*वि\\s*[वब]\\s*र\\s*[णन]?", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("खा\\s*ला\\s*वि\\s*[वब]\\s*र\\s*[णन]?", RegexOption.IGNORE_CASE), " ")
             .replace(Regex("(?i)party\\s*ledger|ledger|statement"), " ")
             .replace(Regex("[—–\\-:_=|~]+"), " ")
             .trim()
@@ -1250,9 +1331,9 @@ object OnDeviceLedgerOcrParser {
     private fun cleanDevanagariOcrName(raw: String): String {
         val trimmed = raw.trim().replace(Regex("\\s{2,}"), " ")
         val tokens = trimmed.split(" ")
-        if (tokens.size == 2 &&
+        if (tokens.size in 2..4 &&
             tokens.all { tok -> tok.any { it in '\u0900'..'\u097F' } } &&
-            (tokens[0].length <= 2 || tokens[1].length <= 2)
+            (tokens.any { it.length <= 2 } && tokens.map { it.length }.average() <= 2.6)
         ) {
             return tokens.joinToString("")
         }
