@@ -1,17 +1,37 @@
 package com.example.util
 
+import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
 import com.example.BuildConfig
 import com.google.android.gms.tasks.Task
+import com.google.android.gms.tasks.Tasks
+import com.google.android.recaptcha.Recaptcha
+import com.google.android.recaptcha.RecaptchaAction
+import com.google.android.recaptcha.RecaptchaException
+import com.google.android.recaptcha.RecaptchaTasksClient
 import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseException
+import com.google.firebase.appcheck.AppCheckProvider
+import com.google.firebase.appcheck.AppCheckProviderFactory
 import com.google.firebase.appcheck.AppCheckToken
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.util.concurrent.Executors
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -28,6 +48,8 @@ private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 private const val MODE_DEBUG_INJECTED = "debug_injected"
 private const val MODE_DEBUG_FALLBACK = "debug_fallback"
 private const val MODE_RECAPTCHA = "recaptcha"
+
+private const val RECAPTCHA_TIMEOUT_MS = 25_000L
 
 data class AppCheckDiagnosticResult(
     val ok: Boolean,
@@ -69,7 +91,6 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 )
                 Log.d(TAG, "DebugAppCheckProviderFactory installed.")
             } else if (metaPrefs.getBoolean(KEY_HAS_INJECTED_DEBUG_TOKEN, false)) {
-                // Warm relaunch inside emulator/harness where a valid debug token was already injected.
                 metaPrefs.edit().putString(KEY_INSTALLED_PROVIDER_MODE, MODE_DEBUG_INJECTED).commit()
                 FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                     DebugAppCheckProviderFactory.getInstance()
@@ -106,10 +127,13 @@ fun configureAppCheck(context: Context, intent: Intent?) {
 
 /**
  * Verifies that Firebase App Check can obtain a real attestation token before calling Gemini.
- * If the reCAPTCHA Enterprise client failed once during cold start (and cached a failed Task),
- * reinstalling a fresh RecaptchaAppCheckProviderFactory clears the stuck task and retries once.
- * Also surfaces the REAL client-side App Check exception instead of letting Firebase SDK mask it
- * behind a dummy token ("Firebase App Check token is invalid.").
+ *
+ * Firebase's built-in RecaptchaAppCheckProvider caches its Recaptcha.fetchTaskClient() Task
+ * permanently inside ProviderMultiResourceComponent. If cold-start initialization fails once
+ * (for example with RecaptchaException: Network Error), every subsequent call stays stuck on
+ * that failed Task. When that happens, this helper installs ResilientRecaptchaAppCheckProviderFactory,
+ * which bypasses the stuck cache, uses Recaptcha.getTasksClient() with a 25s timeout, and retries
+ * cleanly. If network attestation still fails, it runs a fast HTTPS probe to diagnose why.
  */
 suspend fun ensureAppCheckReadyForAi(
     context: Context,
@@ -117,8 +141,10 @@ suspend fun ensureAppCheckReadyForAi(
 ): AppCheckDiagnosticResult {
     val buildType = if (BuildConfig.DEBUG) "debug" else "release"
     val metaPrefs = context.getSharedPreferences(APP_CHECK_META_PREFS, Context.MODE_PRIVATE)
-    val mode = metaPrefs.getString(KEY_INSTALLED_PROVIDER_MODE, if (BuildConfig.DEBUG) MODE_DEBUG_FALLBACK else MODE_RECAPTCHA)
-        ?: MODE_RECAPTCHA
+    val mode = metaPrefs.getString(
+        KEY_INSTALLED_PROVIDER_MODE,
+        if (BuildConfig.DEBUG) MODE_DEBUG_FALLBACK else MODE_RECAPTCHA
+    ) ?: MODE_RECAPTCHA
     val siteKey = resolveRecaptchaSiteKey(context)
 
     return try {
@@ -139,42 +165,262 @@ suspend fun ensureAppCheckReadyForAi(
     } catch (firstErr: Exception) {
         Log.w(TAG, "Initial App Check token fetch failed ($mode/$buildType): ${firstErr.message}", firstErr)
 
-        // If we're using reCAPTCHA Enterprise (not emulator-injected debug token),
-        // reinstall a fresh RecaptchaAppCheckProviderFactory so any cold-start failed
-        // Recaptcha.fetchTaskClient() Task is discarded, then retry once.
-        val canReinstallRecaptcha = mode != MODE_DEBUG_INJECTED && siteKey.isNotBlank()
-        if (canReinstallRecaptcha) {
+        val canUseResilientRecaptcha = mode != MODE_DEBUG_INJECTED && siteKey.isNotBlank()
+        if (canUseResilientRecaptcha) {
             try {
+                // Bypass ProviderMultiResourceComponent's permanently failed fetchTaskClient cache
+                // by installing our resilient provider using Recaptcha.getTasksClient(..., 25s).
                 FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                    RecaptchaAppCheckProviderFactory.getInstance(siteKey)
+                    ResilientRecaptchaAppCheckProviderFactory(siteKey)
                 )
-                delay(200L)
                 val retryToken = FirebaseAppCheck.getInstance().getAppCheckToken(true).awaitTask()
                 if (retryToken.token.isNotBlank()) {
-                    Log.d(TAG, "App Check token obtained on fresh reCAPTCHA retry.")
+                    Log.d(TAG, "App Check token obtained via ResilientRecaptchaAppCheckProviderFactory.")
                     return AppCheckDiagnosticResult(
                         ok = true,
-                        providerMode = "${mode}_retry",
+                        providerMode = "${mode}_resilient",
                         buildType = buildType
                     )
                 }
             } catch (retryErr: Exception) {
-                Log.e(TAG, "App Check reCAPTCHA retry failed ($buildType): ${retryErr.message}", retryErr)
+                Log.e(TAG, "Resilient reCAPTCHA App Check retry failed ($buildType): ${retryErr.message}", retryErr)
+                val probeSummary = probeRecaptchaEndpoints()
+                val detail = buildUserActionableDetail(retryErr, probeSummary)
                 return AppCheckDiagnosticResult(
                     ok = false,
                     providerMode = mode,
                     buildType = buildType,
-                    errorDetail = extractDeepErrorDetail(retryErr)
+                    errorDetail = detail
                 )
             }
         }
 
+        val probeSummary = if (firstErr is RecaptchaException) probeRecaptchaEndpoints() else ""
         AppCheckDiagnosticResult(
             ok = false,
             providerMode = mode,
             buildType = buildType,
-            errorDetail = extractDeepErrorDetail(firstErr)
+            errorDetail = buildUserActionableDetail(firstErr, probeSummary)
         )
+    }
+}
+
+private class ResilientRecaptchaAppCheckProviderFactory(
+    private val siteKey: String
+) : AppCheckProviderFactory {
+    override fun create(firebaseApp: FirebaseApp): AppCheckProvider {
+        return ResilientRecaptchaAppCheckProvider(firebaseApp, siteKey)
+    }
+}
+
+/**
+ * Resilient App Check provider backed by reCAPTCHA Enterprise Android SDK.
+ * Unlike Firebase's default RecaptchaAppCheckProvider, this never permanently caches a failed
+ * RecaptchaTasksClient task and uses an explicit 25-second timeout via Recaptcha.getTasksClient().
+ */
+private class ResilientRecaptchaAppCheckProvider(
+    private val firebaseApp: FirebaseApp,
+    private val siteKey: String
+) : AppCheckProvider {
+
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val action = RecaptchaAction.custom("fire_app_check")
+
+    @Volatile
+    private var cachedClient: RecaptchaTasksClient? = null
+
+    override fun getToken(): Task<AppCheckToken> = fetchAppCheckToken(isLimitedUse = false)
+
+    override fun getLimitedUseToken(): Task<AppCheckToken> = fetchAppCheckToken(isLimitedUse = true)
+
+    private fun fetchAppCheckToken(isLimitedUse: Boolean): Task<AppCheckToken> {
+        val app = firebaseApp.applicationContext as? Application
+            ?: return Tasks.forException(
+                FirebaseException("Application context unavailable for reCAPTCHA.")
+            )
+
+        val clientTask: Task<RecaptchaTasksClient> = cachedClient?.let { Tasks.forResult(it) }
+            ?: Recaptcha.getTasksClient(app, siteKey, RECAPTCHA_TIMEOUT_MS)
+                .continueWithTask(ioExecutor) { task ->
+                    if (task.isSuccessful) {
+                        val client = task.result
+                        cachedClient = client
+                        Tasks.forResult(client)
+                    } else {
+                        // Do NOT cache failure; allow clean retry on next attempt.
+                        cachedClient = null
+                        // Fallback once to fetchTaskClient if getTasksClient failed
+                        Recaptcha.fetchTaskClient(app, siteKey).continueWithTask(ioExecutor) { fetchTask ->
+                            if (fetchTask.isSuccessful) {
+                                cachedClient = fetchTask.result
+                                Tasks.forResult(fetchTask.result)
+                            } else {
+                                Tasks.forException(
+                                    fetchTask.exception
+                                        ?: task.exception
+                                        ?: FirebaseException("Recaptcha client initialization failed.")
+                                )
+                            }
+                        }
+                    }
+                }
+
+        return clientTask
+            .onSuccessTask(ioExecutor) { client ->
+                client.executeTask(action, RECAPTCHA_TIMEOUT_MS)
+            }
+            .onSuccessTask(ioExecutor) { recaptchaToken ->
+                Tasks.call(ioExecutor) {
+                    exchangeRecaptchaEnterpriseToken(
+                        firebaseApp = firebaseApp,
+                        recaptchaToken = recaptchaToken,
+                        isLimitedUse = isLimitedUse
+                    )
+                }
+            }
+    }
+
+    private fun exchangeRecaptchaEnterpriseToken(
+        firebaseApp: FirebaseApp,
+        recaptchaToken: String,
+        isLimitedUse: Boolean
+    ): AppCheckToken {
+        val options = firebaseApp.options
+        val projectId = options.projectId
+            ?: throw FirebaseException("Firebase projectId is missing.")
+        val appId = options.applicationId
+        val apiKey = options.apiKey
+        val context = firebaseApp.applicationContext
+
+        val endpoint =
+            "https://firebaseappcheck.googleapis.com/v1/projects/$projectId/apps/$appId:exchangeRecaptchaEnterpriseToken?key=$apiKey"
+        val url = URL(endpoint)
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 15_000
+            readTimeout = 20_000
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("X-Android-Package", context.packageName)
+            computeSigningCertSha1Hex(context)?.let { certSha1 ->
+                setRequestProperty("X-Android-Cert", certSha1)
+            }
+        }
+
+        val payloadJson = JSONObject().apply {
+            put("recaptchaEnterpriseToken", recaptchaToken)
+            if (isLimitedUse) {
+                put("limited_use", true)
+            }
+        }.toString()
+        val payloadBytes = payloadJson.toByteArray(StandardCharsets.UTF_8)
+        conn.setFixedLengthStreamingMode(payloadBytes.size)
+
+        try {
+            conn.outputStream.use { out ->
+                out.write(payloadBytes)
+            }
+
+            val status = conn.responseCode
+            val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.use { input ->
+                BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).readText()
+            }.orEmpty()
+
+            if (status !in 200..299) {
+                throw FirebaseException("AppCheck exchange HTTP $status: ${body.take(180)}")
+            }
+
+            val json = JSONObject(body)
+            val jwt = json.optString("token", "").trim()
+            if (jwt.isBlank()) {
+                throw FirebaseException("AppCheck exchange returned empty token.")
+            }
+            val ttlSeconds = parseTtlSeconds(json.optString("ttl", "3600s"))
+            val expireAtMillis = System.currentTimeMillis() + (ttlSeconds * 1000L)
+            return SimpleAppCheckToken(jwt, expireAtMillis)
+        } finally {
+            conn.disconnect()
+        }
+    }
+}
+
+private class SimpleAppCheckToken(
+    private val jwtToken: String,
+    private val expireTime: Long
+) : AppCheckToken() {
+    override fun getToken(): String = jwtToken
+    override fun getExpireTimeMillis(): Long = expireTime
+}
+
+private fun parseTtlSeconds(rawTtl: String): Long {
+    val cleaned = rawTtl.trim().removeSuffix("s")
+    return cleaned.toDoubleOrNull()?.toLong()?.coerceAtLeast(60L) ?: 3600L
+}
+
+@Suppress("DEPRECATION")
+private fun computeSigningCertSha1Hex(context: Context): String? {
+    return runCatching {
+        val pm = context.packageManager
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+            val signingInfo = info.signingInfo ?: return null
+            if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners else signingInfo.signingCertificateHistory
+        } else {
+            val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+            info.signatures
+        }
+        val certBytes = signatures?.firstOrNull()?.toByteArray() ?: return null
+        val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
+        digest.joinToString("") { "%02X".format(it) }
+    }.getOrNull()
+}
+
+private suspend fun probeRecaptchaEndpoints(): String = withContext(Dispatchers.IO) {
+    val checks = listOf(
+        "recaptcha" to "https://www.recaptcha.net/recaptcha/api3/ac",
+        "gstatic" to "https://www.gstatic.com/recaptcha/releases/",
+        "appcheck" to "https://firebaseappcheck.googleapis.com/"
+    )
+    checks.joinToString(", ") { (label, urlStr) ->
+        val status = runCatching {
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "HEAD"
+                connectTimeout = 4_000
+                readTimeout = 4_000
+                instanceFollowRedirects = false
+            }
+            try {
+                "HTTP ${conn.responseCode}"
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrElse { err ->
+            err::class.java.simpleName
+        }
+        "$label=$status"
+    }
+}
+
+private fun buildUserActionableDetail(error: Throwable, probeSummary: String): String {
+    val core = extractDeepErrorDetail(error)
+    val recaptchaCode = (error as? RecaptchaException)?.errorCode?.name
+    val isRecaptchaNetwork = recaptchaCode == "NETWORK_ERROR" ||
+        core.contains("Network Error", ignoreCase = true)
+
+    return buildString {
+        if (isRecaptchaNetwork) {
+            append("Google reCAPTCHA verify connect nahi ho paya (")
+            append(recaptchaCode ?: "NETWORK_ERROR")
+            append("). 10 sec Airplane Mode ON/OFF karein ya Wi-Fi / Private DNS (dns.google) try karein.")
+        } else {
+            append(core)
+        }
+        if (probeSummary.isNotBlank()) {
+            append(" [")
+            append(probeSummary)
+            append("]")
+        }
     }
 }
 
@@ -211,11 +457,12 @@ private fun extractDeepErrorDetail(error: Throwable): String {
     var depth = 0
     while (cur != null && depth < 3) {
         val simpleName = cur::class.java.simpleName
+        val extra = if (cur is RecaptchaException) " (${cur.errorCode.name})" else ""
         val msg = cur.message?.trim().orEmpty()
         if (msg.isNotBlank()) {
-            parts += "$simpleName: $msg"
+            parts += "$simpleName$extra: $msg"
         } else {
-            parts += simpleName
+            parts += "$simpleName$extra"
         }
         cur = cur.cause
         depth++
