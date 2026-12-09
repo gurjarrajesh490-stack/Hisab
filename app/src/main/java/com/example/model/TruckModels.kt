@@ -93,6 +93,7 @@ object MaterialTypes {
     const val NILI_DUST = "Nili Dust"
     const val SAFED_DUST = "Safed Dust"
     const val MM_20 = "20mm"
+    const val MM_20_10 = "20 + 10 mm"
     const val MM_10 = "10mm"
     const val MM_40 = "40mm / Gitti"
     const val BAJRI = "Bajri / Reta"
@@ -103,6 +104,7 @@ object MaterialTypes {
         NILI_DUST to "नीली डस्ट",
         SAFED_DUST to "सफेद डस्ट",
         MM_20 to "20mm",
+        MM_20_10 to "20 + 10 mm",
         MM_10 to "10mm",
         MM_40 to "40mm / गिट्टी",
         BAJRI to "बजरी / रेता"

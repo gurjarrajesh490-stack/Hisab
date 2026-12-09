@@ -90,6 +90,7 @@ fun OwnerManageScreen(
     supplierList: List<SupplierAccess>,
     supplierEntries: List<SupplierEntry>,
     bhadaEntries: List<BhadaEntry> = emptyList(),
+    trucks: List<com.example.model.Truck> = emptyList(),
     withdrawals: List<OwnerWithdrawal>,
     onTapAddStaff: () -> Unit,
     onEditStaffSalary: (StaffAccess) -> Unit,
@@ -104,6 +105,23 @@ fun OwnerManageScreen(
     onBlockSupplier: (SupplierAccess) -> Unit,
     onSharePartyLedgerPdf: (SupplierAccess) -> Unit = {},
     onSharePartyLedgerPdfByName: (partyName: String, supplierId: String, supplierEmail: String) -> Unit = { _, _, _ -> },
+    onAddPartyOrder: (
+        partyName: String,
+        supplierId: String,
+        supplierEmail: String,
+        truck: com.example.model.Truck?,
+        dateIso: String,
+        loadingLocation: String,
+        unloadingLocation: String,
+        materialType: String,
+        quantityTons: Double,
+        ratePerTon: Double,
+        gstPercent: Double,
+        totalAmount: Double,
+        cashReceived: Double,
+        phonePeReceived: Double,
+        extraNote: String
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
     onEditBhada: (BhadaEntry) -> Unit = {},
     onEditBhadaWithPayments: (BhadaEntry, List<SupplierEntry>) -> Unit = { b, _ -> onEditBhada(b) },
     onAddPartyJama: (partyName: String, supplierEmail: String, dateIso: String, cashAmt: Double, phonePeAmt: Double, bankAmt: Double, note: String) -> Unit = { _, _, _, _, _, _, _ -> },
@@ -261,6 +279,7 @@ fun OwnerManageScreen(
                         PartyKhataStatementDetail(
                             party = selectedParty,
                             firmName = workspace.firmName,
+                            trucks = trucks,
                             onBack = { selectedPartyKey = null },
                             onSharePdf = {
                                 onSharePartyLedgerPdfByName(
@@ -278,6 +297,25 @@ fun OwnerManageScreen(
                                     selectedParty.linkedSupplier?.id.orEmpty()
                                 )
                                 selectedPartyKey = newName.trim().lowercase(java.util.Locale.US).replace(Regex("\\s+"), " ")
+                            },
+                            onAddPartyOrder = { truck, dateIso, loadLoc, unloadLoc, mat, qty, rate, gst, total, cash, phonePe, note ->
+                                onAddPartyOrder(
+                                    selectedParty.displayName,
+                                    selectedParty.linkedSupplier?.id.orEmpty(),
+                                    selectedParty.supplierEmail,
+                                    truck,
+                                    dateIso,
+                                    loadLoc,
+                                    unloadLoc,
+                                    mat,
+                                    qty,
+                                    rate,
+                                    gst,
+                                    total,
+                                    cash,
+                                    phonePe,
+                                    note
+                                )
                             },
                             onEditBhada = onEditBhada,
                             onEditBhadaWithPayments = onEditBhadaWithPayments,
@@ -328,7 +366,7 @@ fun OwnerManageScreen(
                             Icon(Icons.Filled.Storefront, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "+ Add Party / Supplier (Route & Rate)",
+                                text = "+ नई पार्टी जोड़ें (Add Party)",
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 2
                             )
@@ -900,7 +938,11 @@ private fun SupplierAccessCard(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = supplier.email,
+                        text = if (supplier.email.endsWith("@party.truckhisab.app", ignoreCase = true) || supplier.email.isBlank()) {
+                            "बिना Gmail पार्टी (सिर्फ खाता रिकॉर्ड)"
+                        } else {
+                            supplier.email
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

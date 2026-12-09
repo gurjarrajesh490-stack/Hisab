@@ -665,6 +665,7 @@ private fun OwnerAppShell(
                             supplierList = supplierList,
                             supplierEntries = allSupplierEntries,
                             bhadaEntries = allBhadaEntries,
+                            trucks = trucks,
                             withdrawals = withdrawals,
                             activeSection = activeManageSection,
                             onSelectSection = { activeManageSection = it },
@@ -694,6 +695,25 @@ private fun OwnerAppShell(
                             },
                             onSharePartyLedgerPdfByName = { pName, supId, supEmail ->
                                 sharePartyLedgerPdf(pName, supId, supEmail)
+                            },
+                            onAddPartyOrder = { pName, supId, supEmail, truck, dateIso, loadLoc, unloadLoc, mat, qty, rate, gst, total, cash, phonePe, note ->
+                                vm.addPartyOrderEntry(
+                                    partyName = pName,
+                                    supplierId = supId,
+                                    supplierEmail = supEmail,
+                                    truck = truck ?: activeTruck ?: trucks.firstOrNull(),
+                                    dateIso = dateIso,
+                                    loadingLocation = loadLoc,
+                                    unloadingLocation = unloadLoc,
+                                    materialType = mat,
+                                    quantityTons = qty,
+                                    ratePerTon = rate,
+                                    gstPercent = gst,
+                                    totalAmount = total,
+                                    cashReceived = cash,
+                                    phonePeReceived = phonePe,
+                                    extraNote = note
+                                )
                             },
                             onEditBhada = { editingBhadaTarget = it to emptyList() },
                             onEditBhadaWithPayments = { b, pays -> editingBhadaTarget = b to pays },

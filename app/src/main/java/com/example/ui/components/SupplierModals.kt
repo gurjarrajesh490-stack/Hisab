@@ -84,7 +84,10 @@ fun AddOrEditSupplierDialog(
     val isEdit = existingSupplier != null
     val semantic = LocalTruckSemanticColors.current
 
-    var email by remember { mutableStateOf(existingSupplier?.email.orEmpty()) }
+    val initialEmail = existingSupplier?.email.orEmpty().let { raw ->
+        if (raw.endsWith("@party.truckhisab.app", ignoreCase = true)) "" else raw
+    }
+    var email by remember { mutableStateOf(initialEmail) }
     var name by remember { mutableStateOf(existingSupplier?.supplierName.orEmpty()) }
     var category by remember {
         mutableStateOf(
@@ -114,11 +117,14 @@ fun AddOrEditSupplierDialog(
             }.orEmpty()
         )
     }
-    var ratePerTonText by remember {
+    val existingRatePerTon = existingSupplier?.ratePerTon ?: 0.0
+    var showDriverKharcha by remember {
         mutableStateOf(
-            existingSupplier?.ratePerTon?.takeIf { it > 0.0 }?.let {
-                if (it % 1.0 == 0.0) it.toLong().toString() else it.toString()
-            }.orEmpty()
+            isEdit && (
+                (existingSupplier?.distanceKm ?: 0.0) > 0.0 ||
+                    (existingSupplier?.tripDriverKharcha ?: 0.0) > 0.0 ||
+                    (existingSupplier?.salaryDriverKharcha ?: 0.0) > 0.0
+                )
         )
     }
     var autoApprove by remember { mutableStateOf(true) }
@@ -128,7 +134,7 @@ fun AddOrEditSupplierDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = if (isEdit) "Edit Supplier & Driver Kharcha" else "+ Add Supplier & Route Rate",
+                text = if (isEdit) "पार्टी एडिट करें (Edit Party)" else "+ नई पार्टी जोड़ें (Add Party)",
                 fontWeight = FontWeight.Bold
             )
         },
@@ -141,43 +147,31 @@ fun AddOrEditSupplierDialog(
                     Text(err!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
 
-                if (isEdit) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
-                            Text(
-                                text = "Supplier Email ID",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(email, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                } else {
-                    OutlinedTextField(
-                        value = email,
-                        onValueChange = { email = it },
-                        label = { Text("Supplier Google Email ID *") },
-                        placeholder = { Text("supplier@gmail.com") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        modifier = Modifier.fillMaxWidth().testTag("add_supplier_email_input")
-                    )
-                }
-
+                // 1. Party Name FIRST & REQUIRED
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Supplier / Plant / Party Name *") },
-                    placeholder = { Text("e.g. Neemrana Plant / Alwar Steel / Gurugram Hub") },
+                    onValueChange = {
+                        name = it
+                        err = null
+                    },
+                    label = { Text("पार्टी / सप्लायर का नाम *") },
+                    placeholder = { Text("जैसे: नरेश मुसनौता / नरेन्द्र नीमराणा / राकेश") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("add_supplier_name_input")
                 )
 
-                Text("Supplier Category", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                // 2. City / Address (Optional)
+                OutlinedTextField(
+                    value = routeLocation,
+                    onValueChange = { routeLocation = it },
+                    label = { Text("शहर / पता (Optional)") },
+                    placeholder = { Text("जैसे: पाटन / नीमराणा / अलवर") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("supplier_route_location_input")
+                )
+
+                // 3. Party Category
+                Text("पार्टी प्रकार (Category)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -191,95 +185,123 @@ fun AddOrEditSupplierDialog(
                     }
                 }
 
-                // Route & Distance-based Driver Kharcha Setup
+                // 4. Optional Gmail (ONLY needed if the party will log in on their phone)
+                if (isEdit) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text(
+                                text = "पार्टी Gmail ID (ऐप लॉगिन)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = email.ifBlank { "ऐप लॉगिन नहीं (बिना Gmail पार्टी)" },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = email,
+                        onValueChange = {
+                            email = it
+                            err = null
+                        },
+                        label = { Text("पार्टी Gmail ID (Optional — सिर्फ लॉगिन के लिए)") },
+                        placeholder = { Text("लॉगिन नहीं करते तो खाली छोड़ दें") },
+                        supportingText = {
+                            Text("यदि यह पार्टी ऐप में लॉगिन नहीं करती, तो Gmail डालना ज़रूरी नहीं है।")
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        modifier = Modifier.fillMaxWidth().testTag("add_supplier_email_input")
+                    )
+                }
+
+                // Helpful guidance: Orders / Item / Quantity / Rate / GST go inside the party
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = semantic.amberContainer.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
-                        modifier = Modifier.padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    Text(
+                        text = "पार्टी सेव करने के बाद पार्टी पर टैप करके लोडिंग, अनलोडिंग, माल (Item), क्वांटिटी, रेट व GST के साथ ऑर्डर जोड़ें।",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+
+                // Optional collapsible Driver Kharcha Rate (for routes with fixed driver bhatta)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "ड्राइवर रूट खर्चा सेट करें (Optional)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Switch(
+                        checked = showDriverKharcha,
+                        onCheckedChange = { showDriverKharcha = it }
+                    )
+                }
+
+                if (showDriverKharcha) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = semantic.amberContainer.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = "सप्लायर / दूरी अनुसार ड्राइवर खर्चा (Driver Kharcha Rate)",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = semantic.onAmberContainer
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = routeLocation,
-                                onValueChange = { routeLocation = it },
-                                label = { Text("शहर / रूट (Location)") },
-                                placeholder = { Text("Neemrana / Alwar") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1.4f).testTag("supplier_route_location_input")
-                            )
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             OutlinedTextField(
                                 value = distanceText,
                                 onValueChange = { distanceText = it.filter { c -> c.isDigit() || c == '.' } },
-                                label = { Text("दूरी (km)") },
+                                label = { Text("दूरी (km — Optional)") },
                                 placeholder = { Text("120") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                modifier = Modifier.weight(0.9f).testTag("supplier_distance_input")
+                                modifier = Modifier.fillMaxWidth().testTag("supplier_distance_input")
+                            )
+                            OutlinedTextField(
+                                value = tripKharchaText,
+                                onValueChange = { tripKharchaText = it.filter { c -> c.isDigit() || c == '.' } },
+                                label = { Text("ट्रिप पर ड्राइवर खर्चा (₹)") },
+                                placeholder = { Text("जैसे: 1200 / 2000") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.fillMaxWidth().testTag("supplier_trip_kharcha_input")
+                            )
+                            OutlinedTextField(
+                                value = salaryKharchaText,
+                                onValueChange = { salaryKharchaText = it.filter { c -> c.isDigit() || c == '.' } },
+                                label = { Text("सैलरी ड्राइवर अतिरिक्त खर्चा (₹)") },
+                                placeholder = { Text("जैसे: 400 / 700") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.fillMaxWidth().testTag("supplier_salary_kharcha_input")
                             )
                         }
-
-                        OutlinedTextField(
-                            value = tripKharchaText,
-                            onValueChange = { tripKharchaText = it.filter { c -> c.isDigit() || c == '.' } },
-                            label = { Text("ट्रिप पर ड्राइवर खर्चा (₹) — Per Trip Rate") },
-                            placeholder = { Text("जैसे: Neemrana 1200, Alwar 1200, Gurugram 2000") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier.fillMaxWidth().testTag("supplier_trip_kharcha_input")
-                        )
-
-                        OutlinedTextField(
-                            value = salaryKharchaText,
-                            onValueChange = { salaryKharchaText = it.filter { c -> c.isDigit() || c == '.' } },
-                            label = { Text("सैलरी ड्राइवर का अतिरिक्त दूरी खर्चा (₹)") },
-                            placeholder = { Text("मंथली सैलरी के साथ मिलने वाला खर्चा, जैसे: 400 / 700") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier.fillMaxWidth().testTag("supplier_salary_kharcha_input")
-                        )
-
-                        OutlinedTextField(
-                            value = ratePerTonText,
-                            onValueChange = { ratePerTonText = it.filter { c -> c.isDigit() || c == '.' } },
-                            label = { Text("माल का रेट प्रति टन (₹/टन — Optional)") },
-                            placeholder = { Text("यदि इस पार्टी में माल टन में जाता है, जैसे: 850") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier.fillMaxWidth().testTag("supplier_rate_per_ton_input")
-                        )
-
-                        val previewTrip = tripKharchaText.toDoubleOrNull() ?: 0.0
-                        val previewSal = salaryKharchaText.toDoubleOrNull() ?: 0.0
-                        val previewTon = ratePerTonText.toDoubleOrNull() ?: 0.0
-                        val locDisplay = routeLocation.trim().ifBlank { name.trim().ifBlank { "इस सप्लायर" } }
-                        val distDisplay = distanceText.toDoubleOrNull()?.takeIf { it > 0.0 }?.let {
-                            " (${if (it % 1.0 == 0.0) it.toLong() else it} km)"
-                        }.orEmpty()
-                        val tonDisplay = if (previewTon > 0.0) " • रेट: ${InrFormatter.format(previewTon)}/टन" else ""
-                        Text(
-                            text = "$locDisplay$distDisplay$tonDisplay • ट्रिप खर्चा ${InrFormatter.format(previewTrip)} • सैलरी खर्चा ${InrFormatter.format(previewSal)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = semantic.onAmberContainer
-                        )
                     }
                 }
 
-                if (!isEdit) {
+                if (!isEdit && email.trim().isNotBlank()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Approve Immediately", style = MaterialTheme.typography.bodySmall)
+                        Text("लॉगिन तुरंत Approve करें", style = MaterialTheme.typography.bodySmall)
                         Switch(checked = autoApprove, onCheckedChange = { autoApprove = it })
                     }
                 }
@@ -289,14 +311,15 @@ fun AddOrEditSupplierDialog(
             Button(
                 onClick = {
                     val cleanEmail = email.trim().lowercase()
-                    val dist = distanceText.toDoubleOrNull() ?: 0.0
-                    val tripAmt = tripKharchaText.toDoubleOrNull() ?: 0.0
-                    val salAmt = salaryKharchaText.toDoubleOrNull() ?: 0.0
-                    val tonRate = ratePerTonText.toDoubleOrNull() ?: 0.0
+                    val dist = if (showDriverKharcha) distanceText.toDoubleOrNull() ?: 0.0 else 0.0
+                    val tripAmt = if (showDriverKharcha) tripKharchaText.toDoubleOrNull() ?: 0.0 else 0.0
+                    val salAmt = if (showDriverKharcha) salaryKharchaText.toDoubleOrNull() ?: 0.0 else 0.0
                     when {
-                        !isEdit && !cleanEmail.contains("@") -> err = "Valid Email ID daalein"
-                        name.isBlank() -> err = "Supplier / Party Name daalein"
-                        dist < 0.0 || tripAmt < 0.0 || salAmt < 0.0 || tonRate < 0.0 -> err = "दूरी, रेट और खर्चा 0 या उससे ज़्यादा होना चाहिए"
+                        name.isBlank() -> err = "कृपया पार्टी का नाम लिखें"
+                        !isEdit && cleanEmail.isNotBlank() && !cleanEmail.contains("@") ->
+                            err = "सही Gmail ID डालें या खाली छोड़ दें"
+                        dist < 0.0 || tripAmt < 0.0 || salAmt < 0.0 ->
+                            err = "दूरी और खर्चा 0 या उससे ज़्यादा होना चाहिए"
                         else -> {
                             onSave(
                                 cleanEmail,
@@ -306,7 +329,7 @@ fun AddOrEditSupplierDialog(
                                 dist,
                                 tripAmt,
                                 salAmt,
-                                tonRate,
+                                existingRatePerTon,
                                 autoApprove
                             )
                             onDismiss()
@@ -314,9 +337,9 @@ fun AddOrEditSupplierDialog(
                     }
                 },
                 modifier = Modifier.testTag("add_supplier_confirm_button")
-            ) { Text(if (isEdit) "Update Supplier" else "Save Supplier") }
+            ) { Text(if (isEdit) "पार्टी अपडेट करें" else "पार्टी सेव करें") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("रद्द करें") } }
     )
 }
 

@@ -1714,7 +1714,7 @@ class TruckHisabRepository(
         return try {
             val uid = requireUserId()
             require(uid == workspace.ownerId) { "Only Owner can add suppliers" }
-            val cleanEmail = email.trim().lowercase().take(120)
+            val rawEmail = email.trim().lowercase().take(120)
             val cleanName = supplierName.trim().take(60)
             val cleanCategory = category.takeIf { it in SupplierCategories.ALL } ?: SupplierCategories.LOADING_PARTY
             val cleanLocation = routeLocation.trim().take(100)
@@ -1722,8 +1722,18 @@ class TruckHisabRepository(
             val cleanTripKharcha = tripDriverKharcha.coerceIn(0.0, 100000000.0)
             val cleanSalaryKharcha = salaryDriverKharcha.coerceIn(0.0, 100000000.0)
             val cleanRatePerTon = ratePerTon.coerceIn(0.0, 100000000.0)
-            require(cleanEmail.contains("@") && cleanEmail.length >= 5) { "Valid Supplier Email ID daalein" }
-            require(cleanName.isNotBlank()) { "Supplier Name daalein" }
+            require(cleanName.isNotBlank()) { "पार्टी / सप्लायर का नाम डालें" }
+            val cleanEmail = if (rawEmail.isBlank()) {
+                val slug = cleanName.lowercase()
+                    .replace(Regex("[^a-z0-9]+"), "")
+                    .ifBlank { "party${kotlin.math.abs(cleanName.hashCode()) % 100000}" }
+                    .take(28)
+                "$slug@party.truckhisab.app"
+            } else {
+                require(rawEmail.contains("@") && rawEmail.length >= 5) { "सही Gmail ID डालें या खाली छोड़ दें" }
+                rawEmail
+            }
+            val isLoginEmail = !cleanEmail.endsWith("@party.truckhisab.app")
 
             val docRef = db.collection("supplier_access").document()
             docRef.set(
@@ -1761,7 +1771,7 @@ class TruckHisabRepository(
                 status = initialStatus
             )
             val updatedSuppliers = allSuppliers + createdRecord
-            val nextApproved = if (initialStatus == AccessStatus.APPROVED) {
+            val nextApproved = if (initialStatus == AccessStatus.APPROVED && isLoginEmail) {
                 (workspace.approvedSupplierEmails + cleanEmail).distinct().take(30)
             } else {
                 workspace.approvedSupplierEmails

@@ -438,9 +438,24 @@ private data class PartyStatementDisplayRow(
 fun PartyKhataStatementDetail(
     party: PartyDirectoryItem,
     firmName: String,
+    trucks: List<Truck> = emptyList(),
     onBack: () -> Unit,
     onSharePdf: () -> Unit,
     onRenameParty: (newName: String) -> Unit = {},
+    onAddPartyOrder: (
+        truck: Truck?,
+        dateIso: String,
+        loadingLocation: String,
+        unloadingLocation: String,
+        materialType: String,
+        quantityTons: Double,
+        ratePerTon: Double,
+        gstPercent: Double,
+        totalAmount: Double,
+        cashReceived: Double,
+        phonePeReceived: Double,
+        extraNote: String
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
     onEditBhada: (BhadaEntry) -> Unit,
     onEditBhadaWithPayments: (BhadaEntry, List<SupplierEntry>) -> Unit = { b, _ -> onEditBhada(b) },
     onAddPartyJama: (dateIso: String, cashAmt: Double, phonePeAmt: Double, bankAmt: Double, note: String) -> Unit = { _, _, _, _, _ -> },
@@ -458,6 +473,7 @@ fun PartyKhataStatementDetail(
     var showBulkDeleteConfirm by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var showBakayaJamaDialog by remember { mutableStateOf(false) }
+    var showAddOrderDialog by remember { mutableStateOf(false) }
 
     // Build chronological statement rows preserving EVERY individual payment line (just like the screenshot)
     val statementRows = remember(party.bhadaEntries, party.supplierEntries) {
@@ -522,8 +538,12 @@ fun PartyKhataStatementDetail(
                             val routeSub = listOf(decoded.loadingLocation, decoded.unloadingLocation)
                                 .filter { it.isNotBlank() }
                                 .joinToString(" → ")
+                            val (parsedGst, _) = extractGstFromNote(decoded.extraNote)
+                            val gstSuffix = if (parsedGst > 0.0) " + GST ${fmtRt(parsedGst)}%" else ""
                             val wtRate = if (b.billingMode == BhadaBillingModes.PER_TON && b.weightTons > 0.0 && b.ratePerTon > 0.0) {
-                                "${fmtCompactWt(b.weightTons)}×${fmtRt(b.ratePerTon)}"
+                                "${fmtCompactWt(b.weightTons)}×${fmtRt(b.ratePerTon)}$gstSuffix"
+                            } else if (parsedGst > 0.0) {
+                                "GST ${fmtRt(parsedGst)}%"
                             } else "—"
                             rows += PartyStatementDisplayRow(
                                 key = "bhada_${b.id}",
@@ -646,6 +666,42 @@ fun PartyKhataStatementDetail(
             HorizontalDivider(thickness = 2.dp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 2.dp))
         }
 
+        // Primary Party Actions: Add Order (Loading/Unloading/Item/Qty/Rate/GST/Auto Total) + Quick Jama
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button(
+                onClick = { showAddOrderDialog = true },
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = NavyHeader, contentColor = Color.White),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .weight(1.35f)
+                    .heightIn(min = 48.dp)
+                    .testTag("party_add_order_button")
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(5.dp))
+                Text("नया माल / ऑर्डर जोड़ें", fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+            OutlinedButton(
+                onClick = { showBakayaJamaDialog = true },
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.2.dp, CashGreen),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = CashGreen),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .weight(0.85f)
+                    .heightIn(min = 48.dp)
+                    .testTag("party_quick_jama_button")
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(3.dp))
+                Text("जमा डालें", fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+        }
+
         // Full Mobile-Width Navy Statement Table (ZERO horizontal scrolling — all 5 columns fit cleanly on screen!)
         if (statementRows.isEmpty()) {
             Surface(
@@ -658,14 +714,25 @@ fun PartyKhataStatementDetail(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "इस पार्टी की अभी कोई माल ट्रिप या जमा एंट्री नहीं है।",
+                        text = "इस पार्टी की अभी कोई माल ऑर्डर या जमा एंट्री नहीं है। ऊपर '+ नया माल / ऑर्डर जोड़ें' दबाकर लोडिंग, अनलोडिंग, Item, क्वांटिटी, रेट व GST के साथ ऑर्डर जोड़ें।",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Button(
+                        onClick = { showAddOrderDialog = true },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = NavyHeader, contentColor = Color.White),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("party_empty_add_order_button")
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("पहला माल / ऑर्डर जोड़ें (Item, Qty, Rate, GST)", fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
                         onClick = { showBakayaJamaDialog = true },
                         shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = CashGreen, contentColor = Color.White),
+                        border = BorderStroke(1.dp, CashGreen),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = CashGreen),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("party_bakaya_jama_button")
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1131,6 +1198,43 @@ fun PartyKhataStatementDetail(
             }
         )
     }
+
+    // Party Order Entry Dialog (Loading, Unloading, Item, Qty, Rate, GST, Auto Total + Save / More Add / Edit)
+    if (showAddOrderDialog) {
+        PartyOrderEntryDialog(
+            partyName = party.displayName,
+            defaultUnloadingLocation = party.linkedSupplier?.routeLocation.orEmpty(),
+            trucks = trucks,
+            latestSavedBhada = party.bhadaEntries.lastOrNull(),
+            onDismiss = { showAddOrderDialog = false },
+            onSaveOrders = { orders ->
+                orders.forEach { o ->
+                    onAddPartyOrder(
+                        o.truck,
+                        o.dateIso,
+                        o.loadingLocation,
+                        o.unloadingLocation,
+                        o.materialType,
+                        o.quantityTons,
+                        o.ratePerTon,
+                        o.gstPercent,
+                        o.totalAmount,
+                        o.cashReceived,
+                        o.phonePeReceived,
+                        o.extraNote
+                    )
+                }
+                showAddOrderDialog = false
+            },
+            onEditLatestSaved = { latest ->
+                showAddOrderDialog = false
+                val matchingPays = party.supplierEntries.filter {
+                    it.dateIso == latest.dateIso && it.entryType == SupplierEntryTypes.PAYMENT
+                }
+                onEditBhadaWithPayments(latest, matchingPays)
+            }
+        )
+    }
 }
 
 @Composable
@@ -1495,6 +1599,9 @@ fun EditBhadaEntryDialog(
     val decoded = remember(entry.id) {
         RouteLocationCodec.decode(DriverTruckCodec.stripPaymentModeTag(entry.routeNote))
     }
+    val (initialGstPercent, initialCleanNote) = remember(entry.id) {
+        extractGstFromNote(decoded.extraNote)
+    }
     val existingCashEntry = remember(entry.id, existingRowPayments) {
         existingRowPayments.firstOrNull { pay ->
             val cat = SupplierLedgerMatcher.classifyPaymentCategory("${pay.itemTitle} ${pay.note}")
@@ -1518,13 +1625,25 @@ fun EditBhadaEntryDialog(
     var materialType by remember { mutableStateOf(entry.materialType) }
     var loadingLoc by remember { mutableStateOf(decoded.loadingLocation) }
     var unloadingLoc by remember { mutableStateOf(decoded.unloadingLocation) }
-    var extraNote by remember { mutableStateOf(decoded.extraNote) }
+    var extraNote by remember { mutableStateOf(initialCleanNote) }
     var weightText by remember { mutableStateOf(if (entry.weightTons > 0.0) fmtWt(entry.weightTons) else "") }
     var rateText by remember { mutableStateOf(if (entry.ratePerTon > 0.0) fmtRt(entry.ratePerTon) else "") }
+    var gstText by remember { mutableStateOf(if (initialGstPercent > 0.0) fmtRt(initialGstPercent) else "") }
     var amountText by remember { mutableStateOf(fmtInitialAmt(entry.amount)) }
     var cashAmountText by remember(existingCashEntry?.id) { mutableStateOf(fmtInitialAmt(existingCashEntry?.amount)) }
     var phonePeAmountText by remember(existingPhonePeEntry?.id) { mutableStateOf(fmtInitialAmt(existingPhonePeEntry?.amount)) }
     var err by remember { mutableStateOf<String?>(null) }
+
+    fun recalcEditTotal(wStr: String, rStr: String, gStr: String) {
+        val w = wStr.toDoubleOrNull() ?: 0.0
+        val r = rStr.toDoubleOrNull() ?: 0.0
+        val g = gStr.toDoubleOrNull() ?: 0.0
+        if (w > 0.0 && r > 0.0) {
+            val base = w * r
+            val withGst = base + (base * g / 100.0)
+            amountText = withGst.roundToLong().toString()
+        }
+    }
 
     val cashPreview = cashAmountText.toDoubleOrNull() ?: 0.0
     val phonePePreview = phonePeAmountText.toDoubleOrNull() ?: 0.0
@@ -1582,13 +1701,9 @@ fun EditBhadaEntryDialog(
                         onValueChange = { raw ->
                             val clean = raw.filter { it.isDigit() || it == '.' }
                             weightText = clean
-                            val w = clean.toDoubleOrNull() ?: 0.0
-                            val r = rateText.toDoubleOrNull() ?: 0.0
-                            if (w > 0.0 && r > 0.0) {
-                                amountText = (w * r).roundToLong().toString()
-                            }
+                            recalcEditTotal(clean, rateText, gstText)
                         },
-                        label = { Text("वजन (टन)") },
+                        label = { Text("क्वांटिटी (टन)") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f)
@@ -1598,11 +1713,7 @@ fun EditBhadaEntryDialog(
                         onValueChange = { raw ->
                             val clean = raw.filter { it.isDigit() || it == '.' }
                             rateText = clean
-                            val w = weightText.toDoubleOrNull() ?: 0.0
-                            val r = clean.toDoubleOrNull() ?: 0.0
-                            if (w > 0.0 && r > 0.0) {
-                                amountText = (w * r).roundToLong().toString()
-                            }
+                            recalcEditTotal(weightText, clean, gstText)
                         },
                         label = { Text("भाव / रेट (₹)") },
                         singleLine = true,
@@ -1611,10 +1722,42 @@ fun EditBhadaEntryDialog(
                     )
                 }
 
+                // GST % selector + custom input
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf("0", "5", "12", "18").forEach { pct ->
+                        val isSel = (gstText.ifBlank { "0" }) == pct
+                        FilterChip(
+                            selected = isSel,
+                            onClick = {
+                                gstText = if (pct == "0") "" else pct
+                                recalcEditTotal(weightText, rateText, gstText)
+                            },
+                            label = { Text("GST $pct%", style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = gstText,
+                    onValueChange = { raw ->
+                        val clean = raw.filter { it.isDigit() || it == '.' }
+                        gstText = clean
+                        recalcEditTotal(weightText, rateText, clean)
+                    },
+                    label = { Text("GST (%) — Optional") },
+                    placeholder = { Text("0 / 5 / 12 / 18") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
                 OutlinedTextField(
                     value = amountText,
                     onValueChange = { amountText = it.filter { c -> c.isDigit() || c == '.' } },
-                    label = { Text("कुल राशि (₹) *") },
+                    label = { Text("कुल राशि / Auto Total (₹) *") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth().testTag("edit_bhada_amount_input")
@@ -1727,6 +1870,7 @@ fun EditBhadaEntryDialog(
                     val amt = amountText.toDoubleOrNull() ?: 0.0
                     val w = weightText.toDoubleOrNull() ?: 0.0
                     val r = rateText.toDoubleOrNull() ?: 0.0
+                    val gstVal = gstText.toDoubleOrNull() ?: 0.0
                     val newCash = cashAmountText.toDoubleOrNull() ?: 0.0
                     val newPhonePe = phonePeAmountText.toDoubleOrNull() ?: 0.0
                     when {
@@ -1734,6 +1878,7 @@ fun EditBhadaEntryDialog(
                         amt <= 0.0 -> err = "सही राशि (₹) डालें"
                         else -> {
                             val mode = if (w > 0.0 && r > 0.0) BhadaBillingModes.PER_TON else BhadaBillingModes.FIXED
+                            val finalNote = attachGstToNote(gstVal, extraNote.trim())
                             if (onSaveWithPayments != null) {
                                 onSaveWithPayments(
                                     entry.id,
@@ -1742,7 +1887,7 @@ fun EditBhadaEntryDialog(
                                     materialType.trim(),
                                     loadingLoc.trim(),
                                     unloadingLoc.trim(),
-                                    extraNote.trim(),
+                                    finalNote,
                                     mode,
                                     w,
                                     r,
@@ -1762,7 +1907,7 @@ fun EditBhadaEntryDialog(
                                     materialType.trim(),
                                     loadingLoc.trim(),
                                     unloadingLoc.trim(),
-                                    extraNote.trim(),
+                                    finalNote,
                                     mode,
                                     w,
                                     r,
@@ -1782,6 +1927,577 @@ fun EditBhadaEntryDialog(
             TextButton(onClick = onDismiss) { Text("रद्द करें") }
         }
     )
+}
+
+/**
+ * Draft item used inside [PartyOrderEntryDialog] so Owner can add multiple orders via
+ * "+ More Add", edit any queued item inline, and save all orders together!
+ */
+data class PartyOrderDraftItem(
+    val id: String,
+    val truck: Truck?,
+    val dateIso: String,
+    val loadingLocation: String,
+    val unloadingLocation: String,
+    val materialType: String,
+    val quantityTons: Double,
+    val ratePerTon: Double,
+    val gstPercent: Double,
+    val totalAmount: Double,
+    val cashReceived: Double,
+    val phonePeReceived: Double,
+    val extraNote: String
+)
+
+/**
+ * Dedicated Party Order Entry Dialog opened from inside a Party's Khata screen:
+ * Loading Location, Unloading Location, Item, Quantity, Rate, GST %, Auto Total,
+ * optional immediate Cash/PhonePe, and bottom actions: Save, + More Add, and Edit.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun PartyOrderEntryDialog(
+    partyName: String,
+    defaultUnloadingLocation: String = "",
+    trucks: List<Truck> = emptyList(),
+    latestSavedBhada: BhadaEntry? = null,
+    onDismiss: () -> Unit,
+    onSaveOrders: (List<PartyOrderDraftItem>) -> Unit,
+    onEditLatestSaved: ((BhadaEntry) -> Unit)? = null
+) {
+    var selectedTruck by remember { mutableStateOf(trucks.firstOrNull()) }
+    var dateIso by remember { mutableStateOf(DateUtils.todayIso()) }
+    var loadingLoc by remember { mutableStateOf("") }
+    var unloadingLoc by remember { mutableStateOf(defaultUnloadingLocation) }
+    var materialType by remember { mutableStateOf("") }
+    var qtyText by remember { mutableStateOf("") }
+    var rateText by remember { mutableStateOf("") }
+    var gstText by remember { mutableStateOf("") }
+    var totalText by remember { mutableStateOf("") }
+    var cashText by remember { mutableStateOf("") }
+    var phonePeText by remember { mutableStateOf("") }
+    var noteText by remember { mutableStateOf("") }
+    var err by remember { mutableStateOf<String?>(null) }
+
+    var queuedOrders by remember { mutableStateOf<List<PartyOrderDraftItem>>(emptyList()) }
+    var editingQueuedId by remember { mutableStateOf<String?>(null) }
+
+    val qtyVal = qtyText.toDoubleOrNull() ?: 0.0
+    val rateVal = rateText.toDoubleOrNull() ?: 0.0
+    val gstVal = gstText.toDoubleOrNull() ?: 0.0
+    val baseSubtotal = if (qtyVal > 0.0 && rateVal > 0.0) qtyVal * rateVal else 0.0
+    val gstRupees = if (baseSubtotal > 0.0 && gstVal > 0.0) baseSubtotal * gstVal / 100.0 else 0.0
+
+    fun recalcAutoTotal(qStr: String, rStr: String, gStr: String) {
+        val q = qStr.toDoubleOrNull() ?: 0.0
+        val r = rStr.toDoubleOrNull() ?: 0.0
+        val g = gStr.toDoubleOrNull() ?: 0.0
+        if (q > 0.0 && r > 0.0) {
+            val base = q * r
+            val auto = base + (base * g / 100.0)
+            totalText = auto.roundToLong().toString()
+        }
+    }
+
+    fun clearItemFieldsKeepRoute() {
+        materialType = ""
+        qtyText = ""
+        rateText = ""
+        gstText = ""
+        totalText = ""
+        cashText = ""
+        phonePeText = ""
+        noteText = ""
+        editingQueuedId = null
+        err = null
+    }
+
+    fun loadDraftIntoForm(draft: PartyOrderDraftItem) {
+        selectedTruck = draft.truck ?: selectedTruck
+        dateIso = draft.dateIso
+        loadingLoc = draft.loadingLocation
+        unloadingLoc = draft.unloadingLocation
+        materialType = draft.materialType
+        qtyText = if (draft.quantityTons > 0.0) fmtCompactWt(draft.quantityTons) else ""
+        rateText = if (draft.ratePerTon > 0.0) fmtRt(draft.ratePerTon) else ""
+        gstText = if (draft.gstPercent > 0.0) fmtRt(draft.gstPercent) else ""
+        totalText = if (draft.totalAmount > 0.0) draft.totalAmount.roundToLong().toString() else ""
+        cashText = if (draft.cashReceived > 0.0) draft.cashReceived.roundToLong().toString() else ""
+        phonePeText = if (draft.phonePeReceived > 0.0) draft.phonePeReceived.roundToLong().toString() else ""
+        noteText = draft.extraNote
+        editingQueuedId = draft.id
+        err = null
+    }
+
+    fun buildCurrentDraftOrNull(): PartyOrderDraftItem? {
+        val total = totalText.toDoubleOrNull() ?: 0.0
+        if (materialType.isBlank() && total <= 0.0 && qtyVal <= 0.0) return null
+        if (total <= 0.0) {
+            err = "कृपया क्वांटिटी × रेट या कुल राशि (₹) डालें"
+            return null
+        }
+        return PartyOrderDraftItem(
+            id = editingQueuedId ?: "order_${System.nanoTime()}",
+            truck = selectedTruck,
+            dateIso = dateIso,
+            loadingLocation = loadingLoc.trim(),
+            unloadingLocation = unloadingLoc.trim(),
+            materialType = materialType.trim().ifBlank { "माल / ऑर्डर" },
+            quantityTons = qtyVal,
+            ratePerTon = rateVal,
+            gstPercent = gstVal,
+            totalAmount = total,
+            cashReceived = cashText.toDoubleOrNull() ?: 0.0,
+            phonePeReceived = phonePeText.toDoubleOrNull() ?: 0.0,
+            extraNote = noteText.trim()
+        )
+    }
+
+    fun upsertIntoQueue(draft: PartyOrderDraftItem): List<PartyOrderDraftItem> {
+        return if (queuedOrders.any { it.id == draft.id }) {
+            queuedOrders.map { if (it.id == draft.id) draft else it }
+        } else {
+            queuedOrders + draft
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = if (editingQueuedId != null) "ऑर्डर एडिट करें" else "+ नया माल / ऑर्डर जोड़ें",
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    text = partyName + if (queuedOrders.isNotEmpty()) " • ${queuedOrders.size} ऑर्डर तैयार" else "",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (err != null) {
+                    Text(err!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+
+                // Queued orders added via "+ More Add" — each has inline Edit & Delete!
+                if (queuedOrders.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = CashGreen.copy(alpha = 0.09f),
+                        border = BorderStroke(1.dp, CashGreen.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "जुड़े हुए ऑर्डर (${queuedOrders.size}) — एडिट करने के लिए ✏️ दबाएं",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = CashGreen
+                            )
+                            queuedOrders.forEachIndexed { idx, item ->
+                                val isBeingEdited = item.id == editingQueuedId
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (isBeingEdited) PhonePeBlue.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "${idx + 1}. ${MaterialTypes.displayLabel(item.materialType)} — ₹${fmtIndian(item.totalAmount)}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            val meta = buildList {
+                                                if (item.loadingLocation.isNotBlank() || item.unloadingLocation.isNotBlank()) {
+                                                    add(listOf(item.loadingLocation, item.unloadingLocation).filter { it.isNotBlank() }.joinToString(" → "))
+                                                }
+                                                if (item.quantityTons > 0 && item.ratePerTon > 0) {
+                                                    add("${fmtCompactWt(item.quantityTons)}×${fmtRt(item.ratePerTon)}")
+                                                }
+                                                if (item.gstPercent > 0) add("GST ${fmtRt(item.gstPercent)}%")
+                                            }.joinToString(" • ")
+                                            if (meta.isNotBlank()) {
+                                                Text(
+                                                    text = meta,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = { loadDraftIntoForm(item) },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(Icons.Filled.Edit, contentDescription = "ऑर्डर एडिट करें", tint = PhonePeBlue, modifier = Modifier.size(16.dp))
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                queuedOrders = queuedOrders.filterNot { it.id == item.id }
+                                                if (editingQueuedId == item.id) editingQueuedId = null
+                                            },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(Icons.Filled.Delete, contentDescription = "ऑर्डर हटाएं", tint = DangerRed, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 1. Date
+                DatePickerField(
+                    label = "दिनांक (Date)",
+                    dateIso = dateIso,
+                    onDateSelected = { dateIso = it }
+                )
+
+                // 2. Loading & Unloading Location
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = loadingLoc,
+                        onValueChange = { loadingLoc = it },
+                        label = { Text("लोडिंग जगह") },
+                        placeholder = { Text("पाटन / क्रेशर") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("party_order_loading_input")
+                    )
+                    OutlinedTextField(
+                        value = unloadingLoc,
+                        onValueChange = { unloadingLoc = it },
+                        label = { Text("अनलोड जगह") },
+                        placeholder = { Text("नीमराणा / साइट") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("party_order_unloading_input")
+                    )
+                }
+
+                // 3. Item / Material
+                Text("Item / माल का प्रकार", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    MaterialTypes.PRESETS.forEach { (presetKey, presetLabel) ->
+                        FilterChip(
+                            selected = materialType.equals(presetKey, ignoreCase = true),
+                            onClick = {
+                                materialType = presetKey
+                                err = null
+                            },
+                            label = { Text(presetLabel, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = materialType,
+                    onValueChange = {
+                        materialType = it
+                        err = null
+                    },
+                    label = { Text("Item / माल का नाम *") },
+                    placeholder = { Text("जैसे: सफेद डस्ट / नीली डस्ट / 20 + 10 mm") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("party_order_item_input")
+                )
+
+                // 4. Quantity & Rate
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = qtyText,
+                        onValueChange = { raw ->
+                            val clean = raw.filter { it.isDigit() || it == '.' }
+                            qtyText = clean
+                            err = null
+                            recalcAutoTotal(clean, rateText, gstText)
+                        },
+                        label = { Text("क्वांटिटी (टन)") },
+                        placeholder = { Text("44.100") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f).testTag("party_order_qty_input")
+                    )
+                    OutlinedTextField(
+                        value = rateText,
+                        onValueChange = { raw ->
+                            val clean = raw.filter { it.isDigit() || it == '.' }
+                            rateText = clean
+                            err = null
+                            recalcAutoTotal(qtyText, clean, gstText)
+                        },
+                        label = { Text("रेट / भाव (₹)") },
+                        placeholder = { Text("650") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f).testTag("party_order_rate_input")
+                    )
+                }
+
+                // 5. GST (%) Quick Chips + Custom Input
+                Text("GST (%)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf("0", "5", "12", "18").forEach { pct ->
+                        val isSel = (gstText.ifBlank { "0" }) == pct
+                        FilterChip(
+                            selected = isSel,
+                            onClick = {
+                                gstText = if (pct == "0") "" else pct
+                                recalcAutoTotal(qtyText, rateText, gstText)
+                            },
+                            label = { Text("$pct%", style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = gstText,
+                    onValueChange = { raw ->
+                        val clean = raw.filter { it.isDigit() || it == '.' }
+                        gstText = clean
+                        recalcAutoTotal(qtyText, rateText, clean)
+                    },
+                    label = { Text("कस्टम GST (%) — Optional") },
+                    placeholder = { Text("0 / 5 / 12 / 18") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth().testTag("party_order_gst_input")
+                )
+
+                // 6. Auto Total Breakdown Card
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = NavyHeader.copy(alpha = 0.07f),
+                    border = BorderStroke(1.dp, NavyHeader.copy(alpha = 0.25f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (baseSubtotal > 0.0) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("माल राशि (${fmtCompactWt(qtyVal)} × ${fmtRt(rateVal)}):", style = MaterialTheme.typography.labelSmall)
+                                Text("₹${fmtIndian(baseSubtotal)}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            }
+                            if (gstVal > 0.0) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("GST (${fmtRt(gstVal)}%):", style = MaterialTheme.typography.labelSmall)
+                                    Text("+ ₹${fmtIndian(gstRupees)}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = PhonePeBlue)
+                                }
+                            }
+                        }
+                        OutlinedTextField(
+                            value = totalText,
+                            onValueChange = {
+                                totalText = it.filter { c -> c.isDigit() || c == '.' }
+                                err = null
+                            },
+                            label = { Text("ऑटो टोटल / कुल राशि (₹) *") },
+                            placeholder = { Text("क्वांटिटी × रेट + GST ऑटो जुड़ेगा") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth().testTag("party_order_total_input")
+                        )
+                    }
+                }
+
+                // 7. Optional Immediate Jama (Cash + PhonePe)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = cashText,
+                        onValueChange = { cashText = it.filter { c -> c.isDigit() || c == '.' } },
+                        label = { Text("Cash जमा ₹", color = CashGreen, fontWeight = FontWeight.Bold) },
+                        placeholder = { Text("Optional") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f).testTag("party_order_cash_input")
+                    )
+                    OutlinedTextField(
+                        value = phonePeText,
+                        onValueChange = { phonePeText = it.filter { c -> c.isDigit() || c == '.' } },
+                        label = { Text("PhonePe ₹", color = PhonePeBlue, fontWeight = FontWeight.Bold) },
+                        placeholder = { Text("Optional") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f).testTag("party_order_phonepe_input")
+                    )
+                }
+
+                if (trucks.size > 1) {
+                    Text("गाड़ी चुनें (Optional)", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        trucks.forEach { t ->
+                            FilterChip(
+                                selected = selectedTruck?.id == t.id,
+                                onClick = { selectedTruck = t },
+                                label = { Text(t.truckNumber, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = noteText,
+                    onValueChange = { noteText = it },
+                    label = { Text("नोट / पर्ची नं. (Optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // 8. Bottom Action Buttons: Save, + More Add, Edit!
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                val current = buildCurrentDraftOrNull()
+                                if (err != null) return@Button
+                                val finalList = if (current != null) upsertIntoQueue(current) else queuedOrders
+                                if (finalList.isEmpty()) {
+                                    err = "कृपया कम से कम 1 ऑर्डर भरें"
+                                } else {
+                                    onSaveOrders(finalList)
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = CashGreen, contentColor = Color.White),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("party_order_save_button")
+                        ) {
+                            val totalCount = queuedOrders.size + if (totalText.toDoubleOrNull()?.let { it > 0.0 } == true && editingQueuedId == null) 1 else 0
+                            Text(
+                                text = if (totalCount > 1) "Save ($totalCount)" else "Save",
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val current = buildCurrentDraftOrNull()
+                                if (current == null) {
+                                    if (err == null) err = "पहले वर्तमान ऑर्डर भरें"
+                                    return@OutlinedButton
+                                }
+                                queuedOrders = upsertIntoQueue(current)
+                                clearItemFieldsKeepRoute()
+                            },
+                            border = BorderStroke(1.2.dp, NavyHeader),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = NavyHeader),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("party_order_more_add_button")
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text(
+                                text = if (editingQueuedId != null) "Update & Next" else "More Add",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (queuedOrders.isNotEmpty() || (latestSavedBhada != null && onEditLatestSaved != null)) {
+                            OutlinedButton(
+                                onClick = {
+                                    val lastQueued = queuedOrders.lastOrNull()
+                                    if (lastQueued != null) {
+                                        loadDraftIntoForm(lastQueued)
+                                    } else if (latestSavedBhada != null && onEditLatestSaved != null) {
+                                        onEditLatestSaved(latestSavedBhada)
+                                    }
+                                },
+                                border = BorderStroke(1.dp, PhonePeBlue),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = PhonePeBlue),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 44.dp)
+                                    .testTag("party_order_edit_button")
+                            ) {
+                                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (queuedOrders.isNotEmpty()) "Edit Last Added" else "Edit Last Order",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        TextButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.heightIn(min = 44.dp)
+                        ) { Text("रद्द करें") }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {}
+    )
+}
+
+private val GST_TAG_REGEX = Regex("\\[GST\\s+([0-9]+(?:\\.[0-9]+)?)%\\]", RegexOption.IGNORE_CASE)
+
+private fun extractGstFromNote(note: String): Pair<Double, String> {
+    val match = GST_TAG_REGEX.find(note) ?: return 0.0 to note.trim()
+    val pct = match.groupValues[1].toDoubleOrNull() ?: 0.0
+    val cleaned = note.replace(match.value, "")
+        .replace(Regex("^\\s*[•|,-]+\\s*"), "")
+        .replace(Regex("\\s*[•|,-]+\\s*$"), "")
+        .trim()
+    return pct to cleaned
+}
+
+private fun attachGstToNote(gstPercent: Double, cleanNote: String): String {
+    val (_, stripped) = extractGstFromNote(cleanNote)
+    if (gstPercent <= 0.0) return stripped
+    val tag = "[GST ${fmtRt(gstPercent)}%]"
+    return listOf(tag, stripped).filter { it.isNotBlank() }.joinToString(" • ")
 }
 
 private fun fmtShortDate(iso: String): String {

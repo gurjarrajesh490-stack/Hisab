@@ -784,7 +784,7 @@ class TruckHisabViewModel(
 
         viewModelScope.launch {
             _isBusy.value = true
-            var partyCreated = false
+            var partiesCreatedCount = 0
             var savedBhada = 0
             var savedPayments = 0
             var savedPaymentTotal = 0.0
@@ -792,49 +792,84 @@ class TruckHisabViewModel(
             var firstError: String? = null
             var photoAttached = false
             try {
-                // 1) Auto-create Party if detected and not already present (Owner only)
-                val existingSupplier = if (cleanPartyName.isNotBlank()) {
-                    _supplierList.value.firstOrNull {
-                        it.supplierName.trim().equals(cleanPartyName, ignoreCase = true)
-                    }
-                } else null
+                val distinctDraftParties = (bhadaList.map { it.partyName.trim() } + paymentsList.map { it.partyName.trim() })
+                    .filter { it.isNotBlank() && !it.equals("Old Hisab Party", ignoreCase = true) }
+                    .distinctBy { it.lowercase() }
+                val isMultiPartySave = cleanPartyName.isBlank() && distinctDraftParties.size > 1
 
-                val slug = cleanPartyName
-                    .lowercase()
-                    .replace(Regex("[^a-z0-9]+"), "")
-                    .ifBlank {
-                        val stableHash = kotlin.math.abs(cleanPartyName.hashCode()) % 100000
-                        "party$stableHash"
-                    }
-                    .take(28)
-                val resolvedPartyEmail = existingSupplier?.email?.takeIf { it.isNotBlank() }
-                    ?: "$slug@party.truckhisab.app"
+                val partyResolutionCache = LinkedHashMap<String, Pair<String, String>>()
+                val workingSuppliers = _supplierList.value.toMutableList()
 
-                if (isOwner && autoCreateParty && cleanPartyName.isNotBlank() && existingSupplier == null) {
-                    val addRes = repository.addSupplierMember(
-                        workspace = ws,
-                        email = resolvedPartyEmail,
-                        supplierName = cleanPartyName,
-                        category = SupplierCategories.LOADING_PARTY,
-                        routeLocation = routeLocation.trim().take(100),
-                        distanceKm = 0.0,
-                        tripDriverKharcha = 0.0,
-                        salaryDriverKharcha = 0.0,
-                        ratePerTon = ratePerTon.coerceAtLeast(0.0),
-                        initialStatus = AccessStatus.APPROVED,
-                        allSuppliers = _supplierList.value,
-                        trucks = _trucks.value
-                    )
-                    addRes.fold(
-                        onSuccess = { partyCreated = true },
-                        onFailure = { err -> if (firstError == null) firstError = err.localizedMessage }
-                    )
+                suspend fun resolveOrCreateParty(targetPartyRaw: String, itemRate: Double): Pair<String, String> {
+                    val target = targetPartyRaw.trim().take(60).ifBlank { "Old Hisab Party" }
+                    val cacheKey = target.lowercase()
+                    partyResolutionCache[cacheKey]?.let { return it }
+
+                    val existing = workingSuppliers.firstOrNull {
+                        it.supplierName.trim().equals(target, ignoreCase = true)
+                    }
+                    val slug = target
+                        .lowercase()
+                        .replace(Regex("[^a-z0-9]+"), "")
+                        .ifBlank {
+                            val stableHash = kotlin.math.abs(target.hashCode()) % 100000
+                            "party$stableHash"
+                        }
+                        .take(28)
+                    val email = existing?.email?.takeIf { it.isNotBlank() }
+                        ?: "$slug@party.truckhisab.app"
+
+                    if (isOwner && autoCreateParty && target != "Old Hisab Party" && existing == null) {
+                        val addRes = repository.addSupplierMember(
+                            workspace = ws,
+                            email = email,
+                            supplierName = target,
+                            category = SupplierCategories.LOADING_PARTY,
+                            routeLocation = if (isMultiPartySave) "" else routeLocation.trim().take(100),
+                            distanceKm = 0.0,
+                            tripDriverKharcha = 0.0,
+                            salaryDriverKharcha = 0.0,
+                            ratePerTon = itemRate.coerceAtLeast(0.0),
+                            initialStatus = AccessStatus.APPROVED,
+                            allSuppliers = workingSuppliers,
+                            trucks = _trucks.value
+                        )
+                        addRes.fold(
+                            onSuccess = {
+                                partiesCreatedCount++
+                                workingSuppliers += SupplierAccess(
+                                    id = "",
+                                    ownerId = ws.ownerId,
+                                    firmName = ws.firmName,
+                                    email = email,
+                                    supplierName = target,
+                                    category = SupplierCategories.LOADING_PARTY,
+                                    status = AccessStatus.APPROVED
+                                )
+                            },
+                            onFailure = { err -> if (firstError == null) firstError = err.localizedMessage }
+                        )
+                    }
+                    val pair = (existing?.id.orEmpty()) to email
+                    partyResolutionCache[cacheKey] = pair
+                    return pair
                 }
 
-                // 2) Save Trips / Bhada / Mal entries (chronological order)
-                bhadaList.sortedBy { it.dateIso }.forEach { b ->
+                // 1) If single-party scan with no items yet but user wants to auto-create party
+                if (!isMultiPartySave && cleanPartyName.isNotBlank()) {
+                    resolveOrCreateParty(cleanPartyName, ratePerTon)
+                }
+
+                // 2) Save Trips / Bhada / Mal entries (preserving per-party grouping for multi-party PDFs)
+                val orderedBhada = if (isMultiPartySave) bhadaList else bhadaList.sortedBy { it.dateIso }
+                orderedBhada.forEach { b ->
                     val draftParty = b.partyName.trim().takeUnless { it.equals("Old Hisab Party", ignoreCase = true) }.orEmpty()
-                    val targetParty = cleanPartyName.ifBlank { draftParty }.ifBlank { "Old Hisab Party" }
+                    val targetParty = if (isMultiPartySave) {
+                        draftParty.ifBlank { "Old Hisab Party" }
+                    } else {
+                        cleanPartyName.ifBlank { draftParty }.ifBlank { "Old Hisab Party" }
+                    }
+                    val (supId, partyEmail) = resolveOrCreateParty(targetParty, b.ratePerTon.takeIf { it > 0.0 } ?: ratePerTon)
                     val isPerTon = b.weightTons > 0.0 && b.ratePerTon > 0.0
                     val billingMode = if (isPerTon) BhadaBillingModes.PER_TON else BhadaBillingModes.FIXED
                     val collectionType = if (isOwner && b.collectionType == CollectionTypes.BANK_CREDIT) {
@@ -858,9 +893,9 @@ class TruckHisabViewModel(
                         dateMillis = DateUtils.isoToMillis(b.dateIso),
                         isOwner = isOwner,
                         collectorName = submitterName,
-                        supplierId = existingSupplier?.id.orEmpty(),
+                        supplierId = supId,
                         supplierName = targetParty,
-                        supplierEmail = resolvedPartyEmail,
+                        supplierEmail = partyEmail,
                         billingMode = billingMode,
                         weightTons = if (isPerTon) b.weightTons else 0.0,
                         ratePerTon = if (isPerTon) b.ratePerTon else 0.0,
@@ -872,10 +907,15 @@ class TruckHisabViewModel(
                     )
                 }
 
-                // 3) Save "कितना आया / जमा" Payments Received
+                // 3) Save "कितना आया / जमा" Payments Received (linked to EACH party's own account!)
                 paymentsList.forEach { p ->
                     val draftParty = p.partyName.trim().takeUnless { it.equals("Old Hisab Party", ignoreCase = true) }.orEmpty()
-                    val targetParty = cleanPartyName.ifBlank { draftParty }.ifBlank { "Old Hisab Party" }
+                    val targetParty = if (isMultiPartySave) {
+                        draftParty.ifBlank { "Old Hisab Party" }
+                    } else {
+                        cleanPartyName.ifBlank { draftParty }.ifBlank { "Old Hisab Party" }
+                    }
+                    val (_, partyEmail) = resolveOrCreateParty(targetParty, 0.0)
                     val photoToAttach = if (!photoAttached && parchiPhotoBase64.isNotBlank()) {
                         photoAttached = true
                         parchiPhotoBase64
@@ -897,7 +937,7 @@ class TruckHisabViewModel(
                             billNumber = "OLD-AI",
                             note = p.note.ifBlank { "[पुराना हिसाब] $modeLabel जमा" },
                             parchiPhotoBase64 = photoToAttach,
-                            supplierEmail = resolvedPartyEmail,
+                            supplierEmail = partyEmail,
                             supplierName = targetParty,
                             ownerName = submitterName
                         )
@@ -955,7 +995,12 @@ class TruckHisabViewModel(
                 }
 
                 val parts = mutableListOf<String>()
-                if (partyCreated) parts += "पार्टी '$cleanPartyName' ऑटो Add हुई"
+                if (isMultiPartySave) {
+                    parts += "${partyResolutionCache.size} पार्टियों का अलग-अलग खाता"
+                    if (partiesCreatedCount > 0) parts += "$partiesCreatedCount नई पार्टी ऑटो Add"
+                } else if (partiesCreatedCount > 0) {
+                    parts += "पार्टी '$cleanPartyName' ऑटो Add हुई"
+                }
                 if (savedBhada > 0) parts += "$savedBhada ट्रिप/भाड़ा"
                 if (savedPayments > 0) parts += "₹${savedPaymentTotal.toLong()} आया ($savedPayments जमा)"
                 if (savedExpenses > 0) parts += "$savedExpenses खर्चे"
@@ -1382,6 +1427,140 @@ class TruckHisabViewModel(
                     savedCount > 0 -> "$cleanParty का ₹${savedTotal.toLong()} बकाया जमा सेव हो गया!"
                     firstError != null -> firstError
                     else -> "बकाया जमा सेव नहीं हो सका"
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    /**
+     * Records a Party Order/Trip directly from inside a Party's Khata screen with
+     * Loading location, Unloading location, Item/Material, Quantity, Rate, GST%,
+     * Auto Total, and optional immediate Cash / PhonePe received.
+     */
+    fun addPartyOrderEntry(
+        partyName: String,
+        supplierId: String,
+        supplierEmail: String,
+        truck: Truck?,
+        dateIso: String,
+        loadingLocation: String,
+        unloadingLocation: String,
+        materialType: String,
+        quantityTons: Double,
+        ratePerTon: Double,
+        gstPercent: Double,
+        totalAmount: Double,
+        cashReceived: Double = 0.0,
+        phonePeReceived: Double = 0.0,
+        extraNote: String = ""
+    ) {
+        val ws = _workspace.value ?: return
+        val cleanParty = partyName.trim()
+        if (cleanParty.isBlank() || totalAmount <= 0.0) return
+
+        val effectiveTruck = truck ?: _trucks.value.firstOrNull() ?: Truck(
+            id = "fleet_order",
+            truckNumber = ws.firmName.ifBlank { "Fleet" }
+        )
+        val slug = cleanParty.lowercase(java.util.Locale.US)
+            .replace(Regex("[^a-z0-9]+"), ".")
+            .trim('.')
+            .ifBlank { "party" }
+        val resolvedEmail = supplierEmail.trim().takeIf { it.isNotBlank() }
+            ?: resolveSupplierEmail(
+                supplierId = supplierId,
+                supplierName = cleanParty,
+                partyName = cleanParty
+            ).ifBlank { "$slug@party.truckhisab.app" }
+
+        val gstTag = if (gstPercent > 0.0) {
+            val pctStr = if (gstPercent % 1.0 == 0.0) gstPercent.toLong().toString()
+            else String.format(java.util.Locale.US, "%.2f", gstPercent).trimEnd('0').trimEnd('.')
+            "[GST $pctStr%]"
+        } else ""
+
+        val combinedExtra = listOf(gstTag, extraNote.trim())
+            .filter { it.isNotBlank() }
+            .joinToString(" • ")
+
+        val encodedRoute = com.example.util.RouteLocationCodec.encode(
+            loadingLocation = loadingLocation.trim(),
+            unloadingLocation = unloadingLocation.trim(),
+            extraNote = combinedExtra
+        )
+        val billingMode = if (quantityTons > 0.0 && ratePerTon > 0.0) {
+            BhadaBillingModes.PER_TON
+        } else {
+            BhadaBillingModes.FIXED
+        }
+        val dateMillis = DateUtils.isoToMillis(dateIso)
+        val ownerName = ws.ownerName.ifBlank { currentDisplayName }
+
+        viewModelScope.launch {
+            _isBusy.value = true
+            var firstError: String? = null
+            try {
+                val bhadaRes = repository.addBhadaEntry(
+                    workspace = ws,
+                    truck = effectiveTruck,
+                    partyName = cleanParty,
+                    materialType = materialType.trim(),
+                    routeNote = encodedRoute,
+                    billingMode = billingMode,
+                    weightTons = quantityTons,
+                    ratePerTon = ratePerTon,
+                    amount = totalAmount,
+                    collectionType = CollectionTypes.BANK_CREDIT,
+                    dateIso = dateIso,
+                    dateMillis = dateMillis,
+                    isOwner = true,
+                    collectorName = ownerName,
+                    supplierId = supplierId,
+                    supplierName = cleanParty,
+                    supplierEmail = resolvedEmail
+                )
+                bhadaRes.onFailure { firstError = it.localizedMessage }
+
+                if (bhadaRes.isSuccess) {
+                    if (cashReceived > 0.0) {
+                        repository.addOwnerSupplierEntry(
+                            ownerId = ws.ownerId,
+                            truck = effectiveTruck,
+                            itemTitle = "जमा प्राप्त (Cash (नकद))",
+                            entryType = SupplierEntryTypes.PAYMENT,
+                            amount = cashReceived,
+                            dateIso = dateIso,
+                            dateMillis = dateMillis,
+                            billNumber = "ORDER-JAMA",
+                            note = "ऑर्डर पर नकद जमा",
+                            parchiPhotoBase64 = "",
+                            supplierEmail = resolvedEmail,
+                            supplierName = cleanParty,
+                            ownerName = ownerName
+                        )
+                    }
+                    if (phonePeReceived > 0.0) {
+                        repository.addOwnerSupplierEntry(
+                            ownerId = ws.ownerId,
+                            truck = effectiveTruck,
+                            itemTitle = "जमा प्राप्त (PhonePe / UPI)",
+                            entryType = SupplierEntryTypes.PAYMENT,
+                            amount = phonePeReceived,
+                            dateIso = dateIso,
+                            dateMillis = dateMillis,
+                            billNumber = "ORDER-JAMA",
+                            note = "ऑर्डर पर PhonePe जमा",
+                            parchiPhotoBase64 = "",
+                            supplierEmail = resolvedEmail,
+                            supplierName = cleanParty,
+                            ownerName = ownerName
+                        )
+                    }
+                    _message.value = "$cleanParty का ऑर्डर ₹${totalAmount.toLong()} सेव हो गया!"
+                } else {
+                    _message.value = firstError ?: "ऑर्डर सेव नहीं हो सका"
                 }
             } finally {
                 _isBusy.value = false

@@ -42,6 +42,8 @@ private enum class LedgerColType {
     LOADING,
     UNLOADING,
     WEIGHT_RATE,
+    QUANTITY,
+    RATE,
     AMOUNT,
     PAYMENT
 }
@@ -116,8 +118,18 @@ object OnDeviceLedgerOcrParser {
     )
 
     private val TABLE_HEADER_COMPACT_KEYWORDS = listOf(
-        "मालकाविवरण", "जमाविवरण", "मालआपूर्ति", "वजन×भाव", "कुलराशि", "माध्यमएवंराशि",
+        "मालकाविवरण", "जमाविवरण", "जमा/शेषविवरण", "जमाशेषविवरण", "मालआपूर्ति",
+        "पार्टीअनुसार", "मालवभाव", "मालकाप्रकार", "मात्रा(quantity)",
+        "वजन×भाव", "कुलराशि", "माध्यमएवंराशि",
         "लोडिंगस्थान", "अनलोडिंगस्थान", "particular", "description", "sr.no", "s.no"
+    )
+
+    private val NUMBERED_PARTY_HEADER_REGEX = Regex("^\\s*(\\d{1,2})\\s*[.)\\-:]\\s*(.+)$")
+    private val BALANCE_TAIL_REGEX = Regex(
+        "(?i)(?:\\|\\s*)?(?:शेष|बकाया|बाकी|balance|remaining|baki|baaki)\\s*[:\\-]?.*$"
+    )
+    private val LEADING_JAMA_PREFIX_REGEX = Regex(
+        "(?i)^(?:कुल\\s*)?(?:जमा|jama|paid|received)\\s*[:\\-]?\\s*"
     )
 
     private val PAYMENT_KEYWORDS = listOf(
@@ -259,6 +271,8 @@ object OnDeviceLedgerOcrParser {
         val today = DateUtils.todayIso()
         val nowMs = System.currentTimeMillis()
         var detectedParty = ""
+        var activePartyName = ""
+        val detectedPartyNames = LinkedHashSet<String>()
         var detectedTruck = ""
         var activeDate = today
         var activeMaterial = ""
@@ -275,7 +289,7 @@ object OnDeviceLedgerOcrParser {
             val rows = clusterBoxesIntoRows(boxes)
             if (rows.isEmpty()) return@forEachIndexed
 
-            // Locate table header row (may span 1 or 2 stacked lines for 7-col wrapped headers like "लोडिंग\nस्थान")
+            // Locate table header row (may span 1 or 2 stacked lines for wrapped headers like "लोडिंग\nस्थान" or "भाव / Rate\n(₹)")
             val headerDetection = detectTableHeader(rows)
             val columns = headerDetection?.first ?: lastKnownColumns
             val dataStartRowIdx = headerDetection?.second ?: 0
@@ -327,21 +341,58 @@ object OnDeviceLedgerOcrParser {
 
                 if (isTableHeaderOrFooterLine(compactRow, lowerRow)) continue
 
-                if (isFooterSummaryStart(compactRow)) {
+                // A row starting with a valid date is ALWAYS a real data row, even if its rightmost
+                // "जमा / शेष विवरण" column contains "शेष: 8,665" or "शेष: 29,160"!
+                // Require the leading token to start with a digit so subtotal rows like
+                // "कुल योग (2-12-26 तक)" are NEVER mistaken for a date-starting trip row.
+                val rowStartDate = if (
+                    normalizedRow.firstOrNull()?.isDigit() == true &&
+                    !compactRow.startsWith("कुल") &&
+                    !compactRow.startsWith("total") &&
+                    !compactRow.startsWith("subtotal")
+                ) {
+                    extractDateIso(normalizedRow.take(14))
+                } else {
+                    null
+                }
+
+                // Check for Multi-Party Section Subheader row (e.g. "1. नरेन्द्र नीमराणा", "2. आरीफ खान", "3. मनोज")
+                if (rowStartDate == null) {
+                    val subheaderParty = extractMultiPartySectionHeader(normalizedRow, compactRow, lowerRow)
+                    if (subheaderParty != null) {
+                        activePartyName = subheaderParty
+                        detectedPartyNames.add(subheaderParty)
+                        activeMaterial = ""
+                        pendingPaymentMode = null
+                        pendingPaymentLabel = null
+                        inFooterSummaryZone = false
+                        continue
+                    }
+                }
+
+                // Mid-table per-party subtotal ("कुल योग (मनोज) 1,07,334 कुल जमा: 1,05,000 | शेष: 2,334"):
+                // skip THIS row only without shutting down parsing for subsequent parties!
+                if (rowStartDate == null && compactRow.contains("कुलयोग")) {
+                    pendingPaymentMode = null
+                    pendingPaymentLabel = null
+                    continue
+                }
+
+                if (rowStartDate == null && isFooterSummaryStart(compactRow)) {
                     inFooterSummaryZone = true
                     pendingPaymentMode = null
                     pendingPaymentLabel = null
-                    if (compactRow.contains("कुलजमा") && fallbackTotalJama == null) {
+                    if (compactRow.contains("कुलजमा") && fallbackTotalJama == null && detectedPartyNames.size <= 1) {
                         val amt = extractPrimaryAmount(PHONE_LIKE_REGEX.replace(normalizedRow, " "))
                         if (amt > 0.0) fallbackTotalJama = amt to normalizedRow
                     }
                     continue
                 }
 
-                if (isSummaryOrSubtotalLine(compactRow)) {
+                if (rowStartDate == null && isSummaryOrSubtotalLine(compactRow)) {
                     pendingPaymentMode = null
                     pendingPaymentLabel = null
-                    if (compactRow.contains("कुलजमा") && fallbackTotalJama == null) {
+                    if (compactRow.contains("कुलजमा") && fallbackTotalJama == null && detectedPartyNames.size <= 1) {
                         val jamaAfter = Regex("कुल\\s*ज\\s*मा\\s*[:\\-]?\\s*(?:₹|rs\\.?)?\\s*(\\d[\\d,]*(?:\\.\\d{1,2})?)", RegexOption.IGNORE_CASE)
                             .find(normalizedRow)?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull()
                             ?: extractPrimaryAmount(PHONE_LIKE_REGEX.replace(normalizedRow, " "))
@@ -351,8 +402,8 @@ object OnDeviceLedgerOcrParser {
                 }
 
                 if (inFooterSummaryZone) {
-                    val hasFreshDate = extractDateIso(normalizedRow) != null && GENERIC_MULT_REGEX.containsMatchIn(normalizedRow)
-                    if (!hasFreshDate) continue
+                    val hasFreshData = rowStartDate != null
+                    if (!hasFreshData) continue
                     inFooterSummaryZone = false
                 }
 
@@ -372,6 +423,8 @@ object OnDeviceLedgerOcrParser {
                             wbLower.contains("upi") ||
                             wbLower.contains("नकद") ||
                             wbLower.contains("कैश") ||
+                            wbLower.contains("जमा") ||
+                            wbLower.contains("शेष") ||
                             wbLower.contains("bank") ||
                             wbLower.contains("gpay") ||
                             wbLower.contains("paytm") ||
@@ -391,6 +444,8 @@ object OnDeviceLedgerOcrParser {
                 val loadingCell = cleanLocationCell(cellText(LedgerColType.LOADING))
                 val unloadingCell = cleanLocationCell(cellText(LedgerColType.UNLOADING))
                 val weightRateCell = cellText(LedgerColType.WEIGHT_RATE)
+                val quantityCell = cellText(LedgerColType.QUANTITY)
+                val rateCell = cellText(LedgerColType.RATE)
                 val amountCell = cellText(LedgerColType.AMOUNT)
                 val paymentSubLines = splitBoxesIntoVerticalSubLines(cells[LedgerColType.PAYMENT].orEmpty())
                     .map { lineBoxes ->
@@ -399,8 +454,10 @@ object OnDeviceLedgerOcrParser {
                     .filter { it.isNotBlank() }
                 val paymentCell = paymentSubLines.joinToString(" | ")
 
+                val rowPartyName = activePartyName.ifBlank { detectedParty }.ifBlank { "Old Hisab Party" }
+
                 // 1) Update activeDate from DATE cell (or fallback start of row)
-                val rowDate = extractDateIso(dateCell) ?: extractDateIso(normalizedRow.take(14))
+                val rowDate = extractDateIso(dateCell) ?: rowStartDate
                 if (rowDate != null) {
                     activeDate = rowDate
                     pendingPaymentMode = null
@@ -426,8 +483,14 @@ object OnDeviceLedgerOcrParser {
                 }
                 if (detectedMat.isNotBlank()) activeMaterial = detectedMat
 
-                // 3) Parse Weight x Rate from WEIGHT_RATE cell
-                val (tons, rate) = parseWeightAndRateCell(weightRateCell)
+                // 3) Parse Weight & Rate from either separate QUANTITY + RATE columns OR combined WEIGHT_RATE cell
+                val sepQty = parseQuantityCell(quantityCell)
+                val sepRate = parseRupeeCellAmount(rateCell, minAmount = 1.0)
+                val (tons, rate) = when {
+                    sepQty > 0.0 && sepRate > 0.0 -> sepQty to sepRate
+                    weightRateCell.isNotBlank() -> parseWeightAndRateCell(weightRateCell)
+                    else -> 0.0 to 0.0
+                }
 
                 // 4) Parse Trip Amount from AMOUNT cell
                 val amountFromCell = parseRupeeCellAmount(amountCell)
@@ -445,11 +508,11 @@ object OnDeviceLedgerOcrParser {
                     }
                     bhadaList += ScannedBhadaDraft(
                         id = "tbl_bhada_${pageIdx}_${rowCounter}_$nowMs",
-                        partyName = detectedParty.ifBlank { "Old Hisab Party" },
+                        partyName = rowPartyName,
                         materialType = detectedMat.ifBlank { activeMaterial },
                         loadingLocation = loadingCell,
                         unloadingLocation = unloadingCell,
-                        routeNote = buildTripRouteNote(detectedMat.ifBlank { activeMaterial }, tons, rate, rawRowText, detectedParty),
+                        routeNote = buildTripRouteNote(detectedMat.ifBlank { activeMaterial }, tons, rate, rawRowText, rowPartyName),
                         weightTons = tons,
                         ratePerTon = rate,
                         amount = finalAmt,
@@ -461,6 +524,7 @@ object OnDeviceLedgerOcrParser {
                 } else if (!isPaymentOnlyMaterialRow && amountFromCell >= 50.0) {
                     val lastTrip = bhadaList.lastOrNull()
                     val matchesLastTrip = lastTrip != null &&
+                        lastTrip.partyName == rowPartyName &&
                         lastTrip.dateIso == activeDate &&
                         abs(lastTrip.amount - amountFromCell) <= 5.0 &&
                         !hasMaterialOrLocation
@@ -470,11 +534,11 @@ object OnDeviceLedgerOcrParser {
                     } else if (hasMaterialOrLocation || rowDate != null) {
                         bhadaList += ScannedBhadaDraft(
                             id = "tbl_bhada_${pageIdx}_${rowCounter}_$nowMs",
-                            partyName = detectedParty.ifBlank { "Old Hisab Party" },
+                            partyName = rowPartyName,
                             materialType = detectedMat.ifBlank { activeMaterial },
                             loadingLocation = loadingCell,
                             unloadingLocation = unloadingCell,
-                            routeNote = buildRouteNote(rawRowText, detectedParty),
+                            routeNote = buildRouteNote(rawRowText, rowPartyName),
                             weightTons = 0.0,
                             ratePerTon = 0.0,
                             amount = amountFromCell,
@@ -486,7 +550,7 @@ object OnDeviceLedgerOcrParser {
                     }
                 } else if (!isPaymentOnlyMaterialRow && hasMaterialOrLocation && !hasWeightRate && amountFromCell <= 0.0) {
                     val lastTrip = bhadaList.lastOrNull()
-                    if (lastTrip != null && lastTrip.dateIso == activeDate && rowDate == null && paymentCell.isBlank()) {
+                    if (lastTrip != null && lastTrip.partyName == rowPartyName && lastTrip.dateIso == activeDate && rowDate == null && paymentCell.isBlank()) {
                         val mergedLoad = if (loadingCell.isNotBlank()) {
                             listOf(lastTrip.loadingLocation, loadingCell).filter { it.isNotBlank() }.joinToString(" ").take(60)
                         } else lastTrip.loadingLocation
@@ -501,7 +565,8 @@ object OnDeviceLedgerOcrParser {
                 }
 
                 // 6) Parse Payment(s) from PAYMENT cell — process EACH vertical sub-line independently
-                // so stacked 2-line cells (e.g. "PhonePe ₹ 14,000" above "Cash (नकद) ₹ 16,500") NEVER merge or drop!
+                // so stacked 2-line cells (e.g. "जमा: 25,000 Cash +" above "15,700 UPI") NEVER merge or drop,
+                // and "शेष: 29,160" balance labels are NEVER misread as payments!
                 if (paymentSubLines.isNotEmpty()) {
                     var subIdx = 0
                     paymentSubLines.forEach { subLine ->
@@ -514,7 +579,7 @@ object OnDeviceLedgerOcrParser {
                             extractedPayments.forEach { (mode, label, amt) ->
                                 paymentList += ScannedPaymentDraft(
                                     id = "tbl_pay_${pageIdx}_${rowCounter}_${subIdx++}_$nowMs",
-                                    partyName = detectedParty.ifBlank { "Old Hisab Party" },
+                                    partyName = rowPartyName,
                                     amount = amt,
                                     mode = mode,
                                     dateIso = activeDate,
@@ -525,7 +590,7 @@ object OnDeviceLedgerOcrParser {
                             }
                             pendingPaymentMode = null
                             pendingPaymentLabel = null
-                        } else if (PAYMENT_KEYWORDS.any { subLine.lowercase(Locale.US).contains(it) }) {
+                        } else if (!isPureBalanceText(subLine) && PAYMENT_KEYWORDS.any { subLine.lowercase(Locale.US).contains(it) }) {
                             val mode = resolvePaymentMode(subLine)
                             pendingPaymentMode = mode
                             pendingPaymentLabel = cleanPaymentNote(subLine, mode)
@@ -543,16 +608,16 @@ object OnDeviceLedgerOcrParser {
             bhadaList += typedRes.bhadaEntries
             paymentList += typedRes.paymentsReceived
             expenseList += typedRes.entries
-            if (detectedParty.isBlank()) detectedParty = typedRes.detectedPartyName
+            if (detectedParty.isBlank() && detectedPartyNames.isEmpty()) detectedParty = typedRes.detectedPartyName
         }
 
-        // Fallback if only a total Jama line existed
+        // Fallback if only a total Jama line existed (single-party only)
         val fallbackJama = fallbackTotalJama
-        if (paymentList.isEmpty() && fallbackJama != null) {
+        if (paymentList.isEmpty() && fallbackJama != null && detectedPartyNames.size <= 1) {
             val (amt, noteLine) = fallbackJama
             paymentList += ScannedPaymentDraft(
                 id = "tbl_pay_total_$nowMs",
-                partyName = detectedParty.ifBlank { "Old Hisab Party" },
+                partyName = detectedPartyNames.firstOrNull() ?: detectedParty.ifBlank { "Old Hisab Party" },
                 amount = amt,
                 mode = resolvePaymentMode(noteLine),
                 dateIso = activeDate,
@@ -562,18 +627,27 @@ object OnDeviceLedgerOcrParser {
             )
         }
 
-        // Sort chronologically (oldest date -> newest date; stable sort keeps same-date order)
-        val sortedBhada = bhadaList.sortedBy { it.dateIso }
-        val sortedPayments = paymentList.sortedBy { it.dateIso }
-        val finalRate = sortedBhada.firstOrNull { it.ratePerTon > 0.0 }?.ratePerTon ?: 0.0
-        val partyPrefix = if (detectedParty.isNotBlank()) "$detectedParty • " else ""
-        val summaryNote = "${partyPrefix}PDF टेबल रीडर: ${sortedBhada.size} ट्रिप, ${sortedPayments.size} जमा मिले — नीचे क्रम से देखें और कुछ गलत हो तो एडिट करें।"
+        val isMultiParty = detectedPartyNames.size > 1
+        val finalBhada = if (isMultiParty) bhadaList.toList() else bhadaList.sortedBy { it.dateIso }
+        val finalPayments = if (isMultiParty) paymentList.toList() else paymentList.sortedBy { it.dateIso }
+        val finalRate = finalBhada.firstOrNull { it.ratePerTon > 0.0 }?.ratePerTon ?: 0.0
+        val resolvedSingleParty = when {
+            isMultiParty -> ""
+            detectedPartyNames.size == 1 -> detectedPartyNames.first()
+            else -> detectedParty
+        }
+        val summaryNote = if (isMultiParty) {
+            "मल्टी-पार्टी PDF रीडर: ${detectedPartyNames.size} अलग-अलग पार्टियाँ मिलीं (${detectedPartyNames.take(4).joinToString(", ")}${if (detectedPartyNames.size > 4) "..." else ""}) • ${finalBhada.size} ट्रिप, ${finalPayments.size} जमा — हर पार्टी अपने अलग खाते में सेव होगी!"
+        } else {
+            val partyPrefix = if (resolvedSingleParty.isNotBlank()) "$resolvedSingleParty • " else ""
+            "${partyPrefix}PDF टेबल रीडर: ${finalBhada.size} ट्रिप, ${finalPayments.size} जमा मिले — नीचे क्रम से देखें और कुछ गलत हो तो एडिट करें।"
+        }
 
         return AiPageScanResult(
             entries = expenseList,
-            bhadaEntries = sortedBhada,
-            paymentsReceived = sortedPayments,
-            detectedPartyName = detectedParty.take(60),
+            bhadaEntries = finalBhada,
+            paymentsReceived = finalPayments,
+            detectedPartyName = resolvedSingleParty.take(60),
             detectedRouteLocation = "",
             detectedRatePerTon = finalRate,
             detectedTruckNumber = detectedTruck,
@@ -672,8 +746,11 @@ object OnDeviceLedgerOcrParser {
                     val nextCompact = compactForKeywordMatch(nextText.lowercase(Locale.US))
                     val looksLikeHeaderCont = extractDateIso(nextText) == null &&
                         !GENERIC_MULT_REGEX.containsMatchIn(nextText) &&
+                        extractMultiPartySectionHeader(nextText, nextCompact, nextText.lowercase(Locale.US)) == null &&
                         (nextCompact.contains("विवरण") || nextCompact.contains("स्थान") ||
-                            nextCompact.contains("(₹)") || nextCompact.contains("राशि") || nextCompact.contains("भाव"))
+                            nextCompact.contains("(₹)") || nextCompact.contains("राशि") ||
+                            nextCompact.contains("भाव") || nextCompact.contains("rate") ||
+                            nextCompact.contains("quantity"))
                     if (looksLikeHeaderCont) {
                         combinedBoxes.addAll(nextRow)
                         nextIdx++
@@ -693,22 +770,44 @@ object OnDeviceLedgerOcrParser {
 
         // First sort by X so consecutive words of the same header cell can be classified accurately
         val sorted = boxes.sortedBy { it.left }
-        sorted.forEach { wb ->
+        val hasCombinedMult = sorted.any { it.text.trim() in setOf("×", "x", "X", "*") }
+        val hasSeparateQtyHeader = sorted.any { wb ->
+            val k = compactForKeywordMatch(normalizeIndicDigits(wb.text).lowercase(Locale.US))
+            k.contains("मात्रा") || k == "त्रा" || k.contains("quantity") || k == "qty"
+        }
+
+        sorted.forEachIndexed { idx, wb ->
             val t = compactForKeywordMatch(normalizeIndicDigits(wb.text).lowercase(Locale.US))
+            val nextTok = sorted.getOrNull(idx + 1)?.let {
+                compactForKeywordMatch(normalizeIndicDigits(it.text).lowercase(Locale.US))
+            }.orEmpty()
+            val nextGap = sorted.getOrNull(idx + 1)?.let { it.left - wb.right } ?: Int.MAX_VALUE
+
             val type = when {
-                t.contains("दिनांक") || t.contains("तारीख") || t == "date" || t == "दि" || t == "नां" || (t == "क" && grouped.containsKey(LedgerColType.DATE)) ->
+                t.contains("दिनांक") || t.contains("तारीख") || t == "date" ||
+                    t == "दि" || t == "नां" || t == "ता" || t == "री" ||
+                    ((t == "क" || t == "ख") && grouped.containsKey(LedgerColType.DATE)) ->
                     LedgerColType.DATE
                 t.contains("अनलोडिंग") || t.contains("unloading") || t.contains("अनल") ->
                     LedgerColType.UNLOADING
                 t.contains("लोडिंग") || t.contains("loading") || t.contains("लोडि") ->
                     LedgerColType.LOADING
-                t.contains("माल") || t.contains("item") || t.contains("material") || t == "मा" || (t == "ल" && grouped.containsKey(LedgerColType.MATERIAL)) ->
+                t.contains("मात्रा") || t == "त्रा" || t.contains("quantity") || t == "qty" ||
+                    (t == "मा" && (nextTok == "त्रा" || nextTok.contains("quantity")) && nextGap < 50) ->
+                    LedgerColType.QUANTITY
+                t.contains("माल") || t.contains("item") || t.contains("material") || t == "मा" ||
+                    (t == "ल" && grouped.containsKey(LedgerColType.MATERIAL)) ->
                     LedgerColType.MATERIAL
-                t.contains("वजन") || t.contains("भाव") || t.contains("weight") || t.contains("rate") || t == "×" || t == "x" || t == "भा" || (t == "व" && grouped.containsKey(LedgerColType.WEIGHT_RATE)) ->
+                (t.contains("भाव") || t.contains("rate") || t == "भा" || (t == "व" && grouped.containsKey(LedgerColType.RATE))) &&
+                    (hasSeparateQtyHeader || !hasCombinedMult) && !grouped.containsKey(LedgerColType.WEIGHT_RATE) ->
+                    LedgerColType.RATE
+                t.contains("वजन") || t.contains("भाव") || t.contains("weight") || t.contains("rate") ||
+                    t == "×" || t == "x" || t == "भा" || (t == "व" && grouped.containsKey(LedgerColType.WEIGHT_RATE)) ->
                     LedgerColType.WEIGHT_RATE
                 t.contains("जमा") || t.contains("माध्यम") || t.contains("payment") || t.contains("paid") || t.contains("received") ->
                     LedgerColType.PAYMENT
-                t.contains("कुल") || t.contains("राशि") || t.contains("(₹)") || t.contains("amount") || t == "रा" || (t == "शि" && (grouped.containsKey(LedgerColType.AMOUNT) || grouped.containsKey(LedgerColType.PAYMENT))) -> {
+                t.contains("कुल") || t.contains("राशि") || t.contains("amount") || t == "रा" ||
+                    (t == "शि" && (grouped.containsKey(LedgerColType.AMOUNT) || grouped.containsKey(LedgerColType.PAYMENT))) -> {
                     // "राशि" appears in BOTH "कुल राशि (₹)" and "जमा विवरण (माध्यम एवं राशि)" — disambiguate by X position!
                     val existingPayment = grouped[LedgerColType.PAYMENT]?.minOfOrNull { it.left }
                     if (existingPayment != null && wb.left >= existingPayment - 10) {
@@ -724,10 +823,13 @@ object OnDeviceLedgerOcrParser {
             }
         }
 
-        // Attach companion header words ("का", "विवरण", "स्थान", "एवं") to their nearest header column by X
+        // Attach companion header words ("का", "प्रकार", "विवरण", "स्थान", "एवं", "(₹)", "शेष", "/") to nearest header column by X
         sorted.forEach { wb ->
             val t = compactForKeywordMatch(normalizeIndicDigits(wb.text).lowercase(Locale.US))
-            if (t == "का" || t == "विवरण" || t == "स्थान" || t == "एवं" || t == "(माध्यम") {
+            val isCompanion = t == "का" || t == "विवरण" || t == "वि" || t == "वरण" ||
+                t == "स्थान" || t == "एवं" || t == "(माध्यम" || t == "प्रकार" || t == "प्रका" ||
+                t == "र" || t == "(₹)" || t == "₹" || t == "शेष" || t == "/"
+            if (isCompanion) {
                 val nearest = grouped.entries.minByOrNull { (_, list) ->
                     val colCenter = (list.minOf { it.left } + list.maxOf { it.right }) / 2
                     abs(wb.centerX - colCenter)
@@ -846,8 +948,21 @@ object OnDeviceLedgerOcrParser {
             .toList()
     }
 
+    private fun parseQuantityCell(cell: String): Double {
+        if (cell.isBlank()) return 0.0
+        val cleaned = cell.replace(",", "").trim()
+        val match = Regex("(\\d+(?:\\.\\d{1,3})?)").find(cleaned) ?: return 0.0
+        val v = match.groupValues[1].toDoubleOrNull() ?: 0.0
+        return if (v in 0.1..5000.0) v else 0.0
+    }
+
     private fun parseRupeeCellAmount(cell: String, minAmount: Double = 10.0): Double {
         return extractAllRupeeCellAmounts(cell, minAmount).lastOrNull() ?: 0.0
+    }
+
+    private fun isPureBalanceText(text: String): Boolean {
+        val cleaned = BALANCE_TAIL_REGEX.replace(text, "").trim(' ', '|', '-', '—', ':')
+        return cleaned.isBlank()
     }
 
     private fun parsePaymentCell(
@@ -858,21 +973,35 @@ object OnDeviceLedgerOcrParser {
         val withoutPhones = PHONE_LIKE_REGEX.replace(cell, " ").trim()
         if (withoutPhones.isBlank()) return emptyList()
 
-        // Split compound cells like "14,000 UPI + 16,500 Cash" or "21,700 Cash + 5,000 UPI" into
+        // Strip any "शेष: 8,665" / "बकाया: 29,160" / "Balance: ..." tail so remaining due is NEVER saved as a payment!
+        val withoutBalance = BALANCE_TAIL_REGEX.replace(withoutPhones, "").trim(' ', '|', '-', '—', ':')
+        if (withoutBalance.isBlank()) return emptyList()
+
+        // Split compound cells like "जमा: 25,000 Cash + 15,700 UPI" or "14,000 UPI + 16,500 Cash" into
         // clean independent chunks so a label-first regex can NEVER cross '+' and steal the 2nd amount!
-        val chunks = PAYMENT_COMPOUND_SPLIT_REGEX.split(withoutPhones)
+        val chunks = PAYMENT_COMPOUND_SPLIT_REGEX.split(withoutBalance)
             .map { it.trim() }
-            .filter { it.isNotBlank() }
+            .filter { it.isNotBlank() && !isPureBalanceText(it) }
 
         val results = mutableListOf<Triple<String, String, Double>>()
         chunks.forEach { chunk ->
-            val chunkRes = parseSinglePaymentChunk(chunk, carriedMode, carriedLabel)
+            val normalizedChunk = if (PAYMENT_MODE_LABEL_REGEX.containsMatchIn(chunk)) {
+                LEADING_JAMA_PREFIX_REGEX.replace(chunk, "").trim()
+            } else {
+                chunk
+            }
+            val chunkRes = parseSinglePaymentChunk(normalizedChunk, carriedMode, carriedLabel)
             results += chunkRes
         }
         if (results.isNotEmpty()) return results
 
         // Ultimate fallback if compound split produced nothing
-        return parseSinglePaymentChunk(withoutPhones, carriedMode, carriedLabel)
+        val normalizedWhole = if (PAYMENT_MODE_LABEL_REGEX.containsMatchIn(withoutBalance)) {
+            LEADING_JAMA_PREFIX_REGEX.replace(withoutBalance, "").trim()
+        } else {
+            withoutBalance
+        }
+        return parseSinglePaymentChunk(normalizedWhole, carriedMode, carriedLabel)
     }
 
     private fun parseSinglePaymentChunk(
@@ -1408,16 +1537,77 @@ object OnDeviceLedgerOcrParser {
         return cleanDevanagariOcrName(withoutPage).take(50).takeIf { it.length >= 2 && it.any { c -> c.isLetter() } }
     }
 
+    /**
+     * Detects numbered party section subheaders inside multi-party PDF statements, e.g.:
+     * "1. नरेन्द्र नीमराणा", "2. आरीफ खान", "3. मनोज", "4. सन्नी यादव", "6. नरेश मुसनौता", "7. महिपाल"
+     */
+    private fun extractMultiPartySectionHeader(
+        normalizedRow: String,
+        compactRow: String,
+        lowerRow: String
+    ): String? {
+        if (extractDateIso(normalizedRow) != null) return null
+        if (isSummaryOrSubtotalLine(compactRow) || isFooterSummaryStart(compactRow)) return null
+        if (PAYMENT_KEYWORDS.any { lowerRow.contains(it) }) return null
+        if (lowerRow.contains("शेष") || lowerRow.contains("जमा")) return null
+
+        val m = NUMBERED_PARTY_HEADER_REGEX.find(normalizedRow) ?: return null
+        val rest = m.groupValues[2].trim()
+        if (rest.length < 2 || rest.length > 55) return null
+        // Must not be a numeric / code expense / material-only row
+        if (Regex("\\d{3,}").containsMatchIn(rest)) return null
+        if (detectMaterial(rest).isNotBlank()) return null
+        if (!rest.any { it.isLetter() }) return null
+
+        return cleanDevanagariOcrName(rest).take(50).takeIf { it.length >= 2 }
+    }
+
     private fun cleanDevanagariOcrName(raw: String): String {
         val trimmed = raw.trim().replace(Regex("\\s{2,}"), " ")
-        val tokens = trimmed.split(" ")
-        if (tokens.size in 2..4 &&
+        val tokens = trimmed.split(" ").filter { it.isNotBlank() }
+        if (tokens.size <= 1) return trimmed
+
+        // Single-word heavily broken Devanagari (e.g. "रा केश" -> "राकेश")
+        if (tokens.size in 2..3 &&
             tokens.all { tok -> tok.any { it in '\u0900'..'\u097F' } } &&
             (tokens.any { it.length <= 2 } && tokens.map { it.length }.average() <= 2.6)
         ) {
             return tokens.joinToString("")
         }
-        return trimmed
+
+        // Multi-word Hindi PDF OCR syllable rejoin (e.g. "नरेन्द्र नी मरा णा" -> "नरेन्द्र नीमराणा",
+        // "आरी फ खा न" -> "आरीफ खान", "सन्नी या दव" -> "सन्नी यादव", "नरेश मुसनौ ता" -> "नरेश मुसनौता",
+        // "महि पा ल" -> "महिपाल"): PDF font glyph breaks occur right after Devanagari vowel matras.
+        val matras = setOf('ा', 'ि', 'ी', 'ु', 'ू', 'े', 'ै', 'ो', 'ौ', 'ृ', 'ॅ', 'ॉ', 'ं', 'ँ')
+        val out = mutableListOf<String>()
+        tokens.forEachIndexed { idx, tok ->
+            val isDevanagari = tok.any { it in '\u0900'..'\u097F' }
+            if (out.isNotEmpty() && isDevanagari && out.last().any { it in '\u0900'..'\u097F' }) {
+                val prev = out.last()
+                val prevEndsWithMatra = prev.last() in matras
+                val tokEndsWithMatra = tok.last() in matras
+                val tokHasMatra = tok.any { it in matras }
+                val nextTok = tokens.getOrNull(idx + 1)
+                val nextIsConsonantTail = nextTok != null &&
+                    nextTok.any { it in '\u0900'..'\u097F' } &&
+                    nextTok.none { it in matras } &&
+                    nextTok.length <= 2
+                val tokStartsNextWord = tokEndsWithMatra && nextIsConsonantTail && prev.length >= 4
+                val shouldMerge = !tokStartsNextWord && (
+                    (prevEndsWithMatra && !tokHasMatra && tok.length <= 2) ||
+                        (prevEndsWithMatra && tok.length <= 2) ||
+                        (prevEndsWithMatra && prev.length <= 3 && tok.length <= 3)
+                    )
+                if (shouldMerge) {
+                    out[out.lastIndex] = prev + tok
+                } else {
+                    out.add(tok)
+                }
+            } else {
+                out.add(tok)
+            }
+        }
+        return out.joinToString(" ")
     }
 
     private fun detectMaterial(line: String): String {
@@ -1430,6 +1620,7 @@ object OnDeviceLedgerOcrParser {
             lower.contains("safed dust") || lower.contains("white dust") ||
                 compact.contains("सफेदडस्ट") || compact.contains("सफ़ेदडस्ट") -> MaterialTypes.SAFED_DUST
             lower.contains("dust") || compact.contains("डस्ट") || compact.contains("दस्त") -> MaterialTypes.DUST
+            Regex("\\b20\\s*\\+\\s*10\\s*mm\\b", RegexOption.IGNORE_CASE).containsMatchIn(lower) -> "20 + 10 mm"
             Regex("\\b20\\s*mm\\b", RegexOption.IGNORE_CASE).containsMatchIn(lower) || compact.contains("20एमएम") -> MaterialTypes.MM_20
             Regex("\\b10\\s*mm\\b", RegexOption.IGNORE_CASE).containsMatchIn(lower) || compact.contains("10एमएम") -> MaterialTypes.MM_10
             Regex("\\b40\\s*mm\\b", RegexOption.IGNORE_CASE).containsMatchIn(lower) ||

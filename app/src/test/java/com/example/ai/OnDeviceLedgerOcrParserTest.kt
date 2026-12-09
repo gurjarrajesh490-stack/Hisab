@@ -543,4 +543,165 @@ class OnDeviceLedgerOcrParserTest {
         assertEquals(36500.0, cash, 1.0)
         assertEquals(24000.0, upi, 1.0)
     }
+
+    /**
+     * Exact regression test for user's "Multi-Party Quantity & Rate Statement.pdf":
+     * 7 separate parties inside one table, separate मात्रा (Quantity) & भाव / Rate (₹) columns,
+     * wrapped "जमा: 25,000 Cash + \n 15,700 UPI", "जमा: 20,000 Cash | \n शेष: 8,665",
+     * "शेष: 29,160" / "शेष: 35,985" balance-only rows (0 payments!), and mid-table party subtotals
+     * ("कुल योग (मनोज)" and "कुल योग (महिपाल)") that MUST be ignored without stopping later parties.
+     *
+     * Expected exact totals across all 7 parties:
+     *   - 10 trips = ₹3,42,563
+     *   - 9 payments = ₹2,63,900 (Cash ₹2,48,200 + UPI ₹15,700)
+     *   - detectedPartyName == "" (multi-party mode)
+     */
+    @Test
+    fun parseMultiPartyStatementPdf_sevenPartiesSeparateQtyAndRate_exactTotalsAndZeroSheshPayments() {
+        val boxes = mutableListOf<OcrWordBox>()
+
+        // Document title
+        boxes += box("पार्टी अनुसार माल व भाव विवरण", 60, 45, 360, 26)
+        boxes += box("माह: नवंबर 2026", 860, 50, 140, 18)
+
+        // 6-column header (with spaced Devanagari OCR tokens as emitted by ML Kit!)
+        boxes += box("ता री ख", 68, 108, 70, 20)
+        boxes += box("मा ल", 195, 108, 42, 20)
+        boxes += box("का", 240, 108, 22, 20)
+        boxes += box("प्रका र", 265, 108, 56, 20)
+        boxes += box("मा त्रा", 370, 108, 46, 20)
+        boxes += box("(Quantity)", 420, 108, 86, 20)
+        boxes += box("भा व", 535, 108, 36, 20)
+        boxes += box("/", 574, 108, 10, 20)
+        boxes += box("Rate", 588, 108, 42, 20)
+        boxes += box("(₹)", 598, 130, 28, 18)
+        boxes += box("कुल", 690, 108, 32, 20)
+        boxes += box("रा शि", 726, 108, 40, 20)
+        boxes += box("(₹)", 770, 108, 24, 20)
+        boxes += box("जमा", 830, 108, 38, 20)
+        boxes += box("/", 872, 108, 10, 20)
+        boxes += box("शेष", 886, 108, 32, 20)
+        boxes += box("वि वरण", 922, 108, 56, 20)
+
+        fun addPartyBanner(y: Int, text: String) {
+            boxes += box(text, 70, y, 220, 20)
+        }
+
+        fun addDataRow(
+            y: Int,
+            date: String,
+            mat: String,
+            qty: String,
+            rate: String,
+            amt: String,
+            payLine1: String,
+            payLine2: String? = null
+        ) {
+            boxes += box(date, 68, y, 92, 20)
+            boxes += box(mat, 195, y, 110, 20)
+            boxes += box(qty, 420, y, 64, 20)
+            boxes += box(rate, 565, y, 52, 20)
+            boxes += box(amt, 710, y, 70, 20)
+            boxes += box(payLine1, 825, y, 165, 18)
+            if (payLine2 != null) {
+                boxes += box(payLine2, 875, y + 22, 115, 18)
+            }
+        }
+
+        // 1. नरेन्द्र नीमराणा
+        addPartyBanner(170, "1. नरेन्द्र नी मरा णा")
+        addDataRow(210, "30-11-2026", "सफेद डस्ट", "44.100", "650", "28,665", "जमा: 20,000 Cash |", "शेष: 8,665")
+
+        // 2. आरीफ खान
+        addPartyBanner(265, "2. आरी फ खा न")
+        addDataRow(305, "3-11-2026", "सफेद डस्ट", "40.560", "1,000", "40,560", "जमा: 25,000 Cash +", "15,700 UPI")
+
+        // 3. मनोज (3 trips + subtotal)
+        addPartyBanner(360, "3. मनो ज")
+        addDataRow(398, "13-11-2026", "20 + 10 mm", "49.640", "810", "40,208", "जमा: 38,000 Cash")
+        addDataRow(435, "22-11-2026", "20 + 10 mm", "49.090", "780", "38,290", "जमा: 41,000 Cash")
+        addDataRow(472, "29-11-2026", "नीला डस्ट", "53.400", "540", "28,836", "जमा: 26,000 Cash")
+        // Subtotal row for मनोज (MUST ignore and NOT stop parsing!)
+        boxes += box("कुल योग (मनोज)", 70, 512, 160, 20)
+        boxes += box("1,07,334", 705, 512, 75, 20)
+        boxes += box("कुल जमा: 1,05,000 |", 825, 512, 165, 18)
+        boxes += box("शेष: 2,334", 885, 534, 100, 18)
+
+        // 4. सन्नी यादव (0 payments — only शेष: 29,160)
+        addPartyBanner(575, "4. सन्नी या दव")
+        addDataRow(612, "25-11-2026", "20 mm", "48.600", "600", "29,160", "शेष: 29,160")
+
+        // 5. नरेश (0 payments — only शेष: 35,985)
+        addPartyBanner(655, "5. नरेश")
+        addDataRow(692, "17-11-2026", "सफेद डस्ट", "53.710", "670", "35,985", "शेष: 35,985")
+
+        // 6. नरेश मुसनौता
+        addPartyBanner(735, "6. नरेश मुसनौ ता")
+        addDataRow(772, "18-11-2026", "सफेद डस्ट", "41.860", "1,030", "43,115", "जमा: 43,200 Cash")
+
+        // 7. महिपाल (2 trips + subtotal)
+        addPartyBanner(815, "7. महि पा ल")
+        addDataRow(852, "14-11-2026", "सफेद डस्ट", "49.830", "650", "32,389", "जमा: 30,000 Cash")
+        addDataRow(889, "14-11-2026", "20 mm", "47.660", "750", "35,745", "जमा: 25,000 Cash")
+        boxes += box("कुल योग (महिपाल)", 70, 928, 160, 20)
+        boxes += box("68,134", 710, 928, 70, 20)
+        boxes += box("कुल जमा: 55,000 |", 825, 928, 165, 18)
+        boxes += box("शेष: 13,134", 885, 950, 100, 18)
+
+        val res = OnDeviceLedgerOcrParser.parseTableFromWordBoxes(
+            pages = listOf(boxes),
+            typedText = "",
+            expenseItems = listOf("Diesel", "Tyre", "Toll")
+        )
+        assertNotNull("Must parse 7-party statement", res)
+        val r = res!!
+
+        // Multi-party mode => top-level detectedPartyName is empty so each entry keeps its own party!
+        assertEquals("", r.detectedPartyName)
+
+        // All 7 distinct parties captured in order
+        val distinctParties = r.bhadaEntries.map { it.partyName }.distinct()
+        assertEquals(7, distinctParties.size)
+        assertTrue("Expected नरेन्द्र नीमराणा in $distinctParties", distinctParties.contains("नरेन्द्र नीमराणा"))
+        assertTrue("Expected आरीफ खान in $distinctParties", distinctParties.contains("आरीफ खान"))
+        assertTrue("Expected मनोज in $distinctParties", distinctParties.contains("मनोज"))
+        assertTrue("Expected सन्नी यादव in $distinctParties", distinctParties.contains("सन्नी यादव"))
+        assertTrue("Expected नरेश in $distinctParties", distinctParties.contains("नरेश"))
+        assertTrue("Expected नरेश मुसनौता in $distinctParties", distinctParties.contains("नरेश मुसनौता"))
+        assertTrue("Expected महिपाल in $distinctParties", distinctParties.contains("महिपाल"))
+
+        // Exact overall trip & payment totals (28665+40560+107334+29160+35985+43115+68134 = 352953)
+        assertEquals(10, r.bhadaEntries.size)
+        assertEquals(352953.0, r.totalBilledAmount, 1.0)
+        assertEquals(9, r.paymentsReceived.size)
+        assertEquals(263900.0, r.totalReceivedAmount, 1.0)
+
+        val cashTotal = r.paymentsReceived.filter { it.mode.equals("Cash", ignoreCase = true) }.sumOf { it.amount }
+        val upiTotal = r.paymentsReceived.filter { it.mode.equals("UPI", ignoreCase = true) }.sumOf { it.amount }
+        assertEquals(248200.0, cashTotal, 1.0)
+        assertEquals(15700.0, upiTotal, 1.0)
+
+        // Verify आरीफ खान has BOTH 25,000 Cash AND 15,700 UPI
+        val arifPays = r.paymentsReceived.filter { it.partyName == "आरीफ खान" }
+        assertEquals(2, arifPays.size)
+        assertTrue(arifPays.any { it.mode == "Cash" && it.amount == 25000.0 })
+        assertTrue(arifPays.any { it.mode == "UPI" && it.amount == 15700.0 })
+
+        // Verify सन्नी यादव & नरेश have 0 payments (शेष must NOT be parsed as payment!)
+        assertEquals(0, r.paymentsReceived.count { it.partyName == "सन्नी यादव" })
+        assertEquals(0, r.paymentsReceived.count { it.partyName == "नरेश" })
+
+        // Verify मनोज has 3 trips totaling 1,07,334 (with "20 + 10 mm") and 3 payments totaling 1,05,000
+        val manojTrips = r.bhadaEntries.filter { it.partyName == "मनोज" }
+        assertEquals(3, manojTrips.size)
+        assertEquals(107334.0, manojTrips.sumOf { it.amount }, 1.0)
+        assertEquals(2, manojTrips.count { it.materialType == "20 + 10 mm" })
+        assertEquals(105000.0, r.paymentsReceived.filter { it.partyName == "मनोज" }.sumOf { it.amount }, 1.0)
+
+        // Verify महिपाल has 2 trips totaling 68,134 and 2 payments totaling 55,000
+        val mahipalTrips = r.bhadaEntries.filter { it.partyName == "महिपाल" }
+        assertEquals(2, mahipalTrips.size)
+        assertEquals(68134.0, mahipalTrips.sumOf { it.amount }, 1.0)
+        assertEquals(55000.0, r.paymentsReceived.filter { it.partyName == "महिपाल" }.sumOf { it.amount }, 1.0)
+    }
 }

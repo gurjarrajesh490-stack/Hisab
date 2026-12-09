@@ -278,21 +278,36 @@ fun AiParchiScannerDialog(
             editableExpenses.clear()
             editableExpenses.addAll(res.entries)
             editableBhada.clear()
-            editableBhada.addAll(res.bhadaEntries.sortedBy { it.dateIso })
             editablePayments.clear()
-            editablePayments.addAll(res.paymentsReceived.sortedBy { it.dateIso })
+
+            val detectedDistinctParties = (res.bhadaEntries.map { it.partyName.trim() } +
+                res.paymentsReceived.map { it.partyName.trim() })
+                .filter { it.isNotBlank() && !it.equals("Old Hisab Party", ignoreCase = true) }
+                .distinctBy { it.lowercase() }
+            val multiPartyDetected = detectedDistinctParties.size > 1
+
+            if (multiPartyDetected) {
+                editableBhada.addAll(res.bhadaEntries)
+                editablePayments.addAll(res.paymentsReceived)
+                detectedPartyName = ""
+                autoCreateParty = isOwner
+            } else {
+                editableBhada.addAll(res.bhadaEntries.sortedBy { it.dateIso })
+                editablePayments.addAll(res.paymentsReceived.sortedBy { it.dateIso })
+                val fallbackFromPdf = extractPartyNameFromPdfFileName(selectedPdfFileName)
+                val resolvedParty = res.detectedPartyName.trim().ifBlank {
+                    detectedDistinctParties.firstOrNull().orEmpty()
+                }.ifBlank { fallbackFromPdf }
+                detectedPartyName = resolvedParty
+                val alreadyExists = existingSuppliers.any {
+                    it.supplierName.trim().equals(resolvedParty.trim(), ignoreCase = true)
+                }
+                autoCreateParty = isOwner && resolvedParty.isNotBlank() && !alreadyExists
+            }
             activeEditBhadaId = null
             activeEditPaymentId = null
-
-            val fallbackFromPdf = extractPartyNameFromPdfFileName(selectedPdfFileName)
-            val resolvedParty = res.detectedPartyName.trim().ifBlank { fallbackFromPdf }
-            detectedPartyName = resolvedParty
             detectedRouteLocation = res.detectedRouteLocation
             detectedRatePerTon = res.detectedRatePerTon
-            val alreadyExists = existingSuppliers.any {
-                it.supplierName.trim().equals(resolvedParty.trim(), ignoreCase = true)
-            }
-            autoCreateParty = isOwner && resolvedParty.isNotBlank() && !alreadyExists
 
             val detected = res.detectedTruckNumber
             if (detected.isNotBlank()) {
@@ -305,6 +320,14 @@ fun AiParchiScannerDialog(
             }
         }
     }
+
+    val distinctScannedParties = remember(editableBhada.toList(), editablePayments.toList()) {
+        (editableBhada.filter { it.selected }.map { it.partyName.trim() } +
+            editablePayments.filter { it.selected }.map { it.partyName.trim() })
+            .filter { it.isNotBlank() && !it.equals("Old Hisab Party", ignoreCase = true) }
+            .distinctBy { it.lowercase() }
+    }
+    val isMultiPartyScan = distinctScannedParties.size > 1
 
     val partyAlreadyExists = remember(detectedPartyName, existingSuppliers) {
         detectedPartyName.isNotBlank() && existingSuppliers.any {
@@ -1169,8 +1192,81 @@ fun AiParchiScannerDialog(
                                     }
                                 }
 
-                                // 1. AUTO PARTY DETECTION & AUTO-ADD CARD
-                                if (isOwner && (detectedPartyName.isNotBlank() || editableBhada.isNotEmpty() || editablePayments.isNotEmpty())) {
+                                // 1. AUTO PARTY DETECTION & AUTO-ADD CARD (Single-Party OR Multi-Party!)
+                                if (isOwner && isMultiPartyScan) {
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = semantic.profitContainer.copy(alpha = 0.42f),
+                                        border = BorderStroke(1.dp, semantic.profit.copy(alpha = 0.6f)),
+                                        modifier = Modifier.fillMaxWidth().testTag("ai_multi_party_summary_card")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(Icons.Filled.Storefront, contentDescription = null, tint = semantic.profit, modifier = Modifier.size(18.dp))
+                                                Text(
+                                                    text = "मल्टी-पार्टी PDF — ${distinctScannedParties.size} अलग पार्टियाँ मिलीं",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = semantic.onProfitContainer
+                                                )
+                                            }
+                                            Text(
+                                                text = "हर पार्टी का हिसाब उसके अपने नाम के अलग खाते में ऑटो सेव होगा:",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = semantic.onProfitContainer.copy(alpha = 0.85f)
+                                            )
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                distinctScannedParties.forEachIndexed { pIdx, pName ->
+                                                    val pCount = editableBhada.count { it.selected && it.partyName.trim().equals(pName, ignoreCase = true) }
+                                                    Surface(
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = Color.White,
+                                                        border = BorderStroke(1.dp, semantic.profit.copy(alpha = 0.45f))
+                                                    ) {
+                                                        Text(
+                                                            text = "${pIdx + 1}. $pName ($pCount)",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = Color(0xFF0F172A),
+                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "नई पार्टियाँ ऑटो Add करें",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                    Text(
+                                                        text = "जो पार्टी लिस्ट में नहीं है, बिना Gmail के ऑटो जुड़ जाएगी",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Switch(
+                                                    checked = autoCreateParty,
+                                                    onCheckedChange = { autoCreateParty = it }
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else if (isOwner && (detectedPartyName.isNotBlank() || editableBhada.isNotEmpty() || editablePayments.isNotEmpty())) {
                                     Surface(
                                         shape = RoundedCornerShape(14.dp),
                                         color = semantic.profitContainer.copy(alpha = 0.42f),
@@ -1686,16 +1782,16 @@ fun AiParchiScannerDialog(
                         Button(
                             onClick = {
                                 val truck = selectedTruck
-                                val cleanParty = detectedPartyName.trim()
+                                val cleanParty = if (isMultiPartyScan) "" else detectedPartyName.trim()
                                 if (truck == null) {
                                     localError = "कृपया पहले गाड़ी चुनें।"
-                                } else if (isOwner && (readyBhada.isNotEmpty() || readyPayments.isNotEmpty()) && cleanParty.isBlank()) {
+                                } else if (isOwner && !isMultiPartyScan && (readyBhada.isNotEmpty() || readyPayments.isNotEmpty()) && cleanParty.isBlank()) {
                                     localError = "कृपया ऊपर पार्टी का नाम लिखें (जैसे: राकेश / मुकेश)।"
                                 } else {
                                     onConfirmAutoAdd(
                                         truck,
                                         cleanParty,
-                                        isOwner && autoCreateParty && !partyAlreadyExists && cleanParty.isNotBlank(),
+                                        isOwner && autoCreateParty && (isMultiPartyScan || (!partyAlreadyExists && cleanParty.isNotBlank())),
                                         detectedRouteLocation.trim(),
                                         detectedRatePerTon,
                                         readyExpenses,
@@ -1720,10 +1816,10 @@ fun AiParchiScannerDialog(
                             Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = if (isOwner) {
-                                    "सब ऑटो सेव करें ($totalSelectedCount)"
-                                } else {
-                                    "मंजूरी के लिए भेजें ($totalSelectedCount)"
+                                text = when {
+                                    isOwner && isMultiPartyScan -> "${distinctScannedParties.size} पार्टियों में अलग सेव करें ($totalSelectedCount)"
+                                    isOwner -> "सब ऑटो सेव करें ($totalSelectedCount)"
+                                    else -> "मंजूरी के लिए भेजें ($totalSelectedCount)"
                                 },
                                 fontWeight = FontWeight.Bold
                             )
