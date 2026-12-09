@@ -740,4 +740,96 @@ test("Supplier route driver kharcha (Neemrana/Alwar/Gurugram), Fleet supplierRou
   );
 });
 
+test("Approved Supplier can read ONLY their own bhada_entries via supplierEmail (multi-supplier isolation)", async () => {
+  const now = new Date(Date.now() - 2000);
+  const SUP1_UID = "sup_rakesh_1";
+  const SUP1_EMAIL = "rakesh.party@example.com";
+  const SUP2_UID = "sup_other_2";
+  const SUP2_EMAIL = "other.party@example.com";
+
+  const sup1Db = () =>
+    testEnv.authenticatedContext(SUP1_UID, { email: SUP1_EMAIL, email_verified: true }).firestore();
+  const sup2Db = () =>
+    testEnv.authenticatedContext(SUP2_UID, { email: SUP2_EMAIL, email_verified: true }).firestore();
+
+  await assertSucceeds(
+    ownerDb().collection("fleets").doc(OWNER_UID).set({
+      ...fleetPayload([STAFF_EMAIL]),
+      approvedSupplierEmails: [SUP1_EMAIL, SUP2_EMAIL],
+    })
+  );
+
+  // Owner creates trip for Supplier 1 with supplierEmail
+  await assertSucceeds(
+    ownerDb().collection("fleets").doc(OWNER_UID).collection("bhada_entries").doc("b_sup1").set({
+      ...bhadaPayload([STAFF_EMAIL]),
+      collectedByUid: OWNER_UID,
+      collectedByEmail: OWNER_EMAIL,
+      collectedByName: "Rajesh Malik",
+      collectedByRole: "OWNER",
+      partyName: "Rakesh",
+      supplierId: "sup_1",
+      supplierName: "Rakesh",
+      supplierEmail: SUP1_EMAIL,
+      materialType: "Safed Dust",
+      billingMode: "PER_TON",
+      weightTons: 38.5,
+      ratePerTon: 450,
+      amount: 17325,
+    })
+  );
+
+  // Staff creates unloading Nagad entry for Supplier 2 with supplierEmail
+  await assertSucceeds(
+    staffDb().collection("fleets").doc(OWNER_UID).collection("bhada_entries").doc("b_sup2").set({
+      ...bhadaPayload([STAFF_EMAIL]),
+      partyName: "Other Party",
+      supplierId: "sup_2",
+      supplierName: "Other Party",
+      supplierEmail: SUP2_EMAIL,
+      amount: 12000,
+    })
+  );
+
+  // Supplier 1 CAN read their own trip (get + scoped list)
+  await assertSucceeds(
+    sup1Db().collection("fleets").doc(OWNER_UID).collection("bhada_entries").doc("b_sup1").get()
+  );
+  await assertSucceeds(
+    sup1Db()
+      .collection("fleets")
+      .doc(OWNER_UID)
+      .collection("bhada_entries")
+      .where("supplierEmail", "==", SUP1_EMAIL)
+      .get()
+  );
+
+  // Supplier 1 CANNOT read Supplier 2's trip or list unfiltered
+  await assertFails(
+    sup1Db().collection("fleets").doc(OWNER_UID).collection("bhada_entries").doc("b_sup2").get()
+  );
+  await assertFails(
+    sup1Db().collection("fleets").doc(OWNER_UID).collection("bhada_entries").get()
+  );
+
+  // Supplier 2 CANNOT read Supplier 1's trip
+  await assertFails(
+    sup2Db().collection("fleets").doc(OWNER_UID).collection("bhada_entries").doc("b_sup1").get()
+  );
+
+  // Outsider (not in approvedSupplierEmails) CANNOT read Supplier 1's trip
+  await assertFails(
+    outsiderDb().collection("fleets").doc(OWNER_UID).collection("bhada_entries").doc("b_sup1").get()
+  );
+
+  // Owner CAN backfill supplierEmail on an existing bhada_entry
+  await assertSucceeds(
+    ownerDb().collection("fleets").doc(OWNER_UID).collection("bhada_entries").doc("b_sup1").update({
+      supplierEmail: SUP1_EMAIL,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+
 

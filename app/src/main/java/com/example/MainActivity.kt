@@ -851,6 +851,7 @@ private fun OwnerAppShell(
     }
     if (showAddStaff) {
         AddOrEditStaffDialog(
+            trucks = trucks,
             onDismiss = { showAddStaff = false },
             onSave = { email, name, role, auto, salaryType, baseSalary, commPct, defaultRouteKharcha, salaryNote ->
                 vm.addStaffMember(
@@ -870,6 +871,7 @@ private fun OwnerAppShell(
     editingStaff?.let { st ->
         AddOrEditStaffDialog(
             existingStaff = st,
+            trucks = trucks,
             onDismiss = { editingStaff = null },
             onSave = { _, name, role, _, salaryType, baseSalary, commPct, defaultRouteKharcha, salaryNote ->
                 vm.updateStaffSalaryAndProfile(
@@ -1046,6 +1048,23 @@ private fun StaffAppShell(
     val context = LocalContext.current
 
     val staffEmail = effectiveStaffAccess.email.ifBlank { vm.currentEmail }
+    val isDriver = effectiveStaffAccess.designation.equals(com.example.model.StaffDesignations.DRIVER, ignoreCase = true)
+    val assignedDriverTruck = remember(isDriver, effectiveStaffAccess, trucks) {
+        if (isDriver) {
+            com.example.util.DriverTruckCodec.resolveAssignedTruck(effectiveStaffAccess, trucks)
+                ?: trucks.firstOrNull()
+        } else null
+    }
+    val scopedDialogTrucks = remember(isDriver, assignedDriverTruck, trucks) {
+        if (isDriver && assignedDriverTruck != null) listOf(assignedDriverTruck) else trucks
+    }
+    val scopedPreselectedTruckId = if (isDriver) assignedDriverTruck?.id else activeTruck?.id
+
+    LaunchedEffect(isDriver, assignedDriverTruck?.id) {
+        if (isDriver && assignedDriverTruck != null) {
+            vm.updateTruckFilter(assignedDriverTruck.id)
+        }
+    }
 
     // Dialog states
     var quickExpenseName by remember { mutableStateOf<String?>(null) }
@@ -1056,111 +1075,143 @@ private fun StaffAppShell(
     var resubmitHandover by remember { mutableStateOf<CashHandover?>(null) }
     var viewingPhoto by remember { mutableStateOf<Pair<String, String>?>(null) }
 
-    val navItems = listOf(
-        Triple(StaffTab.HOME, strings.tabHome, Icons.Filled.Home),
-        Triple(StaffTab.HANDOVER, strings.tabBhadaCash, Icons.Filled.AccountBalanceWallet),
-        Triple(StaffTab.MY_ENTRIES, strings.tabMyExpenses, Icons.Filled.ReceiptLong)
-    )
-
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useRail = maxWidth >= 600.dp
-
+    if (isDriver) {
+        // Ultra-clean Driver Shell: NO bottom navigation bar, NO fleet switcher, strictly locked to Driver's truck
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-            bottomBar = {
-                if (!useRail) {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 4.dp
-                    ) {
-                        navItems.forEach { (tab, label, icon) ->
-                            NavigationBarItem(
-                                selected = currentTab == tab,
-                                onClick = { currentTab = tab },
-                                icon = { Icon(icon, contentDescription = label) },
-                                label = { Text(label, maxLines = 1) },
-                                modifier = Modifier.testTag("staff_tab_${tab.name.lowercase()}")
-                            )
-                        }
-                    }
-                }
-            }
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
         ) { innerPadding ->
-            Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                if (useRail) {
-                    NavigationRail {
-                        Spacer(Modifier.height(12.dp))
-                        navItems.forEach { (tab, label, icon) ->
-                            NavigationRailItem(
-                                selected = currentTab == tab,
-                                onClick = { currentTab = tab },
-                                icon = { Icon(icon, contentDescription = label) },
-                                label = { Text(label, maxLines = 1) }
-                            )
+            Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                com.example.ui.screens.DriverSimpleScreen(
+                    workspace = workspace,
+                    staffAccess = effectiveStaffAccess,
+                    assignedTruck = assignedDriverTruck,
+                    cashSummary = cashSummary,
+                    expenses = expenses,
+                    bhadaEntries = bhadaEntries,
+                    handovers = handovers,
+                    expenseItems = expenseItems,
+                    onTapQuickExpense = { quickExpenseName = it },
+                    onTapUnloadBhada = { showAddBhada = true },
+                    onTapCashHandover = { showHandoverDialog = true },
+                    onResubmitExpense = { resubmitExpense = it },
+                    onResubmitHandover = { resubmitHandover = it },
+                    onViewParchiPhoto = { title, b64 -> viewingPhoto = title to b64 },
+                    onOpenLanguagePicker = onOpenLanguagePicker,
+                    onOpenTerms = onOpenTerms,
+                    onOpenPrivacy = onOpenPrivacy,
+                    onRequestDeleteAccount = onRequestDeleteAccount,
+                    onSignOut = onSignOut
+                )
+            }
+        }
+    } else {
+        val navItems = listOf(
+            Triple(StaffTab.HOME, strings.tabHome, Icons.Filled.Home),
+            Triple(StaffTab.HANDOVER, strings.tabBhadaCash, Icons.Filled.AccountBalanceWallet),
+            Triple(StaffTab.MY_ENTRIES, strings.tabMyExpenses, Icons.Filled.ReceiptLong)
+        )
+
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useRail = maxWidth >= 600.dp
+
+            Scaffold(
+                contentWindowInsets = WindowInsets.safeDrawing,
+                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                bottomBar = {
+                    if (!useRail) {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 4.dp
+                        ) {
+                            navItems.forEach { (tab, label, icon) ->
+                                NavigationBarItem(
+                                    selected = currentTab == tab,
+                                    onClick = { currentTab = tab },
+                                    icon = { Icon(icon, contentDescription = label) },
+                                    label = { Text(label, maxLines = 1) },
+                                    modifier = Modifier.testTag("staff_tab_${tab.name.lowercase()}")
+                                )
+                            }
                         }
                     }
                 }
-
-                Column(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    if (trucks.isNotEmpty()) {
-                        ActiveGaadiSwitcherBar(
-                            trucks = trucks,
-                            selectedTruckId = filters.selectedTruckId,
-                            onSelectTruck = { vm.updateTruckFilter(it) }
-                        )
+            ) { innerPadding ->
+                Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                    if (useRail) {
+                        NavigationRail {
+                            Spacer(Modifier.height(12.dp))
+                            navItems.forEach { (tab, label, icon) ->
+                                NavigationRailItem(
+                                    selected = currentTab == tab,
+                                    onClick = { currentTab = tab },
+                                    icon = { Icon(icon, contentDescription = label) },
+                                    label = { Text(label, maxLines = 1) }
+                                )
+                            }
+                        }
                     }
-                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    when (currentTab) {
-                        StaffTab.HOME -> StaffHomeScreen(
-                            workspace = workspace,
-                            staffAccess = effectiveStaffAccess,
-                            cashSummary = cashSummary,
-                            expenseItems = expenseItems,
-                            onTapQuickExpense = { quickExpenseName = it },
-                            onTapNagadBhada = { showAddBhada = true },
-                            onTapCashHandover = { showHandoverDialog = true },
-                            onOpenAiScanner = {
-                                vm.resetAiScanState()
-                                showAiScanner = true
-                            },
-                            onOpenLanguagePicker = onOpenLanguagePicker,
-                            onOpenTerms = onOpenTerms,
-                            onOpenPrivacy = onOpenPrivacy,
-                            onRequestDeleteAccount = onRequestDeleteAccount,
-                            onSignOut = onSignOut
-                        )
 
-                        StaffTab.HANDOVER -> StaffBhadaHandoverScreen(
-                            staffEmail = staffEmail,
-                            bhadaEntries = bhadaEntries,
-                            handovers = handovers,
-                            onTapNagadBhada = { showAddBhada = true },
-                            onTapCashHandover = { showHandoverDialog = true },
-                            onResubmitHandover = { resubmitHandover = it }
-                        )
+                    Column(modifier = Modifier.weight(1f).fillMaxSize()) {
+                        if (trucks.isNotEmpty()) {
+                            ActiveGaadiSwitcherBar(
+                                trucks = trucks,
+                                selectedTruckId = filters.selectedTruckId,
+                                onSelectTruck = { vm.updateTruckFilter(it) }
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                            when (currentTab) {
+                                StaffTab.HOME -> StaffHomeScreen(
+                                    workspace = workspace,
+                                    staffAccess = effectiveStaffAccess,
+                                    cashSummary = cashSummary,
+                                    expenseItems = expenseItems,
+                                    onTapQuickExpense = { quickExpenseName = it },
+                                    onTapNagadBhada = { showAddBhada = true },
+                                    onTapCashHandover = { showHandoverDialog = true },
+                                    onOpenAiScanner = {
+                                        vm.resetAiScanState()
+                                        showAiScanner = true
+                                    },
+                                    onOpenLanguagePicker = onOpenLanguagePicker,
+                                    onOpenTerms = onOpenTerms,
+                                    onOpenPrivacy = onOpenPrivacy,
+                                    onRequestDeleteAccount = onRequestDeleteAccount,
+                                    onSignOut = onSignOut
+                                )
 
-                        StaffTab.MY_ENTRIES -> StaffMyExpensesScreen(
-                            staffEmail = staffEmail,
-                            expenses = expenses,
-                            expenseItems = expenseItems,
-                            onResubmitExpense = { resubmitExpense = it },
-                            onViewParchiPhoto = { title, b64 -> viewingPhoto = title to b64 }
-                        )
-                    }
+                                StaffTab.HANDOVER -> StaffBhadaHandoverScreen(
+                                    staffEmail = staffEmail,
+                                    bhadaEntries = bhadaEntries,
+                                    handovers = handovers,
+                                    onTapNagadBhada = { showAddBhada = true },
+                                    onTapCashHandover = { showHandoverDialog = true },
+                                    onResubmitHandover = { resubmitHandover = it }
+                                )
+
+                                StaffTab.MY_ENTRIES -> StaffMyExpensesScreen(
+                                    staffEmail = staffEmail,
+                                    expenses = expenses,
+                                    expenseItems = expenseItems,
+                                    onResubmitExpense = { resubmitExpense = it },
+                                    onViewParchiPhoto = { title, b64 -> viewingPhoto = title to b64 }
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    // --- STAFF MODALS ---
+    // --- STAFF / DRIVER MODALS ---
     quickExpenseName?.let { name ->
         QuickExpenseEntryDialog(
             initialExpenseName = name,
             expenseItems = expenseItems,
-            trucks = trucks,
-            preselectedTruckId = activeTruck?.id,
+            trucks = scopedDialogTrucks,
+            preselectedTruckId = scopedPreselectedTruckId,
             supplierRoutes = supplierRoutes,
             isOwner = false,
             onDismiss = { quickExpenseName = null },
@@ -1182,10 +1233,10 @@ private fun StaffAppShell(
             }
         )
     }
-    if (showAiScanner) {
+    if (showAiScanner && !isDriver) {
         AiParchiScannerDialog(
-            trucks = trucks,
-            preselectedTruckId = activeTruck?.id,
+            trucks = scopedDialogTrucks,
+            preselectedTruckId = scopedPreselectedTruckId,
             expenseItems = expenseItems,
             existingSuppliers = emptyList(),
             allBhadaEntries = bhadaEntries,
@@ -1213,7 +1264,7 @@ private fun StaffAppShell(
         QuickExpenseEntryDialog(
             initialExpenseName = exp.expenseName,
             expenseItems = expenseItems,
-            trucks = trucks,
+            trucks = scopedDialogTrucks,
             resubmitExpense = exp,
             supplierRoutes = supplierRoutes,
             isOwner = false,
@@ -1239,8 +1290,8 @@ private fun StaffAppShell(
     }
     if (showAddBhada) {
         AddBhadaDialog(
-            trucks = trucks,
-            preselectedTruckId = activeTruck?.id,
+            trucks = scopedDialogTrucks,
+            preselectedTruckId = scopedPreselectedTruckId,
             supplierRoutes = supplierRoutes,
             savedParties = savedParties,
             allBhadaEntries = bhadaEntries,
@@ -1271,8 +1322,8 @@ private fun StaffAppShell(
     }
     if (showHandoverDialog) {
         CashHandoverDialog(
-            trucks = trucks,
-            preselectedTruckId = activeTruck?.id,
+            trucks = scopedDialogTrucks,
+            preselectedTruckId = scopedPreselectedTruckId,
             suggestedCashInHand = cashSummary?.cashInHand ?: 0.0,
             onDismiss = { showHandoverDialog = false },
             onSubmit = { truck, amt, mode, dateIso, note ->
@@ -1282,7 +1333,7 @@ private fun StaffAppShell(
     }
     resubmitHandover?.let { h ->
         CashHandoverDialog(
-            trucks = trucks,
+            trucks = scopedDialogTrucks,
             resubmitHandover = h,
             onDismiss = { resubmitHandover = null },
             onSubmit = { truck, amt, mode, dateIso, note ->
@@ -1307,110 +1358,85 @@ private fun SupplierAppShell(
     onRequestDeleteAccount: () -> Unit,
     onSignOut: () -> Unit
 ) {
-    val strings = LocalAppStrings.current
-    var currentTab by rememberSaveable { mutableStateOf(SupplierTab.HISAB) }
-    BackHandler(enabled = currentTab != SupplierTab.HISAB) {
-        currentTab = SupplierTab.HISAB
-    }
-
+    val context = LocalContext.current
     val trucks by vm.trucks.collectAsStateWithLifecycle()
-    val filters by vm.filters.collectAsStateWithLifecycle()
-    val activeTruck by vm.activeTruck.collectAsStateWithLifecycle()
-    val supplierEntries by vm.scopedSupplierEntries.collectAsStateWithLifecycle()
+    val supplierBhadaEntries by vm.bhadaEntries.collectAsStateWithLifecycle()
+    val supplierEntries by vm.supplierEntries.collectAsStateWithLifecycle()
 
-    var showAddEntry by remember { mutableStateOf(false) }
+    var showAddUnloadEntry by remember { mutableStateOf(false) }
     var resubmitEntry by remember { mutableStateOf<SupplierEntry?>(null) }
     var viewingPhoto by remember { mutableStateOf<Pair<String, String>?>(null) }
 
-    val navItems = listOf(
-        Triple(SupplierTab.HISAB, strings.tabMyHisab, Icons.Filled.Storefront),
-        Triple(SupplierTab.SUMMARY, strings.tabSummary, Icons.Filled.Assessment)
-    )
-
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useRail = maxWidth >= 600.dp
-
-        Scaffold(
-            contentWindowInsets = WindowInsets.safeDrawing,
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-            bottomBar = {
-                if (!useRail) {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 4.dp
-                    ) {
-                        navItems.forEach { (tab, label, icon) ->
-                            NavigationBarItem(
-                                selected = currentTab == tab,
-                                onClick = { currentTab = tab },
-                                icon = { Icon(icon, contentDescription = label) },
-                                label = { Text(label, maxLines = 1) },
-                                modifier = Modifier.testTag("supplier_tab_${tab.name.lowercase()}")
+    // Ultra-clean Supplier Portal: NO bottom navigation bar, NO fleet switcher, strictly focused on Supplier's own trips & Cash/PhonePe match
+    Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            com.example.ui.screens.SupplierSimpleScreen(
+                workspace = workspace,
+                supplierAccess = supplierAccess,
+                bhadaEntries = supplierBhadaEntries,
+                supplierEntries = supplierEntries,
+                onTapAddUnloadEntry = { showAddUnloadEntry = true },
+                onSharePdf = {
+                    val cleanName = supplierAccess.supplierName.ifBlank { "पार्टी" }
+                    vm.exportPartyLedgerPdf(
+                        context = context,
+                        partyName = cleanName,
+                        supplierId = supplierAccess.id,
+                        supplierEmail = supplierAccess.email
+                    ) { uri ->
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "application/pdf"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            putExtra(Intent.EXTRA_SUBJECT, "खाता विवरण — $cleanName")
+                            putExtra(
+                                Intent.EXTRA_TEXT,
+                                "खाता विवरण — $cleanName (माल ट्रिप, Cash व PhonePe मिलान PDF)"
                             )
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
-                    }
-                }
-            }
-        ) { innerPadding ->
-            Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                if (useRail) {
-                    NavigationRail {
-                        Spacer(Modifier.height(12.dp))
-                        navItems.forEach { (tab, label, icon) ->
-                            NavigationRailItem(
-                                selected = currentTab == tab,
-                                onClick = { currentTab = tab },
-                                icon = { Icon(icon, contentDescription = label) },
-                                label = { Text(label, maxLines = 1) },
-                                modifier = Modifier.testTag("supplier_rail_${tab.name.lowercase()}")
-                            )
-                        }
-                    }
-                }
-
-                Column(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    if (trucks.isNotEmpty()) {
-                        ActiveGaadiSwitcherBar(
-                            trucks = trucks,
-                            selectedTruckId = filters.selectedTruckId,
-                            onSelectTruck = { vm.updateTruckFilter(it) }
+                        context.startActivity(
+                            Intent.createChooser(intent, "खाता विवरण (PDF) शेयर करें")
                         )
                     }
-                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    when (currentTab) {
-                        SupplierTab.HISAB -> SupplierHisabScreen(
-                            workspace = workspace,
-                            supplierAccess = supplierAccess,
-                            entries = supplierEntries,
-                            onTapAddEntry = { showAddEntry = true },
-                            onResubmitEntry = { resubmitEntry = it },
-                            onViewParchiPhoto = { title, b64 -> viewingPhoto = title to b64 },
-                            onOpenLanguagePicker = onOpenLanguagePicker,
-                            onSignOut = onSignOut
-                        )
-
-                        SupplierTab.SUMMARY -> SupplierSummaryScreen(
-                            workspace = workspace,
-                            supplierAccess = supplierAccess,
-                            entries = supplierEntries,
-                            onOpenTerms = onOpenTerms,
-                            onOpenPrivacy = onOpenPrivacy,
-                            onRequestDeleteAccount = onRequestDeleteAccount
-                        )
-                    }
-                    }
-                }
-            }
+                },
+                onResubmitEntry = { resubmitEntry = it },
+                onViewParchiPhoto = { title, b64 -> viewingPhoto = title to b64 },
+                onOpenLanguagePicker = onOpenLanguagePicker,
+                onOpenTerms = onOpenTerms,
+                onOpenPrivacy = onOpenPrivacy,
+                onRequestDeleteAccount = onRequestDeleteAccount,
+                onSignOut = onSignOut
+            )
         }
     }
 
-    if (showAddEntry) {
-        SupplierHisabEntryDialog(
+    if (showAddUnloadEntry) {
+        com.example.ui.components.SupplierUnloadPaymentDialog(
             trucks = trucks,
-            preselectedTruckId = activeTruck?.id,
-            onDismiss = { showAddEntry = false },
-            onSubmit = { truck, title, type, amt, dateIso, billNo, note, photo ->
-                vm.submitSupplierEntry(truck, title, type, amt, dateIso, billNo, note, photo)
+            defaultRouteLocation = supplierAccess.routeLocation,
+            defaultRatePerTon = supplierAccess.ratePerTon,
+            onDismiss = { showAddUnloadEntry = false },
+            onSubmit = { truck, matTitle, loadLoc, unloadLoc, billAmt, cashAmt, phonePeAmt, dateIso, billNo, note, photo ->
+                vm.submitSupplierUnloadAndPayment(
+                    truck = truck,
+                    materialTitle = matTitle,
+                    loadingLocation = loadLoc,
+                    unloadingLocation = unloadLoc,
+                    billAmount = billAmt,
+                    cashToDriverAmount = cashAmt,
+                    phonePeAmount = phonePeAmt,
+                    dateIso = dateIso,
+                    billNumber = billNo,
+                    note = note,
+                    parchiBase64 = photo
+                )
             }
         )
     }

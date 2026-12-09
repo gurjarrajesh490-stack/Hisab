@@ -254,9 +254,13 @@ fun AiParchiScannerDialog(
     val editableExpenses = remember { mutableStateListOf<ScannedExpenseDraft>() }
     val editableBhada = remember { mutableStateListOf<ScannedBhadaDraft>() }
     val editablePayments = remember { mutableStateListOf<ScannedPaymentDraft>() }
+    var activeEditBhadaId by remember { mutableStateOf<String?>(null) }
+    var activeEditPaymentId by remember { mutableStateOf<String?>(null) }
 
     // Direct Old Bill Entry state (manual entry with photo, material, tons/rate, received amount)
     var directMaterial by remember { mutableStateOf("") }
+    var directLoadingLocation by remember { mutableStateOf("") }
+    var directUnloadingLocation by remember { mutableStateOf("") }
     var directTonsText by remember { mutableStateOf("") }
     var directRateText by remember { mutableStateOf("") }
     var directAmountText by remember { mutableStateOf("") }
@@ -267,16 +271,18 @@ fun AiParchiScannerDialog(
     var directReceivedMode by remember { mutableStateOf("Cash") }
     val directAddedBills = remember { mutableStateListOf<ScannedBhadaDraft>() }
 
-    // Populate editable review lists whenever AI scan succeeds
+    // Populate editable review lists chronologically whenever AI scan succeeds
     LaunchedEffect(scanState) {
         if (scanState is AiScanUiState.Success) {
             val res = scanState.result
             editableExpenses.clear()
             editableExpenses.addAll(res.entries)
             editableBhada.clear()
-            editableBhada.addAll(res.bhadaEntries)
+            editableBhada.addAll(res.bhadaEntries.sortedBy { it.dateIso })
             editablePayments.clear()
-            editablePayments.addAll(res.paymentsReceived)
+            editablePayments.addAll(res.paymentsReceived.sortedBy { it.dateIso })
+            activeEditBhadaId = null
+            activeEditPaymentId = null
 
             detectedPartyName = res.detectedPartyName
             detectedRouteLocation = res.detectedRouteLocation
@@ -830,11 +836,33 @@ fun AiParchiScannerDialog(
                             }
                         }
 
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = directLoadingLocation,
+                                onValueChange = { directLoadingLocation = it },
+                                label = { Text("लोडिंग स्थान") },
+                                placeholder = { Text("क्रेशर / खदान") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = directUnloadingLocation,
+                                onValueChange = { directUnloadingLocation = it },
+                                label = { Text("अनलोडिंग स्थान") },
+                                placeholder = { Text("साइट / शहर") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
                         OutlinedTextField(
                             value = directNote,
                             onValueChange = { directNote = it },
-                            label = { Text("रूट / चालान नं / नोट (Optional)") },
-                            placeholder = { Text("जैसे: नीमराणा प्लांट • चालान 42") },
+                            label = { Text("चालान नं / नोट (Optional)") },
+                            placeholder = { Text("जैसे: चालान 42") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -855,6 +883,8 @@ fun AiParchiScannerDialog(
                                         id = "direct_${System.currentTimeMillis()}_${directAddedBills.size}",
                                         partyName = detectedPartyName.trim(),
                                         materialType = directMaterial.trim(),
+                                        loadingLocation = directLoadingLocation.trim(),
+                                        unloadingLocation = directUnloadingLocation.trim(),
                                         routeNote = directNote.trim(),
                                         weightTons = w,
                                         ratePerTon = r,
@@ -1278,8 +1308,30 @@ fun AiParchiScannerDialog(
                                     }
                                 }
 
-                                // 3. TRIPS / BHADA LIST
-                                if (editableBhada.isNotEmpty()) {
+                                // 2.5 CHRONOLOGICAL 7-COLUMN STATEMENT TABLE PREVIEW (Matches PDF Layout)
+                                if (editableBhada.isNotEmpty() || editablePayments.isNotEmpty()) {
+                                    ScannedLedgerStatementTable(
+                                        bhadaList = editableBhada,
+                                        paymentsList = editablePayments,
+                                        activeEditBhadaId = activeEditBhadaId,
+                                        activeEditPaymentId = activeEditPaymentId,
+                                        onSelectTripToEdit = { tripId ->
+                                            activeEditPaymentId = null
+                                            activeEditBhadaId = if (activeEditBhadaId == tripId) null else tripId
+                                        },
+                                        onSelectPaymentToEdit = { payId ->
+                                            activeEditBhadaId = null
+                                            activeEditPaymentId = if (activeEditPaymentId == payId) null else payId
+                                        }
+                                    )
+                                }
+
+                                // 3. TRIPS / BHADA LIST (Chronological + Full Inline Edit + Add Trip)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1292,17 +1344,69 @@ fun AiParchiScannerDialog(
                                             color = semantic.fastag
                                         )
                                     }
-                                    editableBhada.forEachIndexed { idx, b ->
-                                        ScannedBhadaReviewCard(
-                                            draft = b,
-                                            onToggle = { checked -> editableBhada[idx] = b.copy(selected = checked) },
-                                            onChangeAmount = { newAmt -> editableBhada[idx] = b.copy(amount = newAmt) }
-                                        )
+                                    TextButton(
+                                        onClick = {
+                                            val newId = "manual_trip_${System.currentTimeMillis()}"
+                                            val lastDate = editableBhada.lastOrNull()?.dateIso ?: DateUtils.todayIso()
+                                            editableBhada.add(
+                                                ScannedBhadaDraft(
+                                                    id = newId,
+                                                    partyName = detectedPartyName.trim().ifBlank { "पार्टी" },
+                                                    materialType = MaterialTypes.SAFED_DUST,
+                                                    loadingLocation = "",
+                                                    unloadingLocation = "",
+                                                    routeNote = "",
+                                                    weightTons = 0.0,
+                                                    ratePerTon = 0.0,
+                                                    amount = 0.0,
+                                                    collectionType = CollectionTypes.BANK_CREDIT,
+                                                    dateIso = lastDate,
+                                                    rawLine = "",
+                                                    selected = true
+                                                )
+                                            )
+                                            activeEditPaymentId = null
+                                            activeEditBhadaId = newId
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier.testTag("add_scanned_trip_button")
+                                    ) {
+                                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(3.dp))
+                                        Text("नई ट्रिप", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
                                     }
                                 }
+                                editableBhada.forEachIndexed { idx, b ->
+                                    EditableScannedTripCard(
+                                        index = idx,
+                                        draft = b,
+                                        isExpanded = activeEditBhadaId == b.id,
+                                        onToggleExpand = {
+                                            activeEditPaymentId = null
+                                            activeEditBhadaId = if (activeEditBhadaId == b.id) null else b.id
+                                        },
+                                        onUpdate = { updated ->
+                                            val dateChanged = updated.dateIso != b.dateIso
+                                            editableBhada[idx] = updated
+                                            if (dateChanged) {
+                                                val sorted = editableBhada.sortedBy { it.dateIso }
+                                                editableBhada.clear()
+                                                editableBhada.addAll(sorted)
+                                            }
+                                        },
+                                        onDelete = {
+                                            if (activeEditBhadaId == b.id) activeEditBhadaId = null
+                                            editableBhada.removeAt(idx)
+                                        }
+                                    )
+                                }
 
-                                // 4. PAYMENTS RECEIVED ("कितना आया / जमा") LIST
-                                if (editablePayments.isNotEmpty()) {
+                                // 4. PAYMENTS RECEIVED ("कितना आया / जमा") LIST (Chronological + Full Inline Edit + Add Payment)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1315,13 +1419,58 @@ fun AiParchiScannerDialog(
                                             color = semantic.profit
                                         )
                                     }
-                                    editablePayments.forEachIndexed { idx, p ->
-                                        ScannedPaymentReviewCard(
-                                            draft = p,
-                                            onToggle = { checked -> editablePayments[idx] = p.copy(selected = checked) },
-                                            onChangeAmount = { newAmt -> editablePayments[idx] = p.copy(amount = newAmt) }
-                                        )
+                                    TextButton(
+                                        onClick = {
+                                            val newId = "manual_pay_${System.currentTimeMillis()}"
+                                            val lastDate = editablePayments.lastOrNull()?.dateIso
+                                                ?: editableBhada.lastOrNull()?.dateIso
+                                                ?: DateUtils.todayIso()
+                                            editablePayments.add(
+                                                ScannedPaymentDraft(
+                                                    id = newId,
+                                                    partyName = detectedPartyName.trim().ifBlank { "पार्टी" },
+                                                    amount = 0.0,
+                                                    mode = "Cash",
+                                                    dateIso = lastDate,
+                                                    note = "",
+                                                    rawLine = "",
+                                                    selected = true
+                                                )
+                                            )
+                                            activeEditBhadaId = null
+                                            activeEditPaymentId = newId
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier.testTag("add_scanned_payment_button")
+                                    ) {
+                                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(3.dp))
+                                        Text("नया जमा", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
                                     }
+                                }
+                                editablePayments.forEachIndexed { idx, p ->
+                                    EditableScannedPaymentCard(
+                                        index = idx,
+                                        draft = p,
+                                        isExpanded = activeEditPaymentId == p.id,
+                                        onToggleExpand = {
+                                            activeEditBhadaId = null
+                                            activeEditPaymentId = if (activeEditPaymentId == p.id) null else p.id
+                                        },
+                                        onUpdate = { updated ->
+                                            val dateChanged = updated.dateIso != p.dateIso
+                                            editablePayments[idx] = updated
+                                            if (dateChanged) {
+                                                val sorted = editablePayments.sortedBy { it.dateIso }
+                                                editablePayments.clear()
+                                                editablePayments.addAll(sorted)
+                                            }
+                                        },
+                                        onDelete = {
+                                            if (activeEditPaymentId == p.id) activeEditPaymentId = null
+                                            editablePayments.removeAt(idx)
+                                        }
+                                    )
                                 }
 
                                 // 5. EXPENSES LIST
@@ -1406,6 +1555,8 @@ fun AiParchiScannerDialog(
                                         id = "direct_cur_${System.currentTimeMillis()}",
                                         partyName = cleanParty,
                                         materialType = directMaterial.trim(),
+                                        loadingLocation = directLoadingLocation.trim(),
+                                        unloadingLocation = directUnloadingLocation.trim(),
                                         routeNote = directNote.trim(),
                                         weightTons = w,
                                         ratePerTon = r,
@@ -1565,137 +1716,6 @@ private fun SummaryMiniTile(
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
             Text(title, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.8f), maxLines = 1)
             Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = accent, maxLines = 1)
-        }
-    }
-}
-
-@Composable
-private fun ScannedBhadaReviewCard(
-    draft: ScannedBhadaDraft,
-    onToggle: (Boolean) -> Unit,
-    onChangeAmount: (Double) -> Unit
-) {
-    val semantic = LocalTruckSemanticColors.current
-    var amtText by remember(draft.id) {
-        mutableStateOf(
-            if (draft.amount % 1.0 == 0.0) draft.amount.toLong().toString() else draft.amount.toString()
-        )
-    }
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (draft.selected) semantic.fastagContainer.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-        border = BorderStroke(1.dp, if (draft.selected) semantic.fastag else MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Checkbox(checked = draft.selected, onCheckedChange = onToggle)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "${draft.partyName} • ${DateUtils.formatDisplayDate(draft.dateIso)}",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    if (draft.materialType.isNotBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = semantic.amberContainer
-                        ) {
-                            Text(
-                                text = "सामान: ${MaterialTypes.displayLabel(draft.materialType)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = semantic.onAmberContainer,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                    if (draft.weightTons > 0.0 && draft.ratePerTon > 0.0) {
-                        val tStr = if (draft.weightTons % 1.0 == 0.0) draft.weightTons.toLong().toString() else draft.weightTons.toString()
-                        Text(
-                            text = "$tStr टन × ${InrFormatter.format(draft.ratePerTon)}/टन",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = semantic.fastag
-                        )
-                    }
-                    val sub = draft.routeNote.ifBlank { draft.rawLine }
-                    if (sub.isNotBlank()) {
-                        Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-            OutlinedTextField(
-                value = amtText,
-                onValueChange = { raw ->
-                    val clean = raw.filter { it.isDigit() || it == '.' }
-                    amtText = clean
-                    clean.toDoubleOrNull()?.let { if (it > 0) onChangeAmount(it) }
-                },
-                label = { Text("ट्रिप भाड़ा रकम (₹)") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-    }
-}
-
-@Composable
-private fun ScannedPaymentReviewCard(
-    draft: ScannedPaymentDraft,
-    onToggle: (Boolean) -> Unit,
-    onChangeAmount: (Double) -> Unit
-) {
-    val semantic = LocalTruckSemanticColors.current
-    var amtText by remember(draft.id) {
-        mutableStateOf(
-            if (draft.amount % 1.0 == 0.0) draft.amount.toLong().toString() else draft.amount.toString()
-        )
-    }
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (draft.selected) semantic.profitContainer.copy(alpha = 0.40f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-        border = BorderStroke(1.dp, if (draft.selected) semantic.profit else MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Checkbox(checked = draft.selected, onCheckedChange = onToggle)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "पैसा आया (${draft.mode}) • ${DateUtils.formatDisplayDate(draft.dateIso)}",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = semantic.profit
-                    )
-                    if (draft.note.isNotBlank()) {
-                        Text(draft.note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-            OutlinedTextField(
-                value = amtText,
-                onValueChange = { raw ->
-                    val clean = raw.filter { it.isDigit() || it == '.' }
-                    amtText = clean
-                    clean.toDoubleOrNull()?.let { if (it > 0) onChangeAmount(it) }
-                },
-                label = { Text("कितना आया / जमा (₹)") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.fillMaxWidth()
-            )
         }
     }
 }

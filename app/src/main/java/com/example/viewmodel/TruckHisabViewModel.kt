@@ -280,6 +280,7 @@ class TruckHisabViewModel(
                     SupplierRoutePreset(
                         supplierId = s.id,
                         supplierName = s.supplierName,
+                        supplierEmail = s.email.trim().lowercase(),
                         routeLocation = s.routeLocation,
                         distanceKm = s.distanceKm,
                         tripDriverKharcha = s.tripDriverKharcha,
@@ -305,6 +306,7 @@ class TruckHisabViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private var legacyUpgradeAttemptedForOwnerId: String? = null
+    private var lastSupplierEmailBackfillSignature: String = ""
 
     init {
         refreshSession()
@@ -425,10 +427,16 @@ class TruckHisabViewModel(
         when (role) {
             UserRoles.OWNER -> {
                 jobs += collectSafe(repository.observeExpenses(ownerId, isOwner = true, staffEmail = "")) { _expenses.value = it }
-                jobs += collectSafe(repository.observeBhadaEntries(ownerId, isOwner = true, staffEmail = "")) { _bhadaEntries.value = it }
+                jobs += collectSafe(repository.observeBhadaEntries(ownerId, isOwner = true, staffEmail = "")) { list ->
+                    _bhadaEntries.value = list
+                    maybeBackfillSupplierEmails(ownerId)
+                }
                 jobs += collectSafe(repository.observeCashHandovers(ownerId, isOwner = true, staffEmail = "")) { _cashHandovers.value = it }
                 jobs += collectSafe(repository.observeOwnerStaffList(ownerId)) { _staffList.value = it }
-                jobs += collectSafe(repository.observeOwnerSupplierList(ownerId)) { _supplierList.value = it }
+                jobs += collectSafe(repository.observeOwnerSupplierList(ownerId)) { list ->
+                    _supplierList.value = list
+                    maybeBackfillSupplierEmails(ownerId)
+                }
                 jobs += collectSafe(repository.observeSupplierEntries(ownerId, isOwner = true, supplierEmail = "")) { _supplierEntries.value = it }
                 jobs += collectSafe(repository.observePartners(ownerId)) { _partners.value = it }
                 jobs += collectSafe(repository.observeOwnerWithdrawals(ownerId)) { _ownerWithdrawals.value = it }
@@ -450,8 +458,8 @@ class TruckHisabViewModel(
             }
             UserRoles.SUPPLIER -> {
                 jobs += collectSafe(repository.observeSupplierEntries(ownerId, isOwner = false, supplierEmail = userEmail)) { _supplierEntries.value = it }
+                jobs += collectSafe(repository.observeSupplierBhadaEntries(ownerId, supplierEmail = userEmail)) { _bhadaEntries.value = it }
                 _expenses.value = emptyList()
-                _bhadaEntries.value = emptyList()
                 _cashHandovers.value = emptyList()
                 _staffList.value = emptyList()
                 _supplierList.value = emptyList()
@@ -461,6 +469,57 @@ class TruckHisabViewModel(
         }
 
         observerJobs = jobs
+    }
+
+    private fun maybeBackfillSupplierEmails(ownerId: String) {
+        val suppliers = _supplierList.value
+        val bhada = _bhadaEntries.value
+        if (suppliers.isEmpty() || bhada.isEmpty()) return
+        val approved = suppliers.filter { it.status == AccessStatus.APPROVED && it.email.isNotBlank() }
+        if (approved.isEmpty()) return
+        val needsUpdateCount = bhada.count { b ->
+            val matched = approved.firstOrNull { sup ->
+                (b.supplierId.isNotBlank() && b.supplierId.equals(sup.id, ignoreCase = true)) ||
+                    (sup.supplierName.trim().length >= 2 && (
+                        b.supplierName.trim().equals(sup.supplierName.trim(), ignoreCase = true) ||
+                            b.partyName.trim().equals(sup.supplierName.trim(), ignoreCase = true)
+                        ))
+            }
+            val targetEmail = matched?.email?.trim()?.lowercase().orEmpty()
+            targetEmail.isNotBlank() && !b.supplierEmail.equals(targetEmail, ignoreCase = true)
+        }
+        if (needsUpdateCount == 0) return
+        val signature = "$ownerId:${approved.size}:${bhada.size}:$needsUpdateCount"
+        if (signature == lastSupplierEmailBackfillSignature) return
+        lastSupplierEmailBackfillSignature = signature
+        viewModelScope.launch {
+            repository.backfillSupplierEmailOnBhadaEntries(ownerId, suppliers, bhada)
+        }
+    }
+
+    private fun resolveSupplierEmail(
+        supplierId: String,
+        supplierName: String,
+        partyName: String
+    ): String {
+        val cleanId = supplierId.trim()
+        val cleanSupName = supplierName.trim()
+        val cleanParty = partyName.trim()
+
+        if (cleanId.isNotBlank()) {
+            _supplierList.value.firstOrNull { it.id.equals(cleanId, ignoreCase = true) }
+                ?.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }?.let { return it }
+            activeSupplierRoutes.value.firstOrNull { it.supplierId.equals(cleanId, ignoreCase = true) }
+                ?.supplierEmail?.trim()?.lowercase()?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        val namesToCheck = listOf(cleanSupName, cleanParty).filter { it.length >= 2 }
+        for (candidate in namesToCheck) {
+            _supplierList.value.firstOrNull { it.supplierName.trim().equals(candidate, ignoreCase = true) }
+                ?.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }?.let { return it }
+            activeSupplierRoutes.value.firstOrNull { it.supplierName.trim().equals(candidate, ignoreCase = true) }
+                ?.supplierEmail?.trim()?.lowercase()?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        return ""
     }
 
     // --- FILTERS ---
@@ -769,8 +828,8 @@ class TruckHisabViewModel(
                     )
                 }
 
-                // 2) Save Trips / Bhada / Mal entries
-                bhadaList.forEach { b ->
+                // 2) Save Trips / Bhada / Mal entries (chronological order)
+                bhadaList.sortedBy { it.dateIso }.forEach { b ->
                     val targetParty = b.partyName.trim().ifBlank { cleanPartyName.ifBlank { "Old Hisab" } }
                     val isPerTon = b.weightTons > 0.0 && b.ratePerTon > 0.0
                     val billingMode = if (isPerTon) BhadaBillingModes.PER_TON else BhadaBillingModes.FIXED
@@ -779,13 +838,16 @@ class TruckHisabViewModel(
                     } else {
                         CollectionTypes.NAGAD_CASH
                     }
+                    val encodedRoute = com.example.util.RouteLocationCodec.encode(
+                        loadingLocation = b.loadingLocation,
+                        unloadingLocation = b.unloadingLocation,
+                        extraNote = b.routeNote.ifBlank { routeLocation }
+                    )
                     val res = repository.addBhadaEntry(
                         workspace = ws,
                         truck = truck,
                         partyName = targetParty,
-                        routeNote = b.routeNote.ifBlank { routeLocation }.let { noteTxt ->
-                            if (noteTxt.isNotBlank()) "[पुराना हिसाब] $noteTxt" else "[पुराना हिसाब]"
-                        },
+                        routeNote = if (encodedRoute.isNotBlank()) "[पुराना हिसाब] $encodedRoute" else "[पुराना हिसाब]",
                         amount = b.amount,
                         collectionType = collectionType,
                         dateIso = b.dateIso,
@@ -794,6 +856,7 @@ class TruckHisabViewModel(
                         collectorName = submitterName,
                         supplierId = existingSupplier?.id.orEmpty(),
                         supplierName = cleanPartyName,
+                        supplierEmail = resolvedPartyEmail,
                         billingMode = billingMode,
                         weightTons = if (isPerTon) b.weightTons else 0.0,
                         ratePerTon = if (isPerTon) b.ratePerTon else 0.0,
@@ -1000,6 +1063,7 @@ class TruckHisabViewModel(
         }
         runAction(successText) {
             val dateMillis = DateUtils.isoToMillis(dateIso)
+            val resolvedSupEmail = resolveSupplierEmail(supplierId, supplierName, partyName)
             val bhadaRes = repository.addBhadaEntry(
                 workspace = ws,
                 truck = truck,
@@ -1013,6 +1077,7 @@ class TruckHisabViewModel(
                 collectorName = collectorName,
                 supplierId = supplierId,
                 supplierName = supplierName,
+                supplierEmail = resolvedSupEmail,
                 driverEmail = driverEmail,
                 driverKharchaAmount = driverKharchaAmount,
                 billingMode = billingMode,
@@ -1313,6 +1378,131 @@ class TruckHisabViewModel(
                 parchiPhotoBase64 = parchiBase64,
                 supplierName = approved.access.supplierName.ifBlank { currentDisplayName }
             )
+        }
+    }
+
+    /**
+     * Unified Supplier post-unloading submission:
+     * Submits Material/Bhada bill (if entered) + Cash paid to Driver (if > 0) + PhonePe paid (if > 0)
+     * in a single tap so Cash & PhonePe always appear separately and match against Driver & Owner records.
+     */
+    fun submitSupplierUnloadAndPayment(
+        truck: Truck?,
+        materialTitle: String,
+        loadingLocation: String,
+        unloadingLocation: String,
+        billAmount: Double,
+        cashToDriverAmount: Double,
+        phonePeAmount: Double,
+        dateIso: String,
+        billNumber: String,
+        note: String,
+        parchiBase64: String
+    ) {
+        val approved = _session.value as? SessionResolution.SupplierApproved ?: return
+        if (billAmount <= 0.0 && cashToDriverAmount <= 0.0 && phonePeAmount <= 0.0) {
+            _message.value = "कृपया माल राशि, ड्राइवर को नकद या PhonePe राशि में से कम से कम एक डालें"
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            var savedCount = 0
+            var firstError: String? = null
+            var photoUsed = false
+            val dateMillis = DateUtils.isoToMillis(dateIso)
+            val supName = approved.access.supplierName.ifBlank { currentDisplayName }
+            val routeCombined = com.example.util.RouteLocationCodec.encode(
+                loadingLocation = loadingLocation,
+                unloadingLocation = unloadingLocation,
+                extraNote = note
+            )
+            try {
+                if (billAmount > 0.0) {
+                    val photo = if (!photoUsed && parchiBase64.isNotBlank()) {
+                        photoUsed = true
+                        parchiBase64
+                    } else ""
+                    val title = materialTitle.trim().ifBlank { "माल अनलोडिंग / भाड़ा" }
+                    repository.submitSupplierEntry(
+                        ownerId = approved.access.ownerId,
+                        truck = truck,
+                        itemTitle = title,
+                        entryType = SupplierEntryTypes.BILL,
+                        amount = billAmount,
+                        dateIso = dateIso,
+                        dateMillis = dateMillis,
+                        billNumber = billNumber,
+                        note = routeCombined,
+                        parchiPhotoBase64 = photo,
+                        supplierName = supName
+                    ).fold(
+                        onSuccess = { savedCount++ },
+                        onFailure = { err -> if (firstError == null) firstError = err.localizedMessage }
+                    )
+                }
+
+                if (cashToDriverAmount > 0.0) {
+                    val photo = if (!photoUsed && parchiBase64.isNotBlank()) {
+                        photoUsed = true
+                        parchiBase64
+                    } else ""
+                    val cashNote = buildString {
+                        append("Cash (नकद) — ड्राइवर को दिया")
+                        if (note.isNotBlank()) append(" • $note")
+                    }
+                    repository.submitSupplierEntry(
+                        ownerId = approved.access.ownerId,
+                        truck = truck,
+                        itemTitle = "Cash (नकद) — ड्राइवर को दिया",
+                        entryType = SupplierEntryTypes.PAYMENT,
+                        amount = cashToDriverAmount,
+                        dateIso = dateIso,
+                        dateMillis = dateMillis,
+                        billNumber = billNumber,
+                        note = cashNote,
+                        parchiPhotoBase64 = photo,
+                        supplierName = supName
+                    ).fold(
+                        onSuccess = { savedCount++ },
+                        onFailure = { err -> if (firstError == null) firstError = err.localizedMessage }
+                    )
+                }
+
+                if (phonePeAmount > 0.0) {
+                    val photo = if (!photoUsed && parchiBase64.isNotBlank()) {
+                        photoUsed = true
+                        parchiBase64
+                    } else ""
+                    val upiNote = buildString {
+                        append("PhonePe / UPI जमा")
+                        if (note.isNotBlank()) append(" • $note")
+                    }
+                    repository.submitSupplierEntry(
+                        ownerId = approved.access.ownerId,
+                        truck = truck,
+                        itemTitle = "PhonePe जमा",
+                        entryType = SupplierEntryTypes.PAYMENT,
+                        amount = phonePeAmount,
+                        dateIso = dateIso,
+                        dateMillis = dateMillis,
+                        billNumber = billNumber,
+                        note = upiNote,
+                        parchiPhotoBase64 = photo,
+                        supplierName = supName
+                    ).fold(
+                        onSuccess = { savedCount++ },
+                        onFailure = { err -> if (firstError == null) firstError = err.localizedMessage }
+                    )
+                }
+
+                _message.value = when {
+                    savedCount > 0 -> "एंट्री मालिक को भेज दी गई — नकद व PhonePe हिसाब में जुड़ गया!"
+                    firstError != null -> firstError
+                    else -> "एंट्री सेव नहीं हो पाई"
+                }
+            } finally {
+                _isBusy.value = false
+            }
         }
     }
 

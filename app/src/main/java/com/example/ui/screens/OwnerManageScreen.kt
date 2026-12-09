@@ -175,12 +175,17 @@ fun OwnerManageScreen(
                     Button(
                         onClick = onTapAddStaff,
                         shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = semantic.heroStart, contentColor = Color.White),
-                        modifier = Modifier.fillMaxWidth().height(52.dp).testTag("manage_add_staff_button")
+                        modifier = Modifier.fillMaxWidth().testTag("manage_add_staff_button")
                     ) {
                         Icon(Icons.Filled.PersonAdd, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("+ Add Staff Email ID (Driver / Supervisor / Munim)", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "+ Add Staff (Driver / Supervisor / Munim)",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2
+                        )
                     }
                 }
 
@@ -466,9 +471,24 @@ private fun StaffAccessCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                val assignedTruckNum = com.example.util.DriverTruckCodec.extractAssignedTruckNumber(staff.salaryNote)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("${staff.staffName} • ${staff.designation}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(staff.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (assignedTruckNum.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = semantic.fastagContainer
+                        ) {
+                            Text(
+                                text = "गाड़ी: $assignedTruckNum",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = semantic.onFastagContainer,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                 }
                 Surface(shape = RoundedCornerShape(8.dp), color = bg) {
                     Text(

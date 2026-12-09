@@ -19,15 +19,49 @@ import kotlin.math.roundToLong
 private const val OCR_TAG = "OnDeviceLedgerOcr"
 
 /**
+ * Pure-Kotlin word/token bounding box extracted from Google ML Kit OCR (element-level)
+ * so our column-and-row table reader can cleanly separate adjacent table columns even
+ * when ML Kit merges neighboring cells into one Text.Line.
+ */
+data class OcrWordBox(
+    val text: String,
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int
+) {
+    val centerX: Int get() = (left + right) / 2
+    val centerY: Int get() = (top + bottom) / 2
+    val height: Int get() = (bottom - top).coerceAtLeast(1)
+}
+
+private enum class LedgerColType {
+    DATE,
+    MATERIAL,
+    LOADING,
+    UNLOADING,
+    WEIGHT_RATE,
+    AMOUNT,
+    PAYMENT
+}
+
+private data class DetectedColumn(
+    val type: LedgerColType,
+    val minLeft: Int,
+    val maxRight: Int,
+    val boundStart: Int = Int.MIN_VALUE,
+    val boundEnd: Int = Int.MAX_VALUE
+)
+
+/**
  * Real on-device OCR engine backed by Google ML Kit Text Recognition (Devanagari + Latin).
  * Runs 100% locally on Android devices (including sideloaded APKs and offline mode) when
  * Cloud Gemini AI via Firebase App Check cannot verify attestation.
  *
  * Supports:
- * - Tabular Hindi/English Party Ledger PDFs & statements ("खाता विवरण — <Party>")
- *   where a single row contains BOTH a trip (Material + Weight x Rate + Amount) AND a payment (PhonePe / Cash)
- * - Continuation payment rows stacked under the same date
- * - Handwritten registers, bills, and driver coded expense shorthand ("1 - 500rs")
+ * 1) X/Y Column-and-Row Table Reading for 5-column & 7-column Hindi/English Party Ledger PDFs
+ *    (दिनांक | माल का विवरण | लोडिंग स्थान | अनलोडिंग स्थान | वजन × भाव | कुल राशि | जमा विवरण)
+ * 2) Line-based parsing for handwritten diaries, registers, bills, and driver coded shorthand ("1 - 500rs")
  */
 object OnDeviceLedgerOcrParser {
 
@@ -39,11 +73,11 @@ object OnDeviceLedgerOcrParser {
         RegexOption.IGNORE_CASE
     )
     private val TON_RATE_REGEX = Regex(
-        "(\\d+(?:\\.\\d{1,3})?)\\s*(?:ton|tons|mt|t|टन)\\s*(?:[x×*@]|के\\s*भाव|रेट|rate)?\\s*(?:₹|rs\\.?)?\\s*(\\d+(?:\\.\\d{1,2})?)",
+        "(\\d+(?:\\.\\d{1,3})?)\\s*(?:ton|tons|mt|t|टन)\\s*(?:[x×X*@+÷✕✖]|के\\s*भाव|रेट|rate)?\\s*(?:₹|rs\\.?)?\\s*(\\d+(?:\\.\\d{1,2})?)",
         RegexOption.IGNORE_CASE
     )
     private val GENERIC_MULT_REGEX = Regex(
-        "(\\d+(?:\\.\\d{1,3})?)\\s*[x×*@]\\s*(\\d+(?:\\.\\d{1,2})?)"
+        "(\\d+(?:\\.\\d{1,3})?)\\s*[x×X*@+÷✕✖]\\s*(\\d+(?:\\.\\d{1,2})?)"
     )
     private val AMOUNT_TOKEN_REGEX = Regex(
         "(?:₹|rs\\.?\\s*)?(\\d{1,3}(?:,\\d{2,3})+|\\d+(?:\\.\\d{1,2})?)\\s*(?:rs\\.?|₹|/-)?",
@@ -53,10 +87,10 @@ object OnDeviceLedgerOcrParser {
 
     /**
      * Matches an inline or standalone payment segment like:
-     * "PhonePe ₹ 14,000", "Cash (नकद) ₹ 16,500", "जमा 5000", "UPI 10,000", "Bank RTGS ₹ 25,000"
+     * "PhonePe ₹ 14,000", "Cash (नकद) ₹ 16,500", "PhonePe र 14,000", "Cash (नकद) 7 21,700", "जमा 5000"
      */
     private val PAYMENT_SEGMENT_REGEX = Regex(
-        "(?i)(phone\\s*pe|gpay|google\\s*pay|paytm|upi|cash\\s*\\([^)]{0,20}\\)|cash|bank\\s*(?:rtgs|neft|imps)?|rtgs|neft|imps|नकद\\s*(?:मिला)?|बैंक\\s*(?:आया|जमा)?|जमा|आया|मिला|एडवांस|jama|aaya|aya|mila|received|paid|advance)\\s*[:\\-]?\\s*(?:₹|rs\\.?|inr)?\\s*(\\d{1,3}(?:,\\d{2,3})+|\\d+(?:\\.\\d{1,2})?)(?:\\s*(?:rs\\.?|₹|/-))?"
+        "(?i)(phone\\s*pe|gpay|google\\s*pay|paytm|upi|cash\\s*\\([^)]{0,24}\\)|cash|bank\\s*(?:rtgs|neft|imps)?|rtgs|neft|imps|नकद\\s*(?:मिला)?|बैंक\\s*(?:आया|जमा)?|जमा|आया|मिला|एडवांस|jama|aaya|aya|mila|received|paid|advance)\\s*[:\\-]?\\s*(?:₹|rs\\.?|inr|र|रु\\.?|[fFtT?27]\\s+)?\\s*(\\d{1,3}(?:,\\d{2,3})+|\\d+(?:\\.\\d{1,2})?)(?:\\s*(?:rs\\.?|₹|/-))?"
     )
 
     private val SUMMARY_COMPACT_KEYWORDS = listOf(
@@ -67,7 +101,7 @@ object OnDeviceLedgerOcrParser {
 
     private val TABLE_HEADER_COMPACT_KEYWORDS = listOf(
         "मालकाविवरण", "जमाविवरण", "मालआपूर्ति", "वजन×भाव", "कुलराशि", "माध्यमएवंराशि",
-        "particular", "description", "sr.no", "s.no"
+        "लोडिंगस्थान", "अनलोडिंगस्थान", "particular", "description", "sr.no", "s.no"
     )
 
     private val PAYMENT_KEYWORDS = listOf(
@@ -116,34 +150,37 @@ object OnDeviceLedgerOcrParser {
     }
 
     /**
-     * Multi-page entry point for PDFs and photos. Runs Google ML Kit Devanagari+Latin OCR
-     * on every bitmap page, merges with [typedText], and extracts structured Party, Material,
-     * Trips/Bhada, Payments Received, and Expenses.
+     * Multi-page entry point for PDFs and photos.
+     * 1) Runs Google ML Kit Devanagari+Latin OCR on each bitmap page and extracts element-level bounding boxes.
+     * 2) If a tabular Party Ledger header is detected on any page, parses using the X/Y Column-and-Row Table Parser!
+     * 3) Otherwise falls back to line-based parsing (for handwritten diaries / driver coded notes).
      */
     suspend fun scanAndParsePages(
         bitmaps: List<Bitmap>,
         typedText: String,
         expenseItems: List<String>
     ): AiPageScanResult {
-        val ocrLines = mutableListOf<String>()
+        val pageBoxes = mutableListOf<List<OcrWordBox>>()
         bitmaps.forEach { bmp ->
-            ocrLines += recognizeBitmapLines(bmp)
+            val boxes = recognizeBitmapWordBoxes(bmp)
+            if (boxes.isNotEmpty()) pageBoxes += boxes
         }
 
-        val typedLines = typedText
-            .split('\n', ';')
-            .flatMap { line ->
-                if (line.contains(',') && !line.contains(Regex("\\d,\\d{2,3}"))) {
-                    line.split(',')
-                } else if (line.contains(", ")) {
-                    line.split(", ")
-                } else {
-                    listOf(line)
-                }
+        // First try X/Y column-and-row table parsing if OCR produced structured table pages
+        if (pageBoxes.isNotEmpty()) {
+            val tableResult = parseTableFromWordBoxes(
+                pages = pageBoxes,
+                typedText = typedText,
+                expenseItems = expenseItems
+            )
+            if (tableResult != null && tableResult.hasAnyRecords) {
+                return tableResult
             }
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
+        }
 
+        // Fallback to line-based parser (handwritten pages, non-table bills, or typed-only input)
+        val ocrLines = pageBoxes.flatMap { boxes -> groupWordBoxesIntoLines(boxes) }
+        val typedLines = splitTypedText(typedText)
         val combinedLines = (ocrLines + typedLines)
             .map { cleanLine(it) }
             .filter { it.isNotBlank() }
@@ -151,7 +188,7 @@ object OnDeviceLedgerOcrParser {
         return parseLines(combinedLines, expenseItems, hadBitmap = bitmaps.isNotEmpty())
     }
 
-    private suspend fun recognizeBitmapLines(bitmap: Bitmap): List<String> {
+    private suspend fun recognizeBitmapWordBoxes(bitmap: Bitmap): List<OcrWordBox> {
         val recognizer = TextRecognition.getClient(DevanagariTextRecognizerOptions.Builder().build())
         return try {
             val image = InputImage.fromBitmap(bitmap, 0)
@@ -164,7 +201,26 @@ object OnDeviceLedgerOcrParser {
                         if (cont.isActive) cont.resumeWithException(ex)
                     }
             }
-            groupVisionLinesIntoLogicalRows(visionText)
+            val result = mutableListOf<OcrWordBox>()
+            visionText.textBlocks.forEach { block ->
+                block.lines.forEach { line ->
+                    val elements = line.elements
+                    if (elements.isNotEmpty()) {
+                        elements.forEach { el ->
+                            val b = el.boundingBox
+                            if (b != null && el.text.isNotBlank()) {
+                                result += OcrWordBox(el.text.trim(), b.left, b.top, b.right, b.bottom)
+                            }
+                        }
+                    } else {
+                        val b = line.boundingBox
+                        if (b != null && line.text.isNotBlank()) {
+                            result += OcrWordBox(line.text.trim(), b.left, b.top, b.right, b.bottom)
+                        }
+                    }
+                }
+            }
+            result
         } catch (e: Exception) {
             Log.e(OCR_TAG, "ML Kit Devanagari OCR failed", e)
             emptyList()
@@ -173,47 +229,543 @@ object OnDeviceLedgerOcrParser {
         }
     }
 
-    /**
-     * Groups ML Kit text lines that sit on the same horizontal row (by vertical boundingBox centerY)
-     * and sorts them left-to-right so ledger columns ("Date | Material | Tons x Rate | Amount | Payment") stay together.
-     */
-    private fun groupVisionLinesIntoLogicalRows(visionText: Text): List<String> {
-        val allLines = visionText.textBlocks.flatMap { it.lines }
-            .filter { it.text.isNotBlank() }
-        if (allLines.isEmpty()) return emptyList()
+    // -------------------------------------------------------------------------
+    // X/Y COLUMN-AND-ROW TABLE PARSER (5-col & 7-col Hindi/English Ledger PDFs)
+    // -------------------------------------------------------------------------
 
-        val sorted = allLines.sortedWith(
-            compareBy<Text.Line> { it.boundingBox?.centerY() ?: 0 }
-                .thenBy { it.boundingBox?.left ?: 0 }
-        )
+    internal fun parseTableFromWordBoxes(
+        pages: List<List<OcrWordBox>>,
+        typedText: String,
+        expenseItems: List<String>
+    ): AiPageScanResult? {
+        if (pages.isEmpty()) return null
 
-        val rows = mutableListOf<MutableList<Text.Line>>()
-        for (line in sorted) {
-            val box = line.boundingBox
-            if (box == null) {
-                rows.add(mutableListOf(line))
-                continue
+        val today = DateUtils.todayIso()
+        val nowMs = System.currentTimeMillis()
+        var detectedParty = ""
+        var detectedTruck = ""
+        var activeDate = today
+        var activeMaterial = ""
+        var fallbackTotalJama: Pair<Double, String>? = null
+        var anyTableHeaderDetected = false
+
+        val bhadaList = mutableListOf<ScannedBhadaDraft>()
+        val paymentList = mutableListOf<ScannedPaymentDraft>()
+        val expenseList = mutableListOf<ScannedExpenseDraft>()
+
+        var lastKnownColumns: List<DetectedColumn>? = null
+
+        pages.forEachIndexed { pageIdx, boxes ->
+            val rows = clusterBoxesIntoRows(boxes)
+            if (rows.isEmpty()) return@forEachIndexed
+
+            // Locate table header row (may span 1 or 2 stacked lines for 7-col wrapped headers like "लोडिंग\nस्थान")
+            val headerDetection = detectTableHeader(rows)
+            val columns = headerDetection?.first ?: lastKnownColumns
+            val dataStartRowIdx = headerDetection?.second ?: 0
+
+            if (headerDetection != null) {
+                anyTableHeaderDetected = true
+                lastKnownColumns = headerDetection.first
             }
-            val cy = box.centerY()
-            val height = box.height().coerceAtLeast(16)
-            val matchingRow = rows.lastOrNull { row ->
-                val refBox = row.firstOrNull()?.boundingBox ?: return@lastOrNull false
-                val tol = (maxOf(height, refBox.height()) * 0.60f).toInt().coerceAtLeast(12)
-                abs(cy - refBox.centerY()) <= tol
+
+            if (columns == null) {
+                return@forEachIndexed
             }
-            if (matchingRow != null) {
-                matchingRow.add(line)
-            } else {
-                rows.add(mutableListOf(line))
+
+            // Extract Party & Truck from rows above the table header
+            for (r in 0 until dataStartRowIdx) {
+                val rowText = normalizeIndicDigits(rows[r].joinToString(" ") { it.text })
+                if (detectedParty.isBlank()) {
+                    extractStatementPartyHeader(rowText)?.let { detectedParty = it }
+                }
+                if (detectedTruck.isBlank()) {
+                    TRUCK_REGEX.find(rowText.uppercase(Locale.US))?.let { m ->
+                        detectedTruck = "${m.groupValues[1]}${m.groupValues[2]}${m.groupValues[3]}${m.groupValues[4]}"
+                    }
+                }
+            }
+
+            // Also scan last 2 rows of page for footer party name ("राकेश — खाता विवरण Page 1 of 1")
+            if (detectedParty.isBlank()) {
+                rows.takeLast(2).forEach { rBoxes ->
+                    val rowText = normalizeIndicDigits(rBoxes.joinToString(" ") { it.text })
+                    if (detectedParty.isBlank()) {
+                        extractStatementPartyHeader(rowText)?.let { detectedParty = it }
+                    }
+                }
+            }
+
+            var inFooterSummaryZone = false
+            var rowCounter = 0
+
+            for (r in dataStartRowIdx until rows.size) {
+                rowCounter++
+                val rowBoxes = rows[r]
+                val rawRowText = rowBoxes.joinToString(" ") { it.text }.trim()
+                val normalizedRow = normalizeIndicDigits(rawRowText)
+                val lowerRow = normalizedRow.lowercase(Locale.US)
+                val compactRow = compactForKeywordMatch(lowerRow)
+
+                if (isTableHeaderOrFooterLine(compactRow, lowerRow)) continue
+
+                if (isFooterSummaryStart(compactRow)) {
+                    inFooterSummaryZone = true
+                    if (compactRow.contains("कुलजमा") && fallbackTotalJama == null) {
+                        val amt = extractPrimaryAmount(PHONE_LIKE_REGEX.replace(normalizedRow, " "))
+                        if (amt > 0.0) fallbackTotalJama = amt to normalizedRow
+                    }
+                    continue
+                }
+
+                if (isSummaryOrSubtotalLine(compactRow)) {
+                    if (compactRow.contains("कुलजमा") && fallbackTotalJama == null) {
+                        val jamaAfter = Regex("कुल\\s*ज\\s*मा\\s*[:\\-]?\\s*(?:₹|rs\\.?)?\\s*(\\d[\\d,]*(?:\\.\\d{1,2})?)", RegexOption.IGNORE_CASE)
+                            .find(normalizedRow)?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull()
+                            ?: extractPrimaryAmount(PHONE_LIKE_REGEX.replace(normalizedRow, " "))
+                        if (jamaAfter > 0.0) fallbackTotalJama = jamaAfter to normalizedRow
+                    }
+                    continue
+                }
+
+                if (inFooterSummaryZone) {
+                    val hasFreshDate = extractDateIso(normalizedRow) != null && GENERIC_MULT_REGEX.containsMatchIn(normalizedRow)
+                    if (!hasFreshDate) continue
+                    inFooterSummaryZone = false
+                }
+
+                // Assign each word box in this row to its detected column
+                val cells = mutableMapOf<LedgerColType, MutableList<OcrWordBox>>()
+                rowBoxes.forEach { wb ->
+                    val col = findColumnForBox(wb, columns)
+                    cells.getOrPut(col.type) { mutableListOf() }.add(wb)
+                }
+
+                fun cellText(type: LedgerColType): String =
+                    cells[type]?.sortedBy { it.left }?.joinToString(" ") { it.text }?.let { normalizeIndicDigits(it).trim() }.orEmpty()
+
+                val dateCell = cellText(LedgerColType.DATE)
+                val materialCell = cellText(LedgerColType.MATERIAL)
+                val loadingCell = cleanLocationCell(cellText(LedgerColType.LOADING))
+                val unloadingCell = cleanLocationCell(cellText(LedgerColType.UNLOADING))
+                val weightRateCell = cellText(LedgerColType.WEIGHT_RATE)
+                val amountCell = cellText(LedgerColType.AMOUNT)
+                val paymentCell = cellText(LedgerColType.PAYMENT)
+
+                // 1) Update activeDate from DATE cell (or fallback start of row)
+                val rowDate = extractDateIso(dateCell) ?: extractDateIso(normalizedRow.take(14))
+                if (rowDate != null) activeDate = rowDate
+
+                // 2) Material
+                val detectedMat = detectMaterial(materialCell).ifBlank {
+                    val cleanMat = materialCell.trim('-', '—', '–', '|', ' ')
+                    if (cleanMat.length >= 2 && cleanMat.any { it.isLetter() } &&
+                        !compactForKeywordMatch(cleanMat.lowercase(Locale.US)).contains("जमाप्राप्त")
+                    ) cleanMat else ""
+                }
+                if (detectedMat.isNotBlank()) activeMaterial = detectedMat
+
+                // 3) Parse Weight x Rate from WEIGHT_RATE cell
+                val (tons, rate) = parseWeightAndRateCell(weightRateCell)
+
+                // 4) Parse Trip Amount from AMOUNT cell
+                val amountFromCell = parseRupeeCellAmount(amountCell)
+
+                // 5) Decide whether this row represents a Trip / Bhada entry
+                val hasWeightRate = tons > 0.0 && rate > 0.0
+                val hasMaterialOrLocation = detectedMat.isNotBlank() || loadingCell.isNotBlank() || unloadingCell.isNotBlank()
+
+                if (hasWeightRate) {
+                    val computed = (tons * rate).roundToLong().toDouble()
+                    val finalAmt = if (amountFromCell > 0.0 && abs(amountFromCell - computed) / computed.coerceAtLeast(1.0) <= 0.25) {
+                        amountFromCell
+                    } else {
+                        computed
+                    }
+                    bhadaList += ScannedBhadaDraft(
+                        id = "tbl_bhada_${pageIdx}_${rowCounter}_$nowMs",
+                        partyName = detectedParty.ifBlank { "Old Hisab Party" },
+                        materialType = detectedMat.ifBlank { activeMaterial },
+                        loadingLocation = loadingCell,
+                        unloadingLocation = unloadingCell,
+                        routeNote = buildTripRouteNote(detectedMat.ifBlank { activeMaterial }, tons, rate, rawRowText, detectedParty),
+                        weightTons = tons,
+                        ratePerTon = rate,
+                        amount = finalAmt,
+                        collectionType = CollectionTypes.BANK_CREDIT,
+                        dateIso = activeDate,
+                        rawLine = rawRowText.take(120),
+                        selected = true
+                    )
+                } else if (amountFromCell >= 50.0) {
+                    // Check if this is a wrapped continuation row (e.g. "अंकित) | 35,049 | PhonePe ₹ 30,000")
+                    val lastTrip = bhadaList.lastOrNull()
+                    val matchesLastTrip = lastTrip != null &&
+                        lastTrip.dateIso == activeDate &&
+                        abs(lastTrip.amount - amountFromCell) <= 5.0 &&
+                        !hasMaterialOrLocation
+
+                    if (matchesLastTrip && lastTrip != null) {
+                        // Update exact written amount on the preceding trip if slightly rounded
+                        bhadaList[bhadaList.lastIndex] = lastTrip.copy(amount = amountFromCell)
+                    } else if (hasMaterialOrLocation || rowDate != null) {
+                        bhadaList += ScannedBhadaDraft(
+                            id = "tbl_bhada_${pageIdx}_${rowCounter}_$nowMs",
+                            partyName = detectedParty.ifBlank { "Old Hisab Party" },
+                            materialType = detectedMat.ifBlank { activeMaterial },
+                            loadingLocation = loadingCell,
+                            unloadingLocation = unloadingCell,
+                            routeNote = buildRouteNote(rawRowText, detectedParty),
+                            weightTons = 0.0,
+                            ratePerTon = 0.0,
+                            amount = amountFromCell,
+                            collectionType = CollectionTypes.BANK_CREDIT,
+                            dateIso = activeDate,
+                            rawLine = rawRowText.take(120),
+                            selected = true
+                        )
+                    }
+                } else if (hasMaterialOrLocation && !hasWeightRate && amountFromCell <= 0.0) {
+                    // Continuation line wrapping loading/unloading/material text onto next line
+                    val lastTrip = bhadaList.lastOrNull()
+                    if (lastTrip != null && lastTrip.dateIso == activeDate && rowDate == null && paymentCell.isBlank()) {
+                        val mergedLoad = if (loadingCell.isNotBlank()) {
+                            listOf(lastTrip.loadingLocation, loadingCell).filter { it.isNotBlank() }.joinToString(" ").take(60)
+                        } else lastTrip.loadingLocation
+                        val mergedUnload = if (unloadingCell.isNotBlank()) {
+                            listOf(lastTrip.unloadingLocation, unloadingCell).filter { it.isNotBlank() }.joinToString(" ").take(60)
+                        } else lastTrip.unloadingLocation
+                        bhadaList[bhadaList.lastIndex] = lastTrip.copy(
+                            loadingLocation = mergedLoad,
+                            unloadingLocation = mergedUnload
+                        )
+                    }
+                }
+
+                // 6) Parse Payment(s) from PAYMENT cell (100% isolated from Trip columns!)
+                if (paymentCell.isNotBlank()) {
+                    val extractedPayments = parsePaymentCell(paymentCell)
+                    extractedPayments.forEachIndexed { pIdx, (mode, label, amt) ->
+                        paymentList += ScannedPaymentDraft(
+                            id = "tbl_pay_${pageIdx}_${rowCounter}_${pIdx}_$nowMs",
+                            partyName = detectedParty.ifBlank { "Old Hisab Party" },
+                            amount = amt,
+                            mode = mode,
+                            dateIso = activeDate,
+                            note = label,
+                            rawLine = paymentCell.take(120),
+                            selected = true
+                        )
+                    }
+                }
             }
         }
 
-        return rows.map { row ->
-            row.sortedBy { it.boundingBox?.left ?: 0 }
-                .joinToString("  ") { it.text.trim() }
-                .trim()
-        }.filter { it.isNotBlank() }
+        if (!anyTableHeaderDetected) return null
+
+        // Parse any optional user typed text too and merge
+        if (typedText.isNotBlank()) {
+            val typedRes = parseLines(splitTypedText(typedText), expenseItems, hadBitmap = false)
+            bhadaList += typedRes.bhadaEntries
+            paymentList += typedRes.paymentsReceived
+            expenseList += typedRes.entries
+            if (detectedParty.isBlank()) detectedParty = typedRes.detectedPartyName
+        }
+
+        // Fallback if only a total Jama line existed
+        val fallbackJama = fallbackTotalJama
+        if (paymentList.isEmpty() && fallbackJama != null) {
+            val (amt, noteLine) = fallbackJama
+            paymentList += ScannedPaymentDraft(
+                id = "tbl_pay_total_$nowMs",
+                partyName = detectedParty.ifBlank { "Old Hisab Party" },
+                amount = amt,
+                mode = resolvePaymentMode(noteLine),
+                dateIso = activeDate,
+                note = noteLine.take(180),
+                rawLine = noteLine.take(120),
+                selected = true
+            )
+        }
+
+        // Sort chronologically (oldest date -> newest date; stable sort keeps same-date order)
+        val sortedBhada = bhadaList.sortedBy { it.dateIso }
+        val sortedPayments = paymentList.sortedBy { it.dateIso }
+        val finalRate = sortedBhada.firstOrNull { it.ratePerTon > 0.0 }?.ratePerTon ?: 0.0
+        val partyPrefix = if (detectedParty.isNotBlank()) "$detectedParty • " else ""
+        val summaryNote = "${partyPrefix}PDF टेबल रीडर: ${sortedBhada.size} ट्रिप, ${sortedPayments.size} जमा मिले — नीचे क्रम से देखें और कुछ गलत हो तो एडिट करें।"
+
+        return AiPageScanResult(
+            entries = expenseList,
+            bhadaEntries = sortedBhada,
+            paymentsReceived = sortedPayments,
+            detectedPartyName = detectedParty.take(60),
+            detectedRouteLocation = "",
+            detectedRatePerTon = finalRate,
+            detectedTruckNumber = detectedTruck,
+            summaryNote = summaryNote
+        )
     }
+
+    private fun clusterBoxesIntoRows(boxes: List<OcrWordBox>): List<List<OcrWordBox>> {
+        if (boxes.isEmpty()) return emptyList()
+        val sorted = boxes.sortedWith(compareBy<OcrWordBox> { it.centerY }.thenBy { it.left })
+        val heights = sorted.map { it.height }.sorted()
+        val medianH = heights[heights.size / 2].coerceAtLeast(12)
+
+        val rows = mutableListOf<MutableList<OcrWordBox>>()
+        for (wb in sorted) {
+            val matchingRow = rows.lastOrNull { row ->
+                val avgCy = row.map { it.centerY }.average()
+                val tol = (maxOf(medianH, wb.height) * 0.55).coerceAtLeast(9.0)
+                abs(wb.centerY - avgCy) <= tol
+            }
+            if (matchingRow != null) {
+                matchingRow.add(wb)
+            } else {
+                rows.add(mutableListOf(wb))
+            }
+        }
+        return rows.map { row -> row.sortedBy { it.left } }
+    }
+
+    /**
+     * Finds the Navy table header row (supporting both 5-column and 7-column layouts,
+     * including 2-line wrapped headers like "माल का\nविवरण" / "लोडिंग\nस्थान" / "अनलोडिंग\nस्थान").
+     * Returns Pair(columnsWithBoundaries, firstDataRowIndex) or null if no table header found.
+     */
+    private fun detectTableHeader(rows: List<List<OcrWordBox>>): Pair<List<DetectedColumn>, Int>? {
+        for (rIdx in rows.indices.take(10)) {
+            val row = rows[rIdx]
+            val rowCols = extractHeaderColumnsFromBoxes(row)
+            if (rowCols.size >= 3) {
+                // Check if next row is a wrapped second line of the table header (no dates/large amounts)
+                var nextIdx = rIdx + 1
+                var combinedBoxes = row.toMutableList()
+                if (nextIdx < rows.size) {
+                    val nextRow = rows[nextIdx]
+                    val nextText = normalizeIndicDigits(nextRow.joinToString(" ") { it.text })
+                    val nextCompact = compactForKeywordMatch(nextText.lowercase(Locale.US))
+                    val looksLikeHeaderCont = extractDateIso(nextText) == null &&
+                        !GENERIC_MULT_REGEX.containsMatchIn(nextText) &&
+                        (nextCompact.contains("विवरण") || nextCompact.contains("स्थान") ||
+                            nextCompact.contains("(₹)") || nextCompact.contains("राशि") || nextCompact.contains("भाव"))
+                    if (looksLikeHeaderCont) {
+                        combinedBoxes.addAll(nextRow)
+                        nextIdx++
+                    }
+                }
+                val finalCols = buildColumnBoundaries(extractHeaderColumnsFromBoxes(combinedBoxes))
+                if (finalCols.size >= 3) {
+                    return finalCols to nextIdx
+                }
+            }
+        }
+        return null
+    }
+
+    private fun extractHeaderColumnsFromBoxes(boxes: List<OcrWordBox>): List<DetectedColumn> {
+        val grouped = mutableMapOf<LedgerColType, MutableList<OcrWordBox>>()
+
+        // First sort by X so consecutive words of the same header cell can be classified accurately
+        val sorted = boxes.sortedBy { it.left }
+        sorted.forEach { wb ->
+            val t = compactForKeywordMatch(normalizeIndicDigits(wb.text).lowercase(Locale.US))
+            val type = when {
+                t.contains("दिनांक") || t.contains("तारीख") || t == "date" || t == "दि" || t == "नां" || t == "क" && grouped.containsKey(LedgerColType.DATE) ->
+                    LedgerColType.DATE
+                t.contains("अनलोडिंग") || t.contains("unloading") || t.contains("अनल") ->
+                    LedgerColType.UNLOADING
+                t.contains("लोडिंग") || t.contains("loading") || t.contains("लोडि") ->
+                    LedgerColType.LOADING
+                t.contains("माल") || t.contains("item") || t.contains("material") ->
+                    LedgerColType.MATERIAL
+                t.contains("वजन") || t.contains("भाव") || t.contains("weight") || t.contains("rate") || t == "×" || t == "x" ->
+                    LedgerColType.WEIGHT_RATE
+                t.contains("जमा") || t.contains("माध्यम") || t.contains("payment") || t.contains("paid") || t.contains("received") ->
+                    LedgerColType.PAYMENT
+                t.contains("कुल") || t.contains("राशि") || t.contains("(₹)") || t.contains("amount") -> {
+                    // "राशि" appears in BOTH "कुल राशि (₹)" and "जमा विवरण (माध्यम एवं राशि)" — disambiguate by X position!
+                    val existingPayment = grouped[LedgerColType.PAYMENT]?.minOfOrNull { it.left }
+                    if (existingPayment != null && wb.left >= existingPayment - 10) {
+                        LedgerColType.PAYMENT
+                    } else {
+                        LedgerColType.AMOUNT
+                    }
+                }
+                else -> null
+            }
+            if (type != null) {
+                grouped.getOrPut(type) { mutableListOf() }.add(wb)
+            }
+        }
+
+        // Attach companion header words ("का", "विवरण", "स्थान", "एवं") to their nearest header column by X
+        sorted.forEach { wb ->
+            val t = compactForKeywordMatch(normalizeIndicDigits(wb.text).lowercase(Locale.US))
+            if (t == "का" || t == "विवरण" || t == "स्थान" || t == "एवं" || t == "(माध्यम") {
+                val nearest = grouped.entries.minByOrNull { (_, list) ->
+                    val colCenter = (list.minOf { it.left } + list.maxOf { it.right }) / 2
+                    abs(wb.centerX - colCenter)
+                }
+                if (nearest != null) {
+                    val colCenter = (nearest.value.minOf { it.left } + nearest.value.maxOf { it.right }) / 2
+                    if (abs(wb.centerX - colCenter) < 160) {
+                        nearest.value.add(wb)
+                    }
+                }
+            }
+        }
+
+        return grouped.map { (type, list) ->
+            DetectedColumn(
+                type = type,
+                minLeft = list.minOf { it.left },
+                maxRight = list.maxOf { it.right }
+            )
+        }.sortedBy { it.minLeft }
+    }
+
+    private fun buildColumnBoundaries(rawCols: List<DetectedColumn>): List<DetectedColumn> {
+        if (rawCols.isEmpty()) return emptyList()
+        val sorted = rawCols.sortedBy { it.minLeft }
+        return sorted.mapIndexed { idx, col ->
+            val start = if (idx == 0) {
+                Int.MIN_VALUE
+            } else {
+                val prev = sorted[idx - 1]
+                computeSplitX(prev, col)
+            }
+            val end = if (idx == sorted.lastIndex) {
+                Int.MAX_VALUE
+            } else {
+                val next = sorted[idx + 1]
+                computeSplitX(col, next)
+            }
+            col.copy(boundStart = start, boundEnd = end)
+        }
+    }
+
+    private fun computeSplitX(leftCol: DetectedColumn, rightCol: DetectedColumn): Int {
+        // Notice: AMOUNT column ("कुल राशि (₹)") is right-aligned under its header right edge,
+        // while PAYMENT column ("जमा विवरण") is left-aligned under its header left edge!
+        return if (rightCol.minLeft > leftCol.maxRight) {
+            (leftCol.maxRight + rightCol.minLeft) / 2
+        } else {
+            val lc = (leftCol.minLeft + leftCol.maxRight) / 2
+            val rc = (rightCol.minLeft + rightCol.maxRight) / 2
+            (lc + rc) / 2
+        }
+    }
+
+    private fun findColumnForBox(wb: OcrWordBox, columns: List<DetectedColumn>): DetectedColumn {
+        val x = wb.centerX
+        columns.firstOrNull { x >= it.boundStart && x < it.boundEnd }?.let { return it }
+        return columns.minByOrNull { col ->
+            val c = (col.minLeft + col.maxRight) / 2
+            abs(x - c)
+        } ?: columns.first()
+    }
+
+    private fun cleanLocationCell(raw: String): String {
+        val cleaned = raw.trim('-', '—', '–', '|', ' ', ':', '.')
+        return if (cleaned.length >= 2 && cleaned.any { it.isLetter() }) cleaned.take(60) else ""
+    }
+
+    private fun parseWeightAndRateCell(cell: String): Pair<Double, Double> {
+        if (cell.isBlank()) return 0.0 to 0.0
+        // Strip parenthetical side notes like "(नीचे 750 अंकित)" or unclosed "(नीचे 750"
+        val cleaned = cell
+            .replace(Regex("\\([^)]*\\)"), " ")
+            .replace(Regex("\\(.*$"), " ")
+            .trim()
+
+        val multMatch = TON_RATE_REGEX.find(cleaned) ?: GENERIC_MULT_REGEX.find(cleaned)
+        if (multMatch != null) {
+            val tons = multMatch.groupValues[1].toDoubleOrNull() ?: 0.0
+            val rate = multMatch.groupValues[2].toDoubleOrNull() ?: 0.0
+            if (tons > 0.0 && tons <= 250.0 && rate >= 10.0) {
+                return tons to rate
+            }
+        }
+
+        // Fallback: if ML Kit dropped the "×" glyph inside the Weight×Rate column (e.g. "44.710 700")
+        val nums = Regex("\\d+(?:\\.\\d{1,3})?").findAll(cleaned)
+            .mapNotNull { it.value.toDoubleOrNull() }
+            .toList()
+        if (nums.size >= 2) {
+            val tons = nums[0]
+            val rate = nums[1]
+            if (tons in 0.5..250.0 && rate in 50.0..20000.0) {
+                return tons to rate
+            }
+        }
+        return 0.0 to 0.0
+    }
+
+    private fun parseRupeeCellAmount(cell: String): Double {
+        if (cell.isBlank()) return 0.0
+        val cleaned = cell
+            .replace("₹", " ")
+            .replace("र", " ")
+            .replace(Regex("(?i)rs\\.?|inr"), " ")
+            .trim()
+        val candidates = AMOUNT_TOKEN_REGEX.findAll(cleaned)
+            .mapNotNull { it.groupValues[1].replace(",", "").toDoubleOrNull() }
+            .filter { it >= 10.0 && it <= 50_000_000.0 }
+            .toList()
+        return candidates.lastOrNull() ?: 0.0
+    }
+
+    private fun parsePaymentCell(cell: String): List<Triple<String, String, Double>> {
+        val results = mutableListOf<Triple<String, String, Double>>()
+        val withoutPhones = PHONE_LIKE_REGEX.replace(cell, " ")
+        val matches = PAYMENT_SEGMENT_REGEX.findAll(withoutPhones).toList()
+        if (matches.isNotEmpty()) {
+            matches.forEach { pm ->
+                val rawLabel = pm.groupValues[1].trim()
+                val amt = pm.groupValues[2].replace(",", "").toDoubleOrNull() ?: 0.0
+                if (amt >= 10.0) {
+                    val mode = resolvePaymentMode(rawLabel)
+                    results += Triple(mode, cleanPaymentNote(rawLabel, mode), amt)
+                }
+            }
+            return results
+        }
+        // Fallback when payment column has mode text + garbled symbol + amount (e.g. "Cash (नकद) 2 16,500")
+        val amt = parseRupeeCellAmount(withoutPhones)
+        if (amt >= 10.0) {
+            val mode = resolvePaymentMode(withoutPhones)
+            results += Triple(mode, cleanPaymentNote(withoutPhones, mode), amt)
+        }
+        return results
+    }
+
+    private fun groupWordBoxesIntoLines(boxes: List<OcrWordBox>): List<String> {
+        return clusterBoxesIntoRows(boxes)
+            .map { row -> row.joinToString(" ") { it.text }.trim() }
+            .filter { it.isNotBlank() }
+    }
+
+    private fun splitTypedText(typedText: String): List<String> {
+        return typedText
+            .split('\n', ';')
+            .flatMap { line ->
+                if (line.contains(',') && !line.contains(Regex("\\d,\\d{2,3}"))) {
+                    line.split(',')
+                } else if (line.contains(", ")) {
+                    line.split(", ")
+                } else {
+                    listOf(line)
+                }
+            }
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+    }
+
+    // -------------------------------------------------------------------------
+    // LINE-BASED FALLBACK PARSER (Handwritten Registers / Shorthand / Text)
+    // -------------------------------------------------------------------------
 
     internal fun parseLines(
         rawLines: List<String>,
@@ -233,8 +785,7 @@ object OnDeviceLedgerOcrParser {
         val paymentList = mutableListOf<ScannedPaymentDraft>()
         val expenseList = mutableListOf<ScannedExpenseDraft>()
 
-        // Pass 1: detect Truck Number and Party Name (including "खाता विवरण — <Party>" / "<Party> — खाता विवरण")
-        rawLines.forEachIndexed { _, line ->
+        rawLines.forEach { line ->
             val normalized = normalizeIndicDigits(line)
             if (detectedTruck.isBlank()) {
                 TRUCK_REGEX.find(normalized.uppercase(Locale.US))?.let { m ->
@@ -257,22 +808,18 @@ object OnDeviceLedgerOcrParser {
             }
         }
 
-        // Pass 2: parse every line — supporting combined Trip + Payment rows on tabular statements
         rawLines.forEachIndexed { idx, originalLine ->
             val line = normalizeIndicDigits(originalLine).trim()
             if (line.isBlank()) return@forEachIndexed
             val lower = line.lowercase(Locale.US)
             val compact = compactForKeywordMatch(lower)
 
-            // Skip page footer ("राकेश — खाता विवरण Page 1 of 1") and table header/subtitle rows
             if (isTableHeaderOrFooterLine(compact, lower)) {
                 return@forEachIndexed
             }
 
-            // Detect footer summary zone (bottom box: "कुल माल राशि", "कुल जमा (PhonePe: ...)", "शेष बकाया")
             if (isFooterSummaryStart(compact)) {
                 inFooterSummaryZone = true
-                // Still capture fallback "कुल जमा" if no individual payments exist in a simple handwritten note
                 if (compact.contains("कुलजमा") && fallbackTotalJama == null) {
                     val amt = extractPrimaryAmount(PHONE_LIKE_REGEX.replace(line, " "))
                     if (amt > 0.0) fallbackTotalJama = amt to line
@@ -280,7 +827,6 @@ object OnDeviceLedgerOcrParser {
                 return@forEachIndexed
             }
 
-            // Detect inline subtotal / balance rows ("कुल योग (2-12-26 तक) ₹ 3,61,434 कुल जमा: ₹ 3,30,200", "बकाया राशि (Balance): ₹ 31,234")
             if (isSummaryOrSubtotalLine(compact)) {
                 if (compact.contains("कुलजमा") && fallbackTotalJama == null) {
                     val jamaAfter = Regex("कुल\\s*ज\\s*मा\\s*[:\\-]?\\s*(?:₹|rs\\.?)?\\s*(\\d[\\d,]*(?:\\.\\d{1,2})?)", RegexOption.IGNORE_CASE)
@@ -291,9 +837,7 @@ object OnDeviceLedgerOcrParser {
                 return@forEachIndexed
             }
 
-            // If we're inside the bottom summary box, skip continuation fragments ("26 सहित)", "₹", "3,96,483", "Cash: ₹ 2,38,200)", "बकाया")
             if (inFooterSummaryZone) {
-                // Only exit footer summary zone if a fresh dated trip row with multiplication appears (multi-page PDF)
                 val looksLikeFreshPageTrip = extractDateIso(line) != null && GENERIC_MULT_REGEX.containsMatchIn(line)
                 if (!looksLikeFreshPageTrip) {
                     return@forEachIndexed
@@ -302,7 +846,6 @@ object OnDeviceLedgerOcrParser {
                 }
             }
 
-            // Track running date & material context
             val dateOnLine = extractDateIso(line)
             if (dateOnLine != null) activeDate = dateOnLine
             val lineMaterial = detectMaterial(line)
@@ -310,7 +853,6 @@ object OnDeviceLedgerOcrParser {
 
             val withoutPhones = PHONE_LIKE_REGEX.replace(line, " ")
 
-            // A) Check if line has a Trip multiplication (Weight x Rate) — may ALSO have a Payment in the right column!
             val tonRateMatch = TON_RATE_REGEX.find(withoutPhones)
                 ?: GENERIC_MULT_REGEX.find(withoutPhones)
 
@@ -318,8 +860,6 @@ object OnDeviceLedgerOcrParser {
                 val tons = tonRateMatch.groupValues[1].toDoubleOrNull() ?: 0.0
                 val rate = tonRateMatch.groupValues[2].toDoubleOrNull() ?: 0.0
                 if (tons > 0.0 && tons <= 250.0 && rate >= 10.0) {
-                    // Extract any inline Payment segment(s) on the right side of this same row FIRST,
-                    // and strip them before looking for the Trip's total amount!
                     val paymentMatches = PAYMENT_SEGMENT_REGEX.findAll(withoutPhones).toList()
                     var tripOnlySegment = withoutPhones
                     paymentMatches.forEachIndexed { pIdx, pm ->
@@ -342,14 +882,12 @@ object OnDeviceLedgerOcrParser {
                     }
 
                     val computed = (tons * rate).roundToLong().toDouble()
-                    // Look for explicit written total near computed (within 15% or exact) in tripOnlySegment after the rate
                     val afterMult = tripOnlySegment.substring(
                         (tonRateMatch.range.last + 1).coerceAtMost(tripOnlySegment.length)
                     )
                     val explicitTotal = findMatchingTripTotal(afterMult, computed)
                     val finalAmt = explicitTotal ?: computed
 
-                    // If payment was in its own column (e.g. "Cash (नकद) ₹ 37,000"), the trip itself is Party Khata (BANK_CREDIT)
                     val tripLower = tripOnlySegment.lowercase(Locale.US)
                     val colType = if (paymentMatches.isEmpty() &&
                         (tripLower.contains("nagad") || tripLower.contains("cash") || tripLower.contains("नकद"))
@@ -363,6 +901,8 @@ object OnDeviceLedgerOcrParser {
                         id = "ocr_bhada_${idx}_$nowMs",
                         partyName = detectedParty.ifBlank { "Old Hisab Party" },
                         materialType = lineMaterial.ifBlank { activeMaterial },
+                        loadingLocation = "",
+                        unloadingLocation = "",
                         routeNote = buildTripRouteNote(lineMaterial.ifBlank { activeMaterial }, tons, rate, originalLine, detectedParty),
                         weightTons = tons,
                         ratePerTon = rate,
@@ -376,7 +916,6 @@ object OnDeviceLedgerOcrParser {
                 }
             }
 
-            // B) Check Payment segments on standalone or continuation rows (e.g. "Cash (नकद) ₹ 16,500", "PhonePe ₹ 5,000", "35,049 PhonePe ₹ 30,000")
             val inlinePayments = PAYMENT_SEGMENT_REGEX.findAll(withoutPhones).toList()
             if (inlinePayments.isNotEmpty()) {
                 var addedAnyPayment = false
@@ -403,7 +942,6 @@ object OnDeviceLedgerOcrParser {
                 }
             }
 
-            // C) Fallback Payment keyword check (when keyword and amount are separated by words, e.g. "पैसा आज मिला 5000")
             val isPaymentLine = PAYMENT_KEYWORDS.any { lower.contains(it) }
             if (isPaymentLine) {
                 val amt = extractPrimaryAmount(withoutPhones)
@@ -423,7 +961,6 @@ object OnDeviceLedgerOcrParser {
                 }
             }
 
-            // D) Check Driver Code Shorthand Expense (e.g., "1 - 500rs", "4 120")
             val codeMatch = CODE_EXPENSE_REGEX.matchEntire(withoutPhones)
             if (codeMatch != null) {
                 val code = codeMatch.groupValues[1].toIntOrNull() ?: 0
@@ -443,7 +980,6 @@ object OnDeviceLedgerOcrParser {
                 }
             }
 
-            // E) Check Named Truck Expense (Diesel, Toll, Tyre, Bhatta, Repair, etc.)
             val matchedExp = matchNamedExpense(lower, expenseItems)
             if (matchedExp != null) {
                 val amt = extractPrimaryAmount(withoutPhones)
@@ -462,7 +998,6 @@ object OnDeviceLedgerOcrParser {
                 }
             }
 
-            // F) Check Fixed Trip / Material / Bill row with amount (avoid duplicate if amount matches immediately preceding trip)
             val looksLikeTripOrBill = lineMaterial.isNotBlank() ||
                 lower.contains("trip") || lower.contains("ट्रिप") ||
                 lower.contains("bhada") || lower.contains("भाड़ा") ||
@@ -486,6 +1021,8 @@ object OnDeviceLedgerOcrParser {
                         id = "ocr_bhada_${idx}_$nowMs",
                         partyName = detectedParty.ifBlank { "Old Hisab Party" },
                         materialType = lineMaterial.ifBlank { activeMaterial },
+                        loadingLocation = "",
+                        unloadingLocation = "",
                         routeNote = buildRouteNote(originalLine, detectedParty),
                         weightTons = 0.0,
                         ratePerTon = 0.0,
@@ -499,7 +1036,6 @@ object OnDeviceLedgerOcrParser {
             }
         }
 
-        // If no individual payment lines existed (e.g. handwritten note with only "कुल जमा 50000"), add that fallback
         val fallbackJama = fallbackTotalJama
         if (paymentList.isEmpty() && fallbackJama != null) {
             val (amt, noteLine) = fallbackJama
@@ -515,14 +1051,16 @@ object OnDeviceLedgerOcrParser {
             )
         }
 
-        val finalRate = bhadaList.firstOrNull { it.ratePerTon > 0.0 }?.ratePerTon ?: 0.0
-        val totalFound = bhadaList.size + paymentList.size + expenseList.size
+        val sortedBhada = bhadaList.sortedBy { it.dateIso }
+        val sortedPayments = paymentList.sortedBy { it.dateIso }
+        val finalRate = sortedBhada.firstOrNull { it.ratePerTon > 0.0 }?.ratePerTon ?: 0.0
+        val totalFound = sortedBhada.size + sortedPayments.size + expenseList.size
 
         val summaryNote = when {
             totalFound > 0 -> {
                 val modeTag = if (hadBitmap) "ऑन-डिवाइस OCR रीडर" else "क्विक टेक्स्ट रीडर"
                 val partyPrefix = if (detectedParty.isNotBlank()) "$detectedParty • " else ""
-                "$partyPrefix$modeTag: ${bhadaList.size} ट्रिप/बिल, ${paymentList.size} जमा, ${expenseList.size} खर्चे मिले — सेव करने से पहले एक बार रकम मिला लें।"
+                "$partyPrefix$modeTag: ${sortedBhada.size} ट्रिप/बिल, ${sortedPayments.size} जमा, ${expenseList.size} खर्चे मिले — नीचे क्रम से देखें और कुछ गलत हो तो एडिट करें।"
             }
             rawLines.isNotEmpty() -> {
                 val preview = rawLines.take(3).joinToString(" | ").take(120)
@@ -533,8 +1071,8 @@ object OnDeviceLedgerOcrParser {
 
         return AiPageScanResult(
             entries = expenseList,
-            bhadaEntries = bhadaList,
-            paymentsReceived = paymentList,
+            bhadaEntries = sortedBhada,
+            paymentsReceived = sortedPayments,
             detectedPartyName = detectedParty.take(60),
             detectedRouteLocation = "",
             detectedRatePerTon = finalRate,
@@ -590,14 +1128,12 @@ object OnDeviceLedgerOcrParser {
 
     private fun findMatchingTripTotal(afterMult: String, computed: Double): Double? {
         if (afterMult.isBlank()) return null
-        // Strip parenthetical side notes like "(नीचे 750 अंकित)" before finding the written trip total
         val cleaned = afterMult.replace(Regex("\\([^)]*\\)"), " ")
         val candidates = AMOUNT_TOKEN_REGEX.findAll(cleaned)
             .mapNotNull { it.groupValues[1].replace(",", "").toDoubleOrNull() }
             .filter { it >= 50.0 }
             .toList()
         if (candidates.isEmpty()) return null
-        // Prefer a candidate that is reasonably close to tons * rate (within 20%), else computed
         return candidates.firstOrNull { cand ->
             val diffRatio = abs(cand - computed) / computed.coerceAtLeast(1.0)
             diffRatio <= 0.20
@@ -607,7 +1143,6 @@ object OnDeviceLedgerOcrParser {
     private fun extractStatementPartyHeader(line: String): String? {
         val compact = compactForKeywordMatch(line)
         if (!compact.contains("खाताविवरण") && !compact.lowercase(Locale.US).contains("ledger")) return null
-        // Split around em-dash, en-dash, hyphen, or colon
         val parts = line.split(Regex("[—–\\-:]"))
             .map { it.trim() }
             .filter { it.isNotBlank() }
@@ -625,10 +1160,6 @@ object OnDeviceLedgerOcrParser {
         return cleanDevanagariOcrName(withoutPage).take(50).takeIf { it.length >= 2 }
     }
 
-    /**
-     * Fixes PDF-OCR split Devanagari words like "रा केश" -> "राकेश" when a 1-akshara syllable
-     * is split from its continuation inside a single party name.
-     */
     private fun cleanDevanagariOcrName(raw: String): String {
         val trimmed = raw.trim().replace(Regex("\\s{2,}"), " ")
         val tokens = trimmed.split(" ")
@@ -787,10 +1318,6 @@ object OnDeviceLedgerOcrParser {
             .trim()
     }
 
-    /**
-     * Converts Devanagari / Gurmukhi / Gujarati / Bengali etc. Indic digits to ASCII '0'..'9'
-     * while preserving every letter, Hindi word, punctuation, and space intact.
-     */
     private fun normalizeIndicDigits(input: String): String {
         val sb = StringBuilder(input.length)
         for (ch in input) {

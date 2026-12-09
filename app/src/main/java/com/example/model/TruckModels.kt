@@ -209,6 +209,7 @@ object DefaultExpenseItems {
 data class SupplierRoutePreset(
     val supplierId: String = "",
     val supplierName: String = "",
+    val supplierEmail: String = "",
     val routeLocation: String = "",
     val distanceKm: Double = 0.0,
     val tripDriverKharcha: Double = 0.0,
@@ -316,6 +317,7 @@ data class BhadaEntry(
     val routeNote: String = "",
     val supplierId: String = "",
     val supplierName: String = "",
+    val supplierEmail: String = "",
     val driverEmail: String = "",
     val driverKharchaAmount: Double = 0.0,
     val billingMode: String = BhadaBillingModes.FIXED,

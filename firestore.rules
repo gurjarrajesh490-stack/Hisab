@@ -359,14 +359,18 @@ service cloud.firestore {
       // --- 2c. BHADA / NAGAD COLLECTION ENTRIES ---
       match /bhada_entries/{entryId} {
         allow get, list: if isOwner(ownerId) ||
-                            (hasVerifiedEmail() && (authEmail() in resource.data.approvedStaffEmails));
+                            (hasVerifiedEmail() && (authEmail() in resource.data.approvedStaffEmails)) ||
+                            (hasVerifiedEmail() &&
+                             ('supplierEmail' in resource.data) &&
+                             resource.data.supplierEmail == authEmail() &&
+                             isApprovedSupplierOfFleet(ownerId));
 
         allow create: if isSignedIn() &&
                          request.resource.data.ownerId == ownerId &&
                          request.resource.data.collectedByUid == request.auth.uid &&
                          request.resource.data.keys().hasOnly([
                            'ownerId', 'truckId', 'truckNumber', 'partyName', 'materialType', 'routeNote',
-                           'supplierId', 'supplierName', 'driverEmail', 'driverKharchaAmount',
+                           'supplierId', 'supplierName', 'supplierEmail', 'driverEmail', 'driverKharchaAmount',
                            'billingMode', 'weightTons', 'ratePerTon',
                            'amount', 'collectionType', 'dateIso', 'dateMillis',
                            'collectedByUid', 'collectedByEmail', 'collectedByName', 'collectedByRole',
@@ -377,6 +381,7 @@ service cloud.firestore {
                          (!('materialType' in request.resource.data) || isStr(request.resource.data.materialType, 0, 60)) &&
                          (!('supplierId' in request.resource.data) || isStr(request.resource.data.supplierId, 0, 128)) &&
                          (!('supplierName' in request.resource.data) || isStr(request.resource.data.supplierName, 0, 100)) &&
+                         (!('supplierEmail' in request.resource.data) || isStr(request.resource.data.supplierEmail, 0, 120)) &&
                          (!('driverEmail' in request.resource.data) || isStr(request.resource.data.driverEmail, 0, 120)) &&
                          (!('driverKharchaAmount' in request.resource.data) || isNonNegNum(request.resource.data.driverKharchaAmount)) &&
                          (!('billingMode' in request.resource.data) || request.resource.data.billingMode in ['FIXED', 'PER_TON']) &&
@@ -405,6 +410,7 @@ service cloud.firestore {
                          (!('materialType' in request.resource.data) || isStr(request.resource.data.materialType, 0, 60)) &&
                          (!('supplierId' in request.resource.data) || isStr(request.resource.data.supplierId, 0, 128)) &&
                          (!('supplierName' in request.resource.data) || isStr(request.resource.data.supplierName, 0, 100)) &&
+                         (!('supplierEmail' in request.resource.data) || isStr(request.resource.data.supplierEmail, 0, 120)) &&
                          (!('driverEmail' in request.resource.data) || isStr(request.resource.data.driverEmail, 0, 120)) &&
                          (!('driverKharchaAmount' in request.resource.data) || isNonNegNum(request.resource.data.driverKharchaAmount)) &&
                          (!('billingMode' in request.resource.data) || request.resource.data.billingMode in ['FIXED', 'PER_TON']) &&
@@ -417,7 +423,7 @@ service cloud.firestore {
                          hasTimestamps(request.resource.data) &&
                          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                            'truckId', 'truckNumber', 'partyName', 'materialType', 'routeNote',
-                           'supplierId', 'supplierName', 'driverEmail', 'driverKharchaAmount',
+                           'supplierId', 'supplierName', 'supplierEmail', 'driverEmail', 'driverKharchaAmount',
                            'billingMode', 'weightTons', 'ratePerTon',
                            'amount', 'collectionType', 'dateIso', 'dateMillis',
                            'approvedStaffEmails', 'updatedAt'

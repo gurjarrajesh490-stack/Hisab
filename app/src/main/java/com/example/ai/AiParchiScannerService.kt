@@ -69,6 +69,8 @@ data class ScannedBhadaDraft(
     val id: String,
     val partyName: String,
     val materialType: String = "",
+    val loadingLocation: String = "",
+    val unloadingLocation: String = "",
     val routeNote: String,
     val weightTons: Double,
     val ratePerTon: Double,
@@ -143,6 +145,12 @@ class AiParchiScannerService {
                         "materialType" to Schema.string(
                             description = "Material / Saman loaded for the party, e.g. 'Dust', 'Nili Dust', 'Safed Dust', '20mm', '10mm', '40mm / Gitti', 'Bajri / Reta', or any other material name written"
                         ),
+                        "loadingLocation" to Schema.string(
+                            description = "Loading place / crusher / plant ('लोडिंग स्थान') if written in the table or note, else empty string"
+                        ),
+                        "unloadingLocation" to Schema.string(
+                            description = "Unloading place / delivery site / city ('अनलोडिंग स्थान') if written in the table or note, else empty string"
+                        ),
                         "routeNote" to Schema.string(
                             description = "Route, challan no, or trip detail"
                         ),
@@ -165,7 +173,10 @@ class AiParchiScannerService {
                             description = "Original handwritten/printed line text"
                         )
                     ),
-                    optionalProperties = listOf("partyName", "materialType", "routeNote", "weightTons", "ratePerTon", "collectionType", "dateIso", "rawLine")
+                    optionalProperties = listOf(
+                        "partyName", "materialType", "loadingLocation", "unloadingLocation",
+                        "routeNote", "weightTons", "ratePerTon", "collectionType", "dateIso", "rawLine"
+                    )
                 )
             ),
             "paymentsReceived" to Schema.array(
@@ -322,13 +333,13 @@ class AiParchiScannerService {
             appendLine("   - If a line has weight in tons & rate (e.g. '24.5 ton @ 320' or '25t x 400'), put weightTons=24.5, ratePerTon=320, amount=7840 (or the written total).")
             appendLine("   - TABULAR PARTY LEDGER STATEMENTS / PDFs (e.g. 'खाता विवरण — राकेश'):")
             appendLine("     * Extract party name from title/footer like 'खाता विवरण — <Party>' or '<Party> — खाता विवरण'.")
-            appendLine("     * A SINGLE table row often has BOTH a Trip on the left (e.g. '4-11-2026 | सफेद डस्ट | 44.710 × 700 | 31,297') AND a Payment on the right (e.g. 'PhonePe ₹ 14,000' or 'Cash (नकद) ₹ 37,000'). Extract BOTH: put the trip in bhadaEntries (with collectionType='BANK_CREDIT') AND the payment in paymentsReceived!")
+            appendLine("     * A SINGLE table row often has BOTH a Trip on the left (e.g. '4-11-2026 | सफेद डस्ट | लोडिंग | अनलोडिंग | 44.710 × 700 | 31,297') AND a Payment on the right (e.g. 'PhonePe ₹ 14,000' or 'Cash (नकद) ₹ 37,000'). Extract BOTH: put the trip in bhadaEntries (with collectionType='BANK_CREDIT', loadingLocation, unloadingLocation) AND the payment in paymentsReceived! Keep trips in exact chronological order from top to bottom.")
             appendLine("     * Continuation rows below a date with no repeated date belong to the same date above (e.g. extra 'Cash (नकद) ₹ 16,500' or 'PhonePe ₹ 5,000' rows).")
             appendLine("     * Map 'सफेद डस्ट' -> 'Safed Dust', 'निला डस्ट'/'नीली डस्ट' -> 'Nili Dust', '20 mm' -> '20mm', '10 mm' -> '10mm', '40 mm'/'गिट्टी' -> '40mm / Gitti', 'बजरी'/'रेता' -> 'Bajri / Reta'.")
             appendLine("   - If only a total Jama / Total Received line exists without individual payment lines (e.g. 'कुल जमा 50000' or 'आया 40000'), include THAT as 1 entry in paymentsReceived so we never miss 'कितना आया'!")
             appendLine("   - Do NOT double-count both individual lines AND their subtotal / grand summary box rows ('कुल योग', 'कुल माल राशि', 'कुल जमा (PhonePe: ... + Cash: ...)', 'बकाया राशि', 'शेष बकाया'). Never add 'बाकी / शेष बकाया' as a trip or payment.")
             appendLine("3. DATES: Convert any date like 07/12/26 or 4-11-2026 to YYYY-MM-DD. If no date is written on a line, carry forward the date of the row above, else leave dateIso empty (today is $today).")
-            appendLine("4. HINDI / HINGLISH / ENGLISH: Support Devanagari numerals (०-९) and Hindi transport words (भाड़ा, टन, रेट, जमा, आया, मिला, नकद, बाकी, डीजल, टोल, कांटा, खर्चा, भत्ता, डस्ट, सफेद डस्ट, निला डस्ट).")
+            appendLine("4. HINDI / HINGLISH / ENGLISH: Support Devanagari numerals (०-९) and Hindi transport words (भाड़ा, टन, रेट, जमा, आया, मिला, नकद, बाकी, डीजल, टोल, कांटा, खर्चा, भत्ता, डस्ट, सफेद डस्ट, निला डस्ट, लोडिंग स्थान, अनलोडिंग स्थान).")
             if (extraNoteOrText.isNotBlank()) {
                 appendLine()
                 appendLine("USER TYPED / EXTRA HISAB TEXT:")
@@ -344,7 +355,7 @@ class AiParchiScannerService {
         expenseItems: List<String>
     ): AiPageScanResult {
         val bitmaps = if (imageUri != null) {
-            loadBitmapsFromUri(context, imageUri, maxDimension = 1650, maxPages = 5).also { list ->
+            loadBitmapsFromUri(context, imageUri, maxDimension = 2400, maxPages = 5).also { list ->
                 if (list.isEmpty()) {
                     throw IllegalArgumentException("Photo ya PDF read nahi ho payi. Dubara clear photo ya PDF file select karein.")
                 }
@@ -525,6 +536,8 @@ class AiParchiScannerService {
 
                 val party = obj.optString("partyName", "").trim().ifBlank { detectedParty }.ifBlank { "Old Hisab Party" }
                 val materialType = obj.optString("materialType", "").trim().take(60)
+                val loadingLoc = obj.optString("loadingLocation", "").trim().take(60)
+                val unloadingLoc = obj.optString("unloadingLocation", "").trim().take(60)
                 val routeNote = obj.optString("routeNote", "").trim().ifBlank { detectedRoute }
                 val rawType = obj.optString("collectionType", "").trim().uppercase()
                 val collectionType = if (rawType == CollectionTypes.NAGAD_CASH) CollectionTypes.NAGAD_CASH else CollectionTypes.BANK_CREDIT
@@ -535,6 +548,8 @@ class AiParchiScannerService {
                     id = "bhada_${i}_$nowMs",
                     partyName = party.take(80),
                     materialType = materialType,
+                    loadingLocation = loadingLoc,
+                    unloadingLocation = unloadingLoc,
                     routeNote = routeNote.take(160),
                     weightTons = weightTons,
                     ratePerTon = ratePerTon,

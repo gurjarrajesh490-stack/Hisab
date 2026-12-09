@@ -522,6 +522,34 @@ class TruckHisabRepository(
         )
     }
 
+    fun observeSupplierBhadaEntries(ownerId: String, supplierEmail: String): Flow<List<BhadaEntry>> = flow {
+        val uid = requireUserId()
+        val cleanEmail = supplierEmail.trim().lowercase()
+        if (cleanEmail.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "fleets/$ownerId/bhada_entries"
+        val query = db.collection("fleets")
+            .document(ownerId)
+            .collection("bhada_entries")
+            .whereEqualTo("supplierEmail", cleanEmail)
+        emitAll(
+            query.snapshots()
+                .map { snap ->
+                    snap.toObjects(BhadaEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedWith(
+                            compareByDescending<BhadaEntry> { it.dateIso }
+                                .thenByDescending { it.createdAt?.toDate()?.time ?: it.dateMillis }
+                        )
+                }
+                .catch { error ->
+                    logStreamError(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
     fun observeCashHandovers(ownerId: String, isOwner: Boolean, staffEmail: String): Flow<List<CashHandover>> = flow {
         val uid = requireUserId()
         val path = "fleets/$ownerId/cash_handovers"
@@ -1167,6 +1195,7 @@ class TruckHisabRepository(
         collectorName: String,
         supplierId: String = "",
         supplierName: String = "",
+        supplierEmail: String = "",
         driverEmail: String = "",
         driverKharchaAmount: Double = 0.0,
         billingMode: String = BhadaBillingModes.FIXED,
@@ -1192,6 +1221,7 @@ class TruckHisabRepository(
             } else {
                 (workspace.approvedStaffEmails + email).distinct().take(30)
             }
+            val cleanSupplierEmail = supplierEmail.trim().lowercase().take(120)
             val cleanDriverEmail = driverEmail.trim().lowercase().take(120)
                 .ifBlank { if (!isOwner) email else "" }
             val cleanDriverKharcha = driverKharchaAmount.coerceIn(0.0, 100000000.0)
@@ -1213,6 +1243,7 @@ class TruckHisabRepository(
                     "routeNote" to routeNote.trim().take(300),
                     "supplierId" to supplierId.trim().take(128),
                     "supplierName" to supplierName.trim().take(100),
+                    "supplierEmail" to cleanSupplierEmail,
                     "driverEmail" to cleanDriverEmail,
                     "driverKharchaAmount" to cleanDriverKharcha,
                     "billingMode" to cleanBillingMode,
@@ -1740,6 +1771,7 @@ class TruckHisabRepository(
                 mapOf(
                     "supplierId" to sup.id,
                     "supplierName" to sup.supplierName.take(60),
+                    "supplierEmail" to sup.email.trim().lowercase().take(120),
                     "routeLocation" to sup.routeLocation.take(100),
                     "distanceKm" to sup.distanceKm.coerceIn(0.0, 50000.0),
                     "tripDriverKharcha" to sup.tripDriverKharcha.coerceIn(0.0, 100000000.0),
@@ -1774,6 +1806,64 @@ class TruckHisabRepository(
                 )
             }
             batch.commit().await()
+        }
+    }
+
+    /**
+     * Backfills supplierEmail on existing bhada_entries so approved Suppliers automatically see
+     * all historical trips linked by supplierId or matching party/supplier name.
+     */
+    suspend fun backfillSupplierEmailOnBhadaEntries(
+        ownerId: String,
+        suppliers: List<SupplierAccess>,
+        bhadaEntries: List<BhadaEntry>
+    ): Result<Int> {
+        val path = "fleets/$ownerId/bhada_entries"
+        return try {
+            val uid = requireUserId()
+            if (uid != ownerId) return Result.success(0)
+            val approvedSuppliers = suppliers.filter {
+                it.status == AccessStatus.APPROVED && it.email.isNotBlank()
+            }
+            if (approvedSuppliers.isEmpty() || bhadaEntries.isEmpty()) return Result.success(0)
+
+            val updates = mutableListOf<Pair<String, String>>()
+            bhadaEntries.forEach { b ->
+                if (b.id.isBlank()) return@forEach
+                val matched = approvedSuppliers.firstOrNull { sup ->
+                    (b.supplierId.isNotBlank() && b.supplierId.equals(sup.id, ignoreCase = true)) ||
+                        (sup.supplierName.trim().length >= 2 && (
+                            b.supplierName.trim().equals(sup.supplierName.trim(), ignoreCase = true) ||
+                                b.partyName.trim().equals(sup.supplierName.trim(), ignoreCase = true)
+                            ))
+                }
+                val targetEmail = matched?.email?.trim()?.lowercase().orEmpty()
+                if (targetEmail.isNotBlank() && !b.supplierEmail.equals(targetEmail, ignoreCase = true)) {
+                    updates += b.id to targetEmail
+                }
+            }
+            if (updates.isEmpty()) return Result.success(0)
+
+            val bhadaCol = db.collection("fleets").document(ownerId).collection("bhada_entries")
+            updates.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { (docId, email) ->
+                    batch.update(
+                        bhadaCol.document(docId),
+                        mapOf(
+                            "supplierEmail" to email,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+            Result.success(updates.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
         }
     }
 

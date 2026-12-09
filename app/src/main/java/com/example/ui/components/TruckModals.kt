@@ -1046,12 +1046,15 @@ fun AddBhadaDialog(
     }
     var partyName by remember { mutableStateOf("") }
     var materialType by remember { mutableStateOf("") }
+    var loadingLocation by remember { mutableStateOf("") }
+    var unloadingLocation by remember { mutableStateOf("") }
     var routeNote by remember { mutableStateOf("") }
     var billingMode by remember { mutableStateOf(BhadaBillingModes.FIXED) }
     var weightTonsText by remember { mutableStateOf("") }
     var ratePerTonText by remember { mutableStateOf("") }
     var amountText by remember { mutableStateOf("") }
     var collectionType by remember { mutableStateOf(CollectionTypes.NAGAD_CASH) }
+    var driverPayMode by remember { mutableStateOf("CASH") } // "CASH" or "UPI" (PhonePe/UPI)
     var dateIso by remember { mutableStateOf(DateUtils.todayIso()) }
     var driverKharchaText by remember { mutableStateOf("") }
     var autoAddKharchaExpense by remember { mutableStateOf(true) }
@@ -1086,7 +1089,7 @@ fun AddBhadaDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = if (isOwner) "+ Bhada / Trip & Driver Kharcha" else "+ Nagad Bhada Liya (Cash)",
+                text = if (isOwner) "+ Bhada / Trip & Driver Kharcha" else "माल खाली किया — भाड़ा एंट्री",
                 fontWeight = FontWeight.Bold
             )
         },
@@ -1097,25 +1100,41 @@ fun AddBhadaDialog(
             ) {
                 if (err != null) Text(err!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
 
-                Text("Truck Number (Gaadi) *", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    trucks.forEach { t ->
-                        FilterChip(
-                            selected = selectedTruck?.id == t.id,
-                            onClick = {
-                                selectedTruck = t
-                                if (isOwner && t.driverName.isNotBlank()) {
-                                    val matched = approvedStaff.firstOrNull {
-                                        it.staffName.equals(t.driverName, ignoreCase = true)
-                                    }
-                                    if (matched != null) {
-                                        selectedDriver = matched
-                                        applySuggestedDriverKharcha(selectedSupplier, matched)
-                                    }
-                                }
-                            },
-                            label = { Text(t.truckNumber, fontWeight = FontWeight.SemiBold) }
+                if (!isOwner && trucks.size == 1) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = semantic.fastagContainer.copy(alpha = 0.65f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "गाड़ी नंबर: ${trucks.first().truckNumber}",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = semantic.onFastagContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         )
+                    }
+                } else {
+                    Text("Truck Number (Gaadi) *", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        trucks.forEach { t ->
+                            FilterChip(
+                                selected = selectedTruck?.id == t.id,
+                                onClick = {
+                                    selectedTruck = t
+                                    if (isOwner && t.driverName.isNotBlank()) {
+                                        val matched = approvedStaff.firstOrNull {
+                                            it.staffName.equals(t.driverName, ignoreCase = true)
+                                        }
+                                        if (matched != null) {
+                                            selectedDriver = matched
+                                            applySuggestedDriverKharcha(selectedSupplier, matched)
+                                        }
+                                    }
+                                },
+                                label = { Text(t.truckNumber, fontWeight = FontWeight.SemiBold) }
+                            )
+                        }
                     }
                 }
 
@@ -1241,6 +1260,26 @@ fun AddBhadaDialog(
                             label = { Text("Bank / Billing") }
                         )
                     }
+                } else {
+                    Text(
+                        text = "भाड़ा कैसे मिला? (नकद / PhonePe) *",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = driverPayMode == "CASH",
+                            onClick = { driverPayMode = "CASH" },
+                            label = { Text("नकद (Cash)", fontWeight = FontWeight.Bold) },
+                            modifier = Modifier.testTag("driver_bhada_mode_cash")
+                        )
+                        FilterChip(
+                            selected = driverPayMode == "UPI",
+                            onClick = { driverPayMode = "UPI" },
+                            label = { Text("PhonePe / UPI", fontWeight = FontWeight.Bold) },
+                            modifier = Modifier.testTag("driver_bhada_mode_phonepe")
+                        )
+                    }
                 }
 
                 OutlinedTextField(
@@ -1257,27 +1296,29 @@ fun AddBhadaDialog(
                     modifier = Modifier.fillMaxWidth().testTag("bhada_party_input")
                 )
 
-                // Auto-show Party's Old Bills (Purane Bills — Auto) as soon as Party is selected or typed
-                PartyOldBillsAutoCard(
-                    partyName = partyName,
-                    supplierId = selectedSupplier?.supplierId.orEmpty(),
-                    allBhadaEntries = allBhadaEntries,
-                    allSupplierEntries = allSupplierEntries,
-                    onApplyPreviousBill = { prevMat, prevRate, prevTons ->
-                        if (prevMat.isNotBlank()) materialType = prevMat
-                        if (prevRate > 0.0) {
-                            billingMode = BhadaBillingModes.PER_TON
-                            ratePerTonText = formatCleanNumber(prevRate)
-                            if (weightTonsText.isBlank() && prevTons > 0.0) {
-                                weightTonsText = formatCleanNumber(prevTons)
+                // Auto-show Party's Old Bills only for Owner (keep Driver screen focused & private)
+                if (isOwner) {
+                    PartyOldBillsAutoCard(
+                        partyName = partyName,
+                        supplierId = selectedSupplier?.supplierId.orEmpty(),
+                        allBhadaEntries = allBhadaEntries,
+                        allSupplierEntries = allSupplierEntries,
+                        onApplyPreviousBill = { prevMat, prevRate, prevTons ->
+                            if (prevMat.isNotBlank()) materialType = prevMat
+                            if (prevRate > 0.0) {
+                                billingMode = BhadaBillingModes.PER_TON
+                                ratePerTonText = formatCleanNumber(prevRate)
+                                if (weightTonsText.isBlank() && prevTons > 0.0) {
+                                    weightTonsText = formatCleanNumber(prevTons)
+                                }
+                                recalculatePerTonTotal(weightTonsText, ratePerTonText)
                             }
-                            recalculatePerTonTotal(weightTonsText, ratePerTonText)
+                        },
+                        onSharePartyLedgerPdf = onSharePartyLedgerPdf?.let { share ->
+                            { share(partyName.trim(), selectedSupplier?.supplierId.orEmpty()) }
                         }
-                    },
-                    onSharePartyLedgerPdf = onSharePartyLedgerPdf?.let { share ->
-                        { share(partyName.trim(), selectedSupplier?.supplierId.orEmpty()) }
-                    }
-                )
+                    )
+                }
 
                 // Material / Saman Selector ("पार्टी के पास क्या सामान जा रहा है?")
                 MaterialSelectorSection(
@@ -1469,11 +1510,33 @@ fun AddBhadaDialog(
 
                 DatePickerField(label = "Date", dateIso = dateIso, onDateSelected = { dateIso = it })
 
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = loadingLocation,
+                        onValueChange = { loadingLocation = it },
+                        label = { Text("लोडिंग स्थान") },
+                        placeholder = { Text("क्रेशर / खदान") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("bhada_loading_location_input")
+                    )
+                    OutlinedTextField(
+                        value = unloadingLocation,
+                        onValueChange = { unloadingLocation = it },
+                        label = { Text("अनलोडिंग स्थान") },
+                        placeholder = { Text("साइट / शहर") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("bhada_unloading_location_input")
+                    )
+                }
+
                 OutlinedTextField(
                     value = routeNote,
                     onValueChange = { routeNote = it },
-                    label = { Text("Route / Distance / Weight Note") },
-                    placeholder = { Text("e.g. Neemrana 120km, 18 Ton Cement") },
+                    label = { Text("Route / Distance / Note (Optional)") },
+                    placeholder = { Text("e.g. Neemrana 120km, Challan 42") },
                     maxLines = 2,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1499,10 +1562,23 @@ fun AddBhadaDialog(
                         amount <= 0.0 -> err = "Valid Bhada amount daalein"
                         driverKharcha < 0.0 -> err = "ड्राइवर खर्चा 0 या उससे ज़्यादा होना चाहिए"
                         else -> {
+                            val baseEncoded = com.example.util.RouteLocationCodec.encode(
+                                loadingLocation = loadingLocation,
+                                unloadingLocation = unloadingLocation,
+                                extraNote = routeNote
+                            )
+                            val finalRoute = if (isOwner) {
+                                baseEncoded
+                            } else {
+                                com.example.util.DriverTruckCodec.tagBhadaPaymentMode(
+                                    routeNote = baseEncoded,
+                                    isPhonePeUpi = driverPayMode == "UPI"
+                                )
+                            }
                             onSubmit(
                                 truck,
                                 partyName.trim(),
-                                routeNote.trim(),
+                                finalRoute,
                                 amount,
                                 collectionType,
                                 dateIso,
@@ -1858,6 +1934,7 @@ fun ParchiPhotoViewerDialog(
 @Composable
 fun AddOrEditStaffDialog(
     existingStaff: StaffAccess? = null,
+    trucks: List<Truck> = emptyList(),
     onDismiss: () -> Unit,
     onSave: (
         email: String,
@@ -1876,6 +1953,13 @@ fun AddOrEditStaffDialog(
     var email by remember { mutableStateOf(existingStaff?.email.orEmpty()) }
     var name by remember { mutableStateOf(existingStaff?.staffName.orEmpty()) }
     var designation by remember { mutableStateOf(existingStaff?.designation ?: StaffDesignations.DRIVER) }
+    var assignedTruckNumber by remember {
+        val existingTruck = com.example.util.DriverTruckCodec.extractAssignedTruckNumber(existingStaff?.salaryNote.orEmpty())
+        val initialTruck = existingTruck.ifBlank {
+            if (!isEdit && trucks.size == 1) trucks.first().truckNumber else ""
+        }
+        mutableStateOf(initialTruck)
+    }
     var salaryType by remember {
         mutableStateOf(
             existingStaff?.salaryType?.takeIf { it in SalaryTypes.ALL } ?: SalaryTypes.MONTHLY
@@ -1902,7 +1986,9 @@ fun AddOrEditStaffDialog(
             }.orEmpty()
         )
     }
-    var salaryNote by remember { mutableStateOf(existingStaff?.salaryNote.orEmpty()) }
+    var salaryNote by remember {
+        mutableStateOf(com.example.util.DriverTruckCodec.cleanDisplayNote(existingStaff?.salaryNote.orEmpty()))
+    }
     var autoApprove by remember { mutableStateOf(true) }
     var err by remember { mutableStateOf<String?>(null) }
 
@@ -1963,6 +2049,33 @@ fun AddOrEditStaffDialog(
                             onClick = { designation = role },
                             label = { Text(role) }
                         )
+                    }
+                }
+
+                if (designation == StaffDesignations.DRIVER && trucks.isNotEmpty()) {
+                    Text(
+                        text = "ड्राइवर की गाड़ी चुनें (Assigned Truck)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        trucks.forEach { t ->
+                            FilterChip(
+                                selected = assignedTruckNumber.equals(t.truckNumber, ignoreCase = true),
+                                onClick = {
+                                    assignedTruckNumber = if (assignedTruckNumber.equals(t.truckNumber, ignoreCase = true)) {
+                                        ""
+                                    } else {
+                                        t.truckNumber
+                                    }
+                                },
+                                label = { Text(t.truckNumber, fontWeight = FontWeight.Bold) },
+                                modifier = Modifier.testTag("assign_truck_chip_${t.truckNumber}")
+                            )
+                        }
                     }
                 }
 
@@ -2130,6 +2243,11 @@ fun AddOrEditStaffDialog(
                         salaryType == SalaryTypes.COMMISSION && commPct <= 0.0 && baseAmt <= 0.0 ->
                             err = "Commission % daalein (e.g. 10)"
                         else -> {
+                            val encodedSalaryNote = if (designation == StaffDesignations.DRIVER) {
+                                com.example.util.DriverTruckCodec.encode(assignedTruckNumber, salaryNote)
+                            } else {
+                                salaryNote.trim()
+                            }
                             onSave(
                                 cleanEmail,
                                 name.trim(),
@@ -2139,7 +2257,7 @@ fun AddOrEditStaffDialog(
                                 baseAmt,
                                 commPct,
                                 routeKharcha,
-                                salaryNote.trim()
+                                encodedSalaryNote
                             )
                             onDismiss()
                         }

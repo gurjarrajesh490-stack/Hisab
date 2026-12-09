@@ -804,3 +804,393 @@ fun OwnerEditSupplierEntryDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
+
+/**
+ * Simplified post-unloading dialog for Supplier / Party:
+ * Enter in ONE step:
+ *  - Truck (गाड़ी)
+ *  - Optional Material & Weight × Rate / Total Bhada (कितना माल आया / भाड़ा)
+ *  - Cash given to Driver (ड्राइवर को नकद दिया ₹)
+ *  - PhonePe paid (PhonePe डाला ₹)
+ * Shows live auto-match total (माल राशि vs नकद + PhonePe = कुल जमा & बाकी).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SupplierUnloadPaymentDialog(
+    trucks: List<Truck>,
+    defaultRouteLocation: String = "",
+    defaultRatePerTon: Double = 0.0,
+    onDismiss: () -> Unit,
+    onSubmit: (
+        truck: Truck?,
+        materialTitle: String,
+        loadingLocation: String,
+        unloadingLocation: String,
+        billAmount: Double,
+        cashToDriverAmount: Double,
+        phonePeAmount: Double,
+        dateIso: String,
+        billNumber: String,
+        note: String,
+        parchiBase64: String
+    ) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val semantic = LocalTruckSemanticColors.current
+
+    var selectedTruck by remember { mutableStateOf(trucks.firstOrNull()) }
+    var materialTitle by remember { mutableStateOf("") }
+    var loadingLocation by remember { mutableStateOf("") }
+    var unloadingLocation by remember { mutableStateOf(defaultRouteLocation) }
+    var weightTonsText by remember { mutableStateOf("") }
+    var ratePerTonText by remember {
+        mutableStateOf(
+            defaultRatePerTon.takeIf { it > 0.0 }?.let {
+                if (it % 1.0 == 0.0) it.toLong().toString() else it.toString()
+            }.orEmpty()
+        )
+    }
+    var billAmountText by remember { mutableStateOf("") }
+    var cashToDriverText by remember { mutableStateOf("") }
+    var phonePeText by remember { mutableStateOf("") }
+    var dateIso by remember { mutableStateOf(DateUtils.todayIso()) }
+    var billNumber by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    var parchiBase64 by remember { mutableStateOf("") }
+    var photoBusy by remember { mutableStateOf(false) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    val previewBitmap = remember(parchiBase64) { ParchiPhotoHelper.decodeBase64ToImageBitmap(parchiBase64) }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            photoBusy = true
+            errorText = null
+            scope.launch {
+                ParchiPhotoHelper.compressUriToBase64(context, uri).fold(
+                    onSuccess = { parchiBase64 = it },
+                    onFailure = { errorText = it.localizedMessage ?: "Photo upload error" }
+                )
+                photoBusy = false
+            }
+        }
+    }
+
+    fun recalcBill(wStr: String, rStr: String) {
+        val w = wStr.toDoubleOrNull() ?: 0.0
+        val r = rStr.toDoubleOrNull() ?: 0.0
+        if (w > 0.0 && r > 0.0) {
+            val total = kotlin.math.round(w * r)
+            billAmountText = total.toLong().toString()
+        }
+    }
+
+    val billAmt = billAmountText.toDoubleOrNull() ?: 0.0
+    val cashAmt = cashToDriverText.toDoubleOrNull() ?: 0.0
+    val phonePeAmt = phonePeText.toDoubleOrNull() ?: 0.0
+    val totalJama = cashAmt + phonePeAmt
+    val diffBalance = billAmt - totalJama
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "माल खाली / जमा एंट्री",
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (errorText != null) {
+                    Text(errorText!!, style = MaterialTheme.typography.bodySmall, color = semantic.kharcha)
+                }
+
+                if (trucks.isNotEmpty()) {
+                    Text("गाड़ी चुनें (Truck)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        trucks.forEach { t ->
+                            FilterChip(
+                                selected = selectedTruck?.id == t.id,
+                                onClick = { selectedTruck = t },
+                                label = { Text(t.truckNumber, fontWeight = FontWeight.SemiBold) }
+                            )
+                        }
+                    }
+                }
+
+                DatePickerField(
+                    label = "दिनांक (Date)",
+                    dateIso = dateIso,
+                    onDateSelected = { dateIso = it }
+                )
+
+                // Dual Payment Section: Cash (नकद) + PhonePe — ALWAYS prominent!
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = semantic.profitContainer.copy(alpha = 0.35f),
+                    border = BorderStroke(1.dp, semantic.profit.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "जमा विवरण — ड्राइवर को नकद व PhonePe",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = semantic.onProfitContainer
+                        )
+                        OutlinedTextField(
+                            value = cashToDriverText,
+                            onValueChange = { cashToDriverText = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                            label = { Text("Cash (नकद) — ड्राइवर को दिया (₹)") },
+                            placeholder = { Text("जैसे: 16500") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("supplier_cash_to_driver_input")
+                        )
+                        OutlinedTextField(
+                            value = phonePeText,
+                            onValueChange = { phonePeText = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                            label = { Text("PhonePe / UPI डाला (₹)") },
+                            placeholder = { Text("जैसे: 7000") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("supplier_phonepe_input")
+                        )
+                    }
+                }
+
+                // Optional Material / Bhada Section
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "माल खाली विवरण (यदि बिल भी डालना हो — वैकल्पिक)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        MaterialSelectorSection(
+                            selectedMaterial = materialTitle,
+                            onMaterialSelected = { if (it.isNotBlank()) materialTitle = it },
+                            title = "क्या माल आया? (Dust / 20mm / Any)"
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = weightTonsText,
+                                onValueChange = { raw ->
+                                    val c = raw.filter { it.isDigit() || it == '.' }
+                                    weightTonsText = c
+                                    recalcBill(c, ratePerTonText)
+                                },
+                                label = { Text("वजन (टन)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = ratePerTonText,
+                                onValueChange = { raw ->
+                                    val c = raw.filter { it.isDigit() || it == '.' }
+                                    ratePerTonText = c
+                                    recalcBill(weightTonsText, c)
+                                },
+                                label = { Text("भाव (₹/टन)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        OutlinedTextField(
+                            value = billAmountText,
+                            onValueChange = { billAmountText = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                            label = { Text("कुल माल / भाड़ा राशि (₹) — Optional") },
+                            placeholder = { Text("यदि सिर्फ जमा डालना है तो खाली छोड़ें") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("supplier_unload_bill_amount_input")
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = loadingLocation,
+                                onValueChange = { loadingLocation = it },
+                                label = { Text("लोडिंग स्थान") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = unloadingLocation,
+                                onValueChange = { unloadingLocation = it },
+                                label = { Text("अनलोडिंग स्थान") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                // Live Match Preview
+                if (billAmt > 0.0 || totalJama > 0.0) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = semantic.fastagContainer.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = "लाइव मिलान: Cash ${InrFormatter.format(cashAmt)} + PhonePe ${InrFormatter.format(phonePeAmt)} = कुल जमा ${InrFormatter.format(totalJama)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = semantic.onFastagContainer
+                            )
+                            if (billAmt > 0.0) {
+                                Text(
+                                    text = if (diffBalance >= 0.0) {
+                                        "माल राशि ${InrFormatter.format(billAmt)} − जमा ${InrFormatter.format(totalJama)} = बाकी ${InrFormatter.format(diffBalance)}"
+                                    } else {
+                                        "एडवांस जमा: ${InrFormatter.format(-diffBalance)}"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = semantic.onFastagContainer
+                                )
+                            }
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = billNumber,
+                    onValueChange = { billNumber = it },
+                    label = { Text("पर्ची / बिल नंबर (Optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text("नोट (Optional)") },
+                    placeholder = { Text("जैसे: ड्राइवर को नकद दिया / PhonePe Ref") },
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedButton(
+                    onClick = {
+                        photoPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    enabled = !photoBusy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("supplier_unload_photo_button")
+                ) {
+                    Icon(Icons.Filled.PhotoLibrary, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        when {
+                            photoBusy -> "फोटो तैयार हो रही है..."
+                            parchiBase64.isNotBlank() -> "पर्ची फोटो बदलें"
+                            else -> "पर्ची / स्क्रीनशॉट फोटो जोड़ें (Optional)"
+                        }
+                    )
+                }
+
+                if (previewBitmap != null) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Image(
+                            bitmap = previewBitmap,
+                            contentDescription = "Bill photo preview",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(120.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                        IconButton(
+                            onClick = { parchiBase64 = "" },
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(6.dp)
+                                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
+                        ) {
+                            Icon(Icons.Filled.Delete, contentDescription = "Remove Photo", tint = Color.White)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val bAmt = billAmountText.toDoubleOrNull() ?: 0.0
+                    val cAmt = cashToDriverText.toDoubleOrNull() ?: 0.0
+                    val pAmt = phonePeText.toDoubleOrNull() ?: 0.0
+                    if (bAmt <= 0.0 && cAmt <= 0.0 && pAmt <= 0.0) {
+                        errorText = "नकद (Cash), PhonePe या माल राशि में से कम से कम एक डालें"
+                    } else {
+                        val wtPart = if (weightTonsText.isNotBlank() && ratePerTonText.isNotBlank()) {
+                            " (${weightTonsText} टन × ₹${ratePerTonText})"
+                        } else ""
+                        val finalNote = (note.trim() + wtPart).trim()
+                        onSubmit(
+                            selectedTruck,
+                            materialTitle.trim().ifBlank { "माल अनलोडिंग" },
+                            loadingLocation.trim(),
+                            unloadingLocation.trim(),
+                            bAmt,
+                            cAmt,
+                            pAmt,
+                            dateIso,
+                            billNumber.trim(),
+                            finalNote,
+                            parchiBase64
+                        )
+                        onDismiss()
+                    }
+                },
+                enabled = !photoBusy,
+                modifier = Modifier.testTag("supplier_unload_submit_button")
+            ) {
+                Text("सेव व मालिक को भेजें")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
