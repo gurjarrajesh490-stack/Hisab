@@ -105,6 +105,8 @@ fun OwnerManageScreen(
     onSharePartyLedgerPdf: (SupplierAccess) -> Unit = {},
     onSharePartyLedgerPdfByName: (partyName: String, supplierId: String, supplierEmail: String) -> Unit = { _, _, _ -> },
     onEditBhada: (BhadaEntry) -> Unit = {},
+    onEditBhadaWithPayments: (BhadaEntry, List<SupplierEntry>) -> Unit = { b, _ -> onEditBhada(b) },
+    onAddPartyJama: (partyName: String, supplierEmail: String, dateIso: String, cashAmt: Double, phonePeAmt: Double, bankAmt: Double, note: String) -> Unit = { _, _, _, _, _, _, _ -> },
     onDeleteBhada: (String) -> Unit = {},
     onEditSupplierEntry: (SupplierEntry) -> Unit = {},
     onDeleteSupplierEntry: (String) -> Unit = {},
@@ -278,6 +280,18 @@ fun OwnerManageScreen(
                                 selectedPartyKey = newName.trim().lowercase(java.util.Locale.US).replace(Regex("\\s+"), " ")
                             },
                             onEditBhada = onEditBhada,
+                            onEditBhadaWithPayments = onEditBhadaWithPayments,
+                            onAddPartyJama = { dateIso, cashAmt, phonePeAmt, bankAmt, note ->
+                                onAddPartyJama(
+                                    selectedParty.displayName,
+                                    selectedParty.supplierEmail,
+                                    dateIso,
+                                    cashAmt,
+                                    phonePeAmt,
+                                    bankAmt,
+                                    note
+                                )
+                            },
                             onDeleteBhada = onDeleteBhada,
                             onEditSupplierEntry = onEditSupplierEntry,
                             onDeleteSupplierEntry = onDeleteSupplierEntry,

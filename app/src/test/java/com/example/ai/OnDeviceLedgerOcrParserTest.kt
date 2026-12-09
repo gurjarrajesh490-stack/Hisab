@@ -429,4 +429,118 @@ class OnDeviceLedgerOcrParserTest {
         assertEquals(122000.0, upiTotal, 1.0)
         assertEquals(36283.0, r.totalBilledAmount - r.totalReceivedAmount, 1.0)
     }
+
+    /**
+     * Exact regression test for User Screenshot 1:
+     * Right-aligned header "जमा विवरण (₹)" + Amount-First compound payments:
+     *   "14,000 UPI + 16,500 Cash"
+     *   "37,000 Cash"
+     *   "21,700 Cash + 5,000 UPI"
+     *   "20,000 Cash" (x2)
+     *   "20,000 Cash + 10,000 UPI"
+     *   "18,000 Cash + 18,000 UPI"
+     *   "25,000 Cash"
+     *   "40,000 Cash"
+     *   "15,000 UPI"
+     *   "30,000 UPI + 20,000 Cash"
+     *   "30,000 UPI"
+     * Total Billed = 3,96,483 | Total Paid = 3,60,200 (Cash 2,38,200 + UPI 1,22,000) | Balance = 36,283
+     */
+    @Test
+    fun parseRakeshScreenshotOne_amountFirstUpiPlusCashAndRightAlignedHeader_exact360200() {
+        val boxes = mutableListOf<OcrWordBox>()
+
+        // Title
+        boxes += box("राकेश खाता विवरण", 60, 40, 260, 28)
+
+        // Header with RIGHT-ALIGNED "जमा विवरण (₹)" (starts at x=910 while row values start at x=775!)
+        boxes += box("दिनांक", 68, 100, 70, 22)
+        boxes += box("माल का विवरण", 205, 100, 130, 22)
+        boxes += box("वजन × भाव", 410, 100, 120, 22)
+        boxes += box("कुल राशि (₹)", 635, 100, 100, 22)
+        boxes += box("जमा", 910, 100, 42, 22)
+        boxes += box("विवरण", 956, 100, 56, 22)
+        boxes += box("(₹)", 1016, 100, 28, 22)
+
+        fun addRow(y: Int, date: String?, mat: String, wtRate: String, amt: String, payTokens: List<String>) {
+            if (date != null) boxes += box(date, 68, y, 96, 22)
+            boxes += box(mat, 205, y, 120, 22)
+            boxes += box(wtRate, 410, y, 140, 22)
+            boxes += box(amt, 665, y, 70, 22)
+            // Right-align payment tokens ending at x=1044 (just like Screenshot 1!)
+            val totalW = payTokens.sumOf { (it.length * 10).coerceAtLeast(18) + 8 }
+            var curX = 1044 - totalW
+            payTokens.forEach { tok ->
+                val w = (tok.length * 10).coerceAtLeast(18)
+                boxes += box(tok, curX, y, w, 22)
+                curX += w + 8
+            }
+        }
+
+        addRow(160, "4-11-26", "सफेद डस्ट", "44.710 × 700", "31,297", listOf("14,000", "UPI", "+", "16,500", "Cash"))
+        addRow(210, "11-11-26", "20 mm", "46.640 × 780", "36,379", listOf("37,000", "Cash"))
+        addRow(260, null, "नीली डस्ट", "53.790 × 500", "26,895", listOf("21,700", "Cash", "+", "5,000", "UPI"))
+        addRow(310, "12-11-26", "नीली डस्ट", "46.330 × 700", "32,431", listOf("20,000", "Cash"))
+        addRow(360, null, "20 mm", "50.840 × 780", "39,655", listOf("20,000", "Cash"))
+        addRow(410, "18-11-26", "नीली डस्ट", "52.470 × 500", "26,235", listOf("20,000", "Cash", "+", "10,000", "UPI"))
+        addRow(460, "21-11-26", "सफेद डस्ट", "52.995 × 700", "37,096", listOf("18,000", "Cash", "+", "18,000", "UPI"))
+        addRow(510, "25-11-26", "सफेद डस्ट", "51.530 × 700", "36,071", listOf("25,000", "Cash"))
+        addRow(560, "30-11-26", "नीली डस्ट", "53.940 × 500", "26,970", listOf("40,000", "Cash"))
+        addRow(610, null, "20 mm", "52.840 × 780", "41,215", listOf("15,000", "UPI"))
+        addRow(660, "2-12-26", "नीली डस्ट", "54.380 × 500", "27,190", listOf("30,000", "UPI", "+", "20,000", "Cash"))
+        addRow(710, "3-12-26", "सफेद डस्ट", "50.070 × 700", "35,049", listOf("30,000", "UPI"))
+
+        // Bottom total row
+        boxes += box("कुल योग", 68, 765, 90, 22)
+        boxes += box("3,96,483", 660, 765, 80, 22)
+        boxes += box("3,60,200", 960, 765, 84, 22)
+
+        val res = OnDeviceLedgerOcrParser.parseTableFromWordBoxes(
+            pages = listOf(boxes),
+            typedText = "",
+            expenseItems = listOf("Diesel", "Tyre", "Toll", "FASTag", "Driver Bhatta")
+        )
+        assertNotNull("Must parse Screenshot 1 layout", res)
+        val r = res!!
+
+        assertEquals(12, r.bhadaEntries.size)
+        assertEquals(396483.0, r.totalBilledAmount, 1.0)
+        assertEquals(17, r.paymentsReceived.size)
+        assertEquals(360200.0, r.totalReceivedAmount, 1.0)
+
+        val cashTotal = r.paymentsReceived.filter { it.mode.equals("Cash", ignoreCase = true) }.sumOf { it.amount }
+        val upiTotal = r.paymentsReceived.filter { it.mode.equals("UPI", ignoreCase = true) }.sumOf { it.amount }
+        assertEquals(238200.0, cashTotal, 1.0)
+        assertEquals(122000.0, upiTotal, 1.0)
+        assertEquals(36283.0, r.totalBilledAmount - r.totalReceivedAmount, 1.0)
+
+        // Row 1 (4-11-26) MUST have BOTH 14,000 UPI AND 16,500 Cash!
+        val nov4Pays = r.paymentsReceived.filter { it.dateIso == "2026-11-04" }
+        assertEquals(2, nov4Pays.size)
+        assertTrue(nov4Pays.any { it.mode == "UPI" && it.amount == 14000.0 })
+        assertTrue(nov4Pays.any { it.mode == "Cash" && it.amount == 16500.0 })
+    }
+
+    @Test
+    fun parseLineBased_amountFirstUpiPlusCash_capturesBothPayments() {
+        val raw = """
+            राकेश खाता विवरण
+            4-11-26 सफेद डस्ट 44.710 × 700 31,297 14,000 UPI + 16,500 Cash
+            18-11-26 नीली डस्ट 52.470 × 500 26,235 20,000 Cash + 10,000 UPI
+        """.trimIndent()
+
+        val res = OnDeviceLedgerOcrParser.parseLines(
+            rawLines = raw.lines(),
+            expenseItems = listOf("Diesel", "Tyre", "Toll"),
+            hadBitmap = false
+        )
+        assertEquals(2, res.bhadaEntries.size)
+        assertEquals(57532.0, res.totalBilledAmount, 1.0)
+        assertEquals(4, res.paymentsReceived.size)
+        assertEquals(60500.0, res.totalReceivedAmount, 1.0)
+        val cash = res.paymentsReceived.filter { it.mode == "Cash" }.sumOf { it.amount }
+        val upi = res.paymentsReceived.filter { it.mode == "UPI" }.sumOf { it.amount }
+        assertEquals(36500.0, cash, 1.0)
+        assertEquals(24000.0, upi, 1.0)
+    }
 }

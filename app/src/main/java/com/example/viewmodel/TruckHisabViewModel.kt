@@ -1172,6 +1172,223 @@ class TruckHisabViewModel(
         }
     }
 
+    /**
+     * Updates a Trip/Bhada entry AND creates/updates/deletes BOTH its Cash and PhonePe/UPI
+     * payment records in one action so Owner can edit both modes inside the trip edit dialog.
+     */
+    fun updateBhadaWithRowPayments(
+        entryId: String,
+        truck: Truck?,
+        partyName: String,
+        materialType: String,
+        loadingLocation: String,
+        unloadingLocation: String,
+        extraNote: String,
+        billingMode: String,
+        weightTons: Double,
+        ratePerTon: Double,
+        amount: Double,
+        collectionType: String,
+        dateIso: String,
+        existingCashEntry: SupplierEntry?,
+        newCashAmount: Double,
+        existingPhonePeEntry: SupplierEntry?,
+        newPhonePeAmount: Double
+    ) {
+        val ws = _workspace.value ?: return
+        val cleanParty = partyName.trim()
+        val slug = cleanParty.lowercase(java.util.Locale.US)
+            .replace(Regex("[^a-z0-9]+"), ".")
+            .trim('.')
+            .ifBlank { "party" }
+        val resolvedEmail = existingCashEntry?.supplierEmail?.trim()?.takeIf { it.isNotBlank() }
+            ?: existingPhonePeEntry?.supplierEmail?.trim()?.takeIf { it.isNotBlank() }
+            ?: resolveSupplierEmail(
+                supplierId = "",
+                supplierName = cleanParty,
+                partyName = cleanParty
+            ).ifBlank { "$slug@party.truckhisab.app" }
+
+        val encodedRoute = com.example.util.RouteLocationCodec.encode(
+            loadingLocation = loadingLocation,
+            unloadingLocation = unloadingLocation,
+            extraNote = extraNote
+        )
+        val dateMillis = DateUtils.isoToMillis(dateIso)
+        val ownerName = ws.ownerName.ifBlank { currentDisplayName }
+
+        viewModelScope.launch {
+            _isBusy.value = true
+            var firstError: String? = null
+            try {
+                // 1) Update Trip / BhadaEntry
+                repository.updateBhadaEntry(
+                    ownerId = ws.ownerId,
+                    entryId = entryId,
+                    truck = truck,
+                    partyName = cleanParty,
+                    materialType = materialType,
+                    routeNote = encodedRoute,
+                    billingMode = billingMode,
+                    weightTons = weightTons,
+                    ratePerTon = ratePerTon,
+                    amount = amount,
+                    collectionType = collectionType,
+                    dateIso = dateIso,
+                    dateMillis = dateMillis,
+                    supplierName = cleanParty,
+                    supplierEmail = resolvedEmail
+                ).onFailure { firstError = it.localizedMessage }
+
+                // 2) Upsert / Delete Cash payment on this row
+                suspend fun syncPayment(
+                    existing: SupplierEntry?,
+                    newAmt: Double,
+                    itemTitle: String,
+                    defaultNote: String
+                ) {
+                    if (existing != null) {
+                        val amtChanged = kotlin.math.abs(existing.amount - newAmt) > 0.01
+                        val dateChanged = existing.dateIso != dateIso
+                        if (newAmt <= 0.0) {
+                            repository.deleteSupplierEntry(ws.ownerId, existing.id)
+                                .onFailure { if (firstError == null) firstError = it.localizedMessage }
+                        } else if (amtChanged || dateChanged) {
+                            repository.editSupplierEntryByOwner(
+                                ownerId = ws.ownerId,
+                                entryId = existing.id,
+                                truck = truck,
+                                itemTitle = itemTitle,
+                                entryType = SupplierEntryTypes.PAYMENT,
+                                newAmount = newAmt,
+                                dateIso = dateIso,
+                                dateMillis = dateMillis,
+                                billNumber = existing.billNumber.ifBlank { "JAMA" },
+                                note = existing.note.ifBlank { defaultNote },
+                                editNote = "ट्रिप एडिट के साथ जमा अपडेट",
+                                markApproved = true,
+                                reviewerName = ownerName
+                            ).onFailure { if (firstError == null) firstError = it.localizedMessage }
+                        }
+                    } else if (newAmt > 0.0) {
+                        repository.addOwnerSupplierEntry(
+                            ownerId = ws.ownerId,
+                            truck = truck,
+                            itemTitle = itemTitle,
+                            entryType = SupplierEntryTypes.PAYMENT,
+                            amount = newAmt,
+                            dateIso = dateIso,
+                            dateMillis = dateMillis,
+                            billNumber = "JAMA",
+                            note = defaultNote,
+                            parchiPhotoBase64 = "",
+                            supplierEmail = resolvedEmail,
+                            supplierName = cleanParty,
+                            ownerName = ownerName
+                        ).onFailure { if (firstError == null) firstError = it.localizedMessage }
+                    }
+                }
+
+                syncPayment(
+                    existing = existingCashEntry,
+                    newAmt = newCashAmount,
+                    itemTitle = "जमा प्राप्त (Cash (नकद))",
+                    defaultNote = "Cash (नकद) जमा"
+                )
+                syncPayment(
+                    existing = existingPhonePeEntry,
+                    newAmt = newPhonePeAmount,
+                    itemTitle = "जमा प्राप्त (PhonePe / UPI)",
+                    defaultNote = "PhonePe / UPI जमा"
+                )
+
+                _message.value = firstError ?: "ट्रिप व जमा विवरण (Cash / PhonePe) अपडेट हो गया!"
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    /**
+     * Records a lump-sum or next-month Bakaya Jama payment for a party — supports entering
+     * Cash, PhonePe/UPI, and/or Bank together in one action.
+     */
+    fun addPartyJamaPayments(
+        partyName: String,
+        supplierEmail: String,
+        truck: Truck?,
+        dateIso: String,
+        cashAmount: Double,
+        phonePeAmount: Double,
+        bankAmount: Double,
+        note: String
+    ) {
+        val ws = _workspace.value ?: return
+        val cleanParty = partyName.trim()
+        if (cleanParty.isBlank()) return
+        if (cashAmount <= 0.0 && phonePeAmount <= 0.0 && bankAmount <= 0.0) return
+
+        val slug = cleanParty.lowercase(java.util.Locale.US)
+            .replace(Regex("[^a-z0-9]+"), ".")
+            .trim('.')
+            .ifBlank { "party" }
+        val resolvedEmail = supplierEmail.trim().takeIf { it.isNotBlank() }
+            ?: resolveSupplierEmail(
+                supplierId = "",
+                supplierName = cleanParty,
+                partyName = cleanParty
+            ).ifBlank { "$slug@party.truckhisab.app" }
+
+        val dateMillis = DateUtils.isoToMillis(dateIso)
+        val ownerName = ws.ownerName.ifBlank { currentDisplayName }
+        val cleanNote = note.trim().ifBlank { "पिछला बकाया जमा" }
+
+        viewModelScope.launch {
+            _isBusy.value = true
+            var savedTotal = 0.0
+            var savedCount = 0
+            var firstError: String? = null
+            try {
+                suspend fun saveOne(amount: Double, modeLabel: String) {
+                    if (amount <= 0.0) return
+                    repository.addOwnerSupplierEntry(
+                        ownerId = ws.ownerId,
+                        truck = truck,
+                        itemTitle = "जमा प्राप्त ($modeLabel)",
+                        entryType = SupplierEntryTypes.PAYMENT,
+                        amount = amount,
+                        dateIso = dateIso,
+                        dateMillis = dateMillis,
+                        billNumber = "BAKAYA-JAMA",
+                        note = "$cleanNote ($modeLabel)",
+                        parchiPhotoBase64 = "",
+                        supplierEmail = resolvedEmail,
+                        supplierName = cleanParty,
+                        ownerName = ownerName
+                    ).fold(
+                        onSuccess = {
+                            savedCount++
+                            savedTotal += amount
+                        },
+                        onFailure = { err -> if (firstError == null) firstError = err.localizedMessage }
+                    )
+                }
+
+                saveOne(cashAmount, "Cash (नकद)")
+                saveOne(phonePeAmount, "PhonePe / UPI")
+                saveOne(bankAmount, "Bank / NEFT")
+
+                _message.value = when {
+                    savedCount > 0 -> "$cleanParty का ₹${savedTotal.toLong()} बकाया जमा सेव हो गया!"
+                    firstError != null -> firstError
+                    else -> "बकाया जमा सेव नहीं हो सका"
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
     fun deleteBhadaEntry(entryId: String) {
         val ws = _workspace.value ?: return
         runAction("Bhada entry delete ho gayi") {

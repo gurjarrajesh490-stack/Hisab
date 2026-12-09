@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Edit
@@ -440,6 +442,8 @@ fun PartyKhataStatementDetail(
     onSharePdf: () -> Unit,
     onRenameParty: (newName: String) -> Unit = {},
     onEditBhada: (BhadaEntry) -> Unit,
+    onEditBhadaWithPayments: (BhadaEntry, List<SupplierEntry>) -> Unit = { b, _ -> onEditBhada(b) },
+    onAddPartyJama: (dateIso: String, cashAmt: Double, phonePeAmt: Double, bankAmt: Double, note: String) -> Unit = { _, _, _, _, _ -> },
     onDeleteBhada: (String) -> Unit,
     onEditSupplierEntry: (SupplierEntry) -> Unit,
     onDeleteSupplierEntry: (String) -> Unit,
@@ -453,6 +457,7 @@ fun PartyKhataStatementDetail(
     var activePaymentAction by remember { mutableStateOf<SupplierEntry?>(null) }
     var showBulkDeleteConfirm by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
+    var showBakayaJamaDialog by remember { mutableStateOf(false) }
 
     // Build chronological statement rows preserving EVERY individual payment line (just like the screenshot)
     val statementRows = remember(party.bhadaEntries, party.supplierEntries) {
@@ -648,12 +653,26 @@ fun PartyKhataStatementDetail(
                 color = MaterialTheme.colorScheme.surface,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = "इस पार्टी की अभी कोई माल ट्रिप या जमा एंट्री नहीं है।",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(18.dp)
-                )
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "इस पार्टी की अभी कोई माल ट्रिप या जमा एंट्री नहीं है।",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = { showBakayaJamaDialog = true },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = CashGreen, contentColor = Color.White),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("party_bakaya_jama_button")
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("बकाया / एडवांस जमा करें (Cash / PhonePe)", fontWeight = FontWeight.Bold)
+                    }
+                }
             }
         } else {
             Surface(
@@ -836,7 +855,7 @@ fun PartyKhataStatementDetail(
                                         .size(width = 34.dp, height = 22.dp)
                                         .clickable {
                                             when (val t = row.primaryTarget) {
-                                                is StatementActionTarget.TripBhada -> onEditBhada(t.bhada)
+                                                is StatementActionTarget.TripBhada -> onEditBhadaWithPayments(t.bhada, row.paymentsOnRow)
                                                 is StatementActionTarget.SupplierRecord -> onEditSupplierEntry(t.entry)
                                             }
                                         }
@@ -945,6 +964,33 @@ fun PartyKhataStatementDetail(
                             color = if (isAdvance || party.balanceDue <= 0.5) CashGreen else DangerRed
                         )
                     }
+                    HorizontalDivider(color = GridLine)
+                    Button(
+                        onClick = { showBakayaJamaDialog = true },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = CashGreen, contentColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("party_bakaya_jama_button")
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "बकाया जमा करें (Cash + PhonePe)",
+                            fontWeight = FontWeight.ExtraBold,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                    Text(
+                        text = "अगले महीने या एक साथ बकाया जमा करने पर पुराने हिसाब में ऑटो जुड़ जाएगा",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 10.sp,
+                        color = Color(0xFF475569),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }
@@ -1072,6 +1118,19 @@ fun PartyKhataStatementDetail(
             }
         )
     }
+
+    // Next-Month / Lump-Sum Bakaya Jama Dialog (Cash + PhonePe + Bank together!)
+    if (showBakayaJamaDialog) {
+        AddPartyJamaPaymentDialog(
+            partyName = party.displayName,
+            currentBalanceDue = party.balanceDue,
+            onDismiss = { showBakayaJamaDialog = false },
+            onSave = { dateIso, cashAmt, phonePeAmt, bankAmt, note ->
+                onAddPartyJama(dateIso, cashAmt, phonePeAmt, bankAmt, note)
+                showBakayaJamaDialog = false
+            }
+        )
+    }
 }
 
 @Composable
@@ -1151,14 +1210,252 @@ private fun StatementHeaderCell(
 }
 
 /**
+ * Lump-Sum / Next-Month Bakaya Jama Dialog — lets Owner record Cash, PhonePe/UPI, and/or Bank
+ * payments together on any date (including next month) so it settles into the party's existing Khata.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AddPartyJamaPaymentDialog(
+    partyName: String,
+    currentBalanceDue: Double,
+    onDismiss: () -> Unit,
+    onSave: (dateIso: String, cashAmt: Double, phonePeAmt: Double, bankAmt: Double, note: String) -> Unit
+) {
+    var dateIso by remember { mutableStateOf(DateUtils.todayIso()) }
+    var cashText by remember { mutableStateOf("") }
+    var phonePeText by remember { mutableStateOf("") }
+    var bankText by remember { mutableStateOf("") }
+    var noteText by remember { mutableStateOf("") }
+    var err by remember { mutableStateOf<String?>(null) }
+
+    val cashVal = cashText.toDoubleOrNull() ?: 0.0
+    val phonePeVal = phonePeText.toDoubleOrNull() ?: 0.0
+    val bankVal = bankText.toDoubleOrNull() ?: 0.0
+    val enteringTotal = cashVal + phonePeVal + bankVal
+    val remainingAfter = currentBalanceDue - enteringTotal
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("बकाया जमा करें", fontWeight = FontWeight.ExtraBold)
+                Text(
+                    text = partyName,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (currentBalanceDue > 0.5) DangerRed.copy(alpha = 0.09f) else CashGreen.copy(alpha = 0.10f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (currentBalanceDue > 0.5) DangerRed.copy(alpha = 0.35f) else CashGreen.copy(alpha = 0.35f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (currentBalanceDue > 0.5) "मौजूदा शेष बकाया" else "मौजूदा एडवांस जमा",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (currentBalanceDue > 0.5) DangerRed else CashGreen
+                        )
+                        Text(
+                            text = "₹ ${fmtIndian(abs(currentBalanceDue))}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (currentBalanceDue > 0.5) DangerRed else CashGreen
+                        )
+                    }
+                }
+
+                if (currentBalanceDue > 0.5) {
+                    val dueRounded = currentBalanceDue.roundToLong().toString()
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        FilterChip(
+                            selected = cashText == dueRounded && phonePeText.isBlank(),
+                            onClick = {
+                                cashText = dueRounded
+                                phonePeText = ""
+                                bankText = ""
+                                err = null
+                            },
+                            label = { Text("पूरा Cash भरें", style = MaterialTheme.typography.labelSmall) }
+                        )
+                        FilterChip(
+                            selected = phonePeText == dueRounded && cashText.isBlank(),
+                            onClick = {
+                                phonePeText = dueRounded
+                                cashText = ""
+                                bankText = ""
+                                err = null
+                            },
+                            label = { Text("पूरा PhonePe भरें", style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+
+                if (err != null) {
+                    Text(err!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+
+                DatePickerField(
+                    label = "जमा तारीख (आज / अगला महीना)",
+                    dateIso = dateIso,
+                    onDateSelected = { dateIso = it }
+                )
+
+                Text(
+                    text = "जमा राशि (दोनों एक साथ डाल सकते हैं)",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = cashText,
+                        onValueChange = {
+                            cashText = it.filter { c -> c.isDigit() || c == '.' }
+                            err = null
+                        },
+                        label = { Text("Cash (नकद) ₹", color = CashGreen, fontWeight = FontWeight.Bold) },
+                        placeholder = { Text("0") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f).testTag("bakaya_jama_cash_input")
+                    )
+                    OutlinedTextField(
+                        value = phonePeText,
+                        onValueChange = {
+                            phonePeText = it.filter { c -> c.isDigit() || c == '.' }
+                            err = null
+                        },
+                        label = { Text("PhonePe / UPI ₹", color = PhonePeBlue, fontWeight = FontWeight.Bold) },
+                        placeholder = { Text("0") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f).testTag("bakaya_jama_phonepe_input")
+                    )
+                }
+
+                OutlinedTextField(
+                    value = bankText,
+                    onValueChange = {
+                        bankText = it.filter { c -> c.isDigit() || c == '.' }
+                        err = null
+                    },
+                    label = { Text("Bank / NEFT ₹ (Optional)") },
+                    placeholder = { Text("0") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth().testTag("bakaya_jama_bank_input")
+                )
+
+                OutlinedTextField(
+                    value = noteText,
+                    onValueChange = { noteText = it },
+                    label = { Text("विवरण / नोट (Optional)") },
+                    placeholder = { Text("पिछला बकाया जमा") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (enteringTotal > 0.0) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = NavyHeader.copy(alpha = 0.07f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("अभी कुल जमा:", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = "₹ ${fmtIndian(enteringTotal)}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = CashGreen
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = when {
+                                        remainingAfter < -0.5 -> "नया एडवांस जमा:"
+                                        remainingAfter <= 0.5 -> "हिसाब स्थिति:"
+                                        else -> "नया शेष बकाया:"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = when {
+                                        remainingAfter < -0.5 -> "₹ ${fmtIndian(abs(remainingAfter))}"
+                                        remainingAfter <= 0.5 -> "पूरा हिसाब क्लियर (₹0)"
+                                        else -> "₹ ${fmtIndian(remainingAfter)}"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (remainingAfter <= 0.5) CashGreen else DangerRed
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (enteringTotal <= 0.0) {
+                        err = "कृपया Cash, PhonePe या Bank की राशि डालें"
+                    } else {
+                        onSave(dateIso, cashVal, phonePeVal, bankVal, noteText.trim())
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = CashGreen, contentColor = Color.White),
+                modifier = Modifier.testTag("bakaya_jama_save_button")
+            ) { Text("जमा सेव करें", fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("रद्द करें") }
+        }
+    )
+}
+
+/**
  * Full Edit Dialog for any Trip / BhadaEntry — lets Owner edit Party Name, Date, Material,
- * Loading/Unloading Location, Weight x Rate (auto-computes Total), Total Amount, and Note!
+ * Loading/Unloading Location, Weight x Rate (auto-computes Total), Total Amount, BOTH Cash &
+ * PhonePe/UPI payments on that row, and Note!
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EditBhadaEntryDialog(
     entry: BhadaEntry,
     trucks: List<Truck>,
+    existingRowPayments: List<SupplierEntry> = emptyList(),
     onDismiss: () -> Unit,
     onSave: (
         entryId: String,
@@ -1174,11 +1471,47 @@ fun EditBhadaEntryDialog(
         amount: Double,
         collectionType: String,
         dateIso: String
-    ) -> Unit
+    ) -> Unit,
+    onSaveWithPayments: ((
+        entryId: String,
+        truck: Truck?,
+        partyName: String,
+        materialType: String,
+        loadingLocation: String,
+        unloadingLocation: String,
+        extraNote: String,
+        billingMode: String,
+        weightTons: Double,
+        ratePerTon: Double,
+        amount: Double,
+        collectionType: String,
+        dateIso: String,
+        existingCashEntry: SupplierEntry?,
+        newCashAmount: Double,
+        existingPhonePeEntry: SupplierEntry?,
+        newPhonePeAmount: Double
+    ) -> Unit)? = null
 ) {
     val decoded = remember(entry.id) {
         RouteLocationCodec.decode(DriverTruckCodec.stripPaymentModeTag(entry.routeNote))
     }
+    val existingCashEntry = remember(entry.id, existingRowPayments) {
+        existingRowPayments.firstOrNull { pay ->
+            val cat = SupplierLedgerMatcher.classifyPaymentCategory("${pay.itemTitle} ${pay.note}")
+            cat != "UPI" && cat != "BANK"
+        }
+    }
+    val existingPhonePeEntry = remember(entry.id, existingRowPayments) {
+        existingRowPayments.firstOrNull { pay ->
+            SupplierLedgerMatcher.classifyPaymentCategory("${pay.itemTitle} ${pay.note}") == "UPI"
+        }
+    }
+    fun fmtInitialAmt(value: Double?): String {
+        if (value == null || value <= 0.0) return ""
+        return if (value % 1.0 == 0.0) value.roundToLong().toString()
+        else String.format(Locale.US, "%.2f", value)
+    }
+
     var selectedTruck by remember { mutableStateOf(trucks.firstOrNull { it.id == entry.truckId } ?: trucks.firstOrNull()) }
     var partyName by remember { mutableStateOf(entry.partyName) }
     var dateIso by remember { mutableStateOf(entry.dateIso.ifBlank { DateUtils.todayIso() }) }
@@ -1188,17 +1521,17 @@ fun EditBhadaEntryDialog(
     var extraNote by remember { mutableStateOf(decoded.extraNote) }
     var weightText by remember { mutableStateOf(if (entry.weightTons > 0.0) fmtWt(entry.weightTons) else "") }
     var rateText by remember { mutableStateOf(if (entry.ratePerTon > 0.0) fmtRt(entry.ratePerTon) else "") }
-    var amountText by remember {
-        mutableStateOf(
-            if (entry.amount % 1.0 == 0.0) entry.amount.roundToLong().toString()
-            else String.format(Locale.US, "%.2f", entry.amount)
-        )
-    }
+    var amountText by remember { mutableStateOf(fmtInitialAmt(entry.amount)) }
+    var cashAmountText by remember(existingCashEntry?.id) { mutableStateOf(fmtInitialAmt(existingCashEntry?.amount)) }
+    var phonePeAmountText by remember(existingPhonePeEntry?.id) { mutableStateOf(fmtInitialAmt(existingPhonePeEntry?.amount)) }
     var err by remember { mutableStateOf<String?>(null) }
+
+    val cashPreview = cashAmountText.toDoubleOrNull() ?: 0.0
+    val phonePePreview = phonePeAmountText.toDoubleOrNull() ?: 0.0
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("ट्रिप / बिल एडिट करें", fontWeight = FontWeight.Bold) },
+        title = { Text("ट्रिप व जमा विवरण एडिट करें", fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1287,6 +1620,68 @@ fun EditBhadaEntryDialog(
                     modifier = Modifier.fillMaxWidth().testTag("edit_bhada_amount_input")
                 )
 
+                // BOTH Cash (नकद) AND PhonePe / UPI editable right inside Trip Edit!
+                if (onSaveWithPayments != null) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = NavyHeader.copy(alpha = 0.06f),
+                        border = BorderStroke(1.dp, NavyHeader.copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "जमा विवरण (Cash + PhonePe)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = NavyHeader
+                                )
+                                if (cashPreview + phonePePreview > 0.0) {
+                                    Text(
+                                        text = "कुल ₹${fmtIndian(cashPreview + phonePePreview)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = CashGreen
+                                    )
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = cashAmountText,
+                                    onValueChange = { cashAmountText = it.filter { c -> c.isDigit() || c == '.' } },
+                                    label = { Text("Cash (नकद) ₹", color = CashGreen, fontWeight = FontWeight.Bold) },
+                                    placeholder = { Text("0") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    modifier = Modifier.weight(1f).testTag("edit_bhada_cash_input")
+                                )
+                                OutlinedTextField(
+                                    value = phonePeAmountText,
+                                    onValueChange = { phonePeAmountText = it.filter { c -> c.isDigit() || c == '.' } },
+                                    label = { Text("PhonePe / UPI ₹", color = PhonePeBlue, fontWeight = FontWeight.Bold) },
+                                    placeholder = { Text("0") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    modifier = Modifier.weight(1f).testTag("edit_bhada_phonepe_input")
+                                )
+                            }
+                            Text(
+                                text = "दोनों में से जो जमा आया है डालें (खाली या 0 छोड़ने पर वह भुगतान हट जाएगा)",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 10.sp,
+                                color = Color(0xFF475569)
+                            )
+                        }
+                    }
+                }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = loadingLoc,
@@ -1332,26 +1727,50 @@ fun EditBhadaEntryDialog(
                     val amt = amountText.toDoubleOrNull() ?: 0.0
                     val w = weightText.toDoubleOrNull() ?: 0.0
                     val r = rateText.toDoubleOrNull() ?: 0.0
+                    val newCash = cashAmountText.toDoubleOrNull() ?: 0.0
+                    val newPhonePe = phonePeAmountText.toDoubleOrNull() ?: 0.0
                     when {
                         partyName.isBlank() -> err = "पार्टी का नाम लिखें"
                         amt <= 0.0 -> err = "सही राशि (₹) डालें"
                         else -> {
                             val mode = if (w > 0.0 && r > 0.0) BhadaBillingModes.PER_TON else BhadaBillingModes.FIXED
-                            onSave(
-                                entry.id,
-                                selectedTruck,
-                                partyName.trim(),
-                                materialType.trim(),
-                                loadingLoc.trim(),
-                                unloadingLoc.trim(),
-                                extraNote.trim(),
-                                mode,
-                                w,
-                                r,
-                                amt,
-                                entry.collectionType,
-                                dateIso
-                            )
+                            if (onSaveWithPayments != null) {
+                                onSaveWithPayments(
+                                    entry.id,
+                                    selectedTruck,
+                                    partyName.trim(),
+                                    materialType.trim(),
+                                    loadingLoc.trim(),
+                                    unloadingLoc.trim(),
+                                    extraNote.trim(),
+                                    mode,
+                                    w,
+                                    r,
+                                    amt,
+                                    entry.collectionType,
+                                    dateIso,
+                                    existingCashEntry,
+                                    newCash,
+                                    existingPhonePeEntry,
+                                    newPhonePe
+                                )
+                            } else {
+                                onSave(
+                                    entry.id,
+                                    selectedTruck,
+                                    partyName.trim(),
+                                    materialType.trim(),
+                                    loadingLoc.trim(),
+                                    unloadingLoc.trim(),
+                                    extraNote.trim(),
+                                    mode,
+                                    w,
+                                    r,
+                                    amt,
+                                    entry.collectionType,
+                                    dateIso
+                                )
+                            }
                             onDismiss()
                         }
                     }

@@ -95,8 +95,19 @@ object OnDeviceLedgerOcrParser {
     )
 
     private val PAYMENT_MODE_LABEL_REGEX = Regex(
-        "(?i)(phone\\s*pe|gpay|google\\s*pay|paytm|upi|cash\\s*\\([^)]{0,24}\\)|cash|bank\\s*(?:rtgs|neft|imps)?|rtgs|neft|imps|नकद\\s*(?:मिला)?|बैंक\\s*(?:आया|जमा)?)"
+        "(?i)(phone\\s*pe|gpay|google\\s*pay|paytm|upi|cash\\s*\\([^)]{0,24}\\)|cash|bank\\s*(?:rtgs|neft|imps)?|rtgs|neft|imps|नकद\\s*(?:मिला)?|कैश|बैंक\\s*(?:आया|जमा)?|ऑनलाइन|online)"
     )
+
+    /**
+     * Matches amount-first payment segments like:
+     * "14,000 UPI", "16,500 Cash", "21,700 Cash", "5,000 UPI", "₹ 20,000 नकद", "15,000 PhonePe"
+     * Negative lookahead ensures "31,297 PhonePe ₹ 14,000" never mis-pairs 31,297 with PhonePe.
+     */
+    private val AMOUNT_FIRST_PAYMENT_REGEX = Regex(
+        "(?i)(?:₹|rs\\.?|inr|र|रु\\.?)?\\s*(\\d{1,3}(?:,\\d{2,3})+|\\d+(?:\\.\\d{1,2})?)\\s*(?:₹|rs\\.?|/-)?\\s*(phone\\s*pe|gpay|google\\s*pay|paytm|upi|cash\\s*\\([^)]{0,24}\\)|cash|bank\\s*(?:rtgs|neft|imps)?|rtgs|neft|imps|नकद\\s*(?:मिला)?|कैश|बैंक\\s*(?:आया|जमा)?|ऑनलाइन|online)(?!\\s*[:\\-]?\\s*(?:₹|rs\\.?|inr|र|रु\\.?)\\s*\\d)"
+    )
+
+    private val PAYMENT_COMPOUND_SPLIT_REGEX = Regex("\\s*(?:\\+|&|\\||\\band\\b|और)\\s*", RegexOption.IGNORE_CASE)
 
     private val SUMMARY_COMPACT_KEYWORDS = listOf(
         "grandtotal", "subtotal", "netpayable", "balance", "remaining",
@@ -354,15 +365,17 @@ object OnDeviceLedgerOcrParser {
                     if (col.type == LedgerColType.AMOUNT && hasPaymentCol) {
                         val wbLower = normalizeIndicDigits(wb.text).lowercase(Locale.US)
                         val isPaymentToken = wbLower.contains("₹") ||
+                            wbLower.contains("+") ||
                             wbLower.contains("cash") ||
                             wbLower.contains("phonepe") ||
                             wbLower.contains("phone") ||
                             wbLower.contains("upi") ||
                             wbLower.contains("नकद") ||
+                            wbLower.contains("कैश") ||
                             wbLower.contains("bank") ||
                             wbLower.contains("gpay") ||
                             wbLower.contains("paytm") ||
-                            (amountCol != null && wb.left > amountCol.maxRight + 14)
+                            (amountCol != null && wb.left > amountCol.maxRight + 10)
                         if (isPaymentToken) {
                             col = columns.first { it.type == LedgerColType.PAYMENT }
                         }
@@ -758,11 +771,13 @@ object OnDeviceLedgerOcrParser {
     }
 
     private fun computeSplitX(leftCol: DetectedColumn, rightCol: DetectedColumn): Int {
-        // Notice: AMOUNT column ("कुल राशि (₹)") is right-aligned under its header right edge,
-        // while PAYMENT column ("जमा विवरण") is left-aligned under its header left edge!
+        // AMOUNT column ("कुल राशि (₹)") is right-aligned under its header right edge, while PAYMENT
+        // column ("जमा विवरण (₹)") may be either left-aligned OR right-aligned (so its content like
+        // "14,000 UPI + 16,500 Cash" can extend far left of a right-aligned header!).
         return if (rightCol.minLeft > leftCol.maxRight) {
             if (leftCol.type == LedgerColType.AMOUNT && rightCol.type == LedgerColType.PAYMENT) {
-                leftCol.maxRight + ((rightCol.minLeft - leftCol.maxRight) * 0.45).toInt()
+                val gap = rightCol.minLeft - leftCol.maxRight
+                leftCol.maxRight + minOf(18, (gap * 0.30).toInt()).coerceAtLeast(6)
             } else {
                 (leftCol.maxRight + rightCol.minLeft) / 2
             }
@@ -840,15 +855,41 @@ object OnDeviceLedgerOcrParser {
         carriedMode: String? = null,
         carriedLabel: String? = null
     ): List<Triple<String, String, Double>> {
+        val withoutPhones = PHONE_LIKE_REGEX.replace(cell, " ").trim()
+        if (withoutPhones.isBlank()) return emptyList()
+
+        // Split compound cells like "14,000 UPI + 16,500 Cash" or "21,700 Cash + 5,000 UPI" into
+        // clean independent chunks so a label-first regex can NEVER cross '+' and steal the 2nd amount!
+        val chunks = PAYMENT_COMPOUND_SPLIT_REGEX.split(withoutPhones)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+
         val results = mutableListOf<Triple<String, String, Double>>()
-        val withoutPhones = PHONE_LIKE_REGEX.replace(cell, " ")
-        val matches = PAYMENT_SEGMENT_REGEX.findAll(withoutPhones).toList()
+        chunks.forEach { chunk ->
+            val chunkRes = parseSinglePaymentChunk(chunk, carriedMode, carriedLabel)
+            results += chunkRes
+        }
+        if (results.isNotEmpty()) return results
+
+        // Ultimate fallback if compound split produced nothing
+        return parseSinglePaymentChunk(withoutPhones, carriedMode, carriedLabel)
+    }
+
+    private fun parseSinglePaymentChunk(
+        chunk: String,
+        carriedMode: String?,
+        carriedLabel: String?
+    ): List<Triple<String, String, Double>> {
+        val results = mutableListOf<Triple<String, String, Double>>()
+        val amountFirstMatches = AMOUNT_FIRST_PAYMENT_REGEX.findAll(chunk).toList()
+        val labelFirstMatches = PAYMENT_SEGMENT_REGEX.findAll(chunk).toList()
 
         // Guard against scrambled multi-line cells like "PhonePe Cash (नकद) ₹ 14,000 ₹ 16,500"
         // where labels appear grouped before amounts so regex only catches 1 pair instead of both!
-        val modeLabels = PAYMENT_MODE_LABEL_REGEX.findAll(withoutPhones).map { it.groupValues[1].trim() }.toList()
-        val allAmounts = extractAllRupeeCellAmounts(withoutPhones, minAmount = 1.0)
-        if (modeLabels.size >= 2 && allAmounts.size >= 2 && matches.size < minOf(modeLabels.size, allAmounts.size)) {
+        val modeLabels = PAYMENT_MODE_LABEL_REGEX.findAll(chunk).map { it.groupValues[1].trim() }.toList()
+        val allAmounts = extractAllRupeeCellAmounts(chunk, minAmount = 1.0)
+        val bestDirectCount = maxOf(amountFirstMatches.size, labelFirstMatches.size)
+        if (modeLabels.size >= 2 && allAmounts.size >= 2 && bestDirectCount < minOf(modeLabels.size, allAmounts.size)) {
             val pairCount = minOf(modeLabels.size, allAmounts.size)
             for (i in 0 until pairCount) {
                 val rawLabel = modeLabels[i]
@@ -861,8 +902,28 @@ object OnDeviceLedgerOcrParser {
             if (results.isNotEmpty()) return results
         }
 
-        if (matches.isNotEmpty()) {
-            matches.forEach { pm ->
+        // Prefer whichever orientation ("14,000 UPI" vs "PhonePe ₹ 14,000") yields more matches
+        // (on tie, prefer whichever match starts earlier in the chunk).
+        val useAmountFirst = when {
+            amountFirstMatches.isEmpty() -> false
+            labelFirstMatches.isEmpty() -> true
+            amountFirstMatches.size > labelFirstMatches.size -> true
+            labelFirstMatches.size > amountFirstMatches.size -> false
+            else -> amountFirstMatches.first().range.first <= labelFirstMatches.first().range.first
+        }
+
+        if (useAmountFirst) {
+            amountFirstMatches.forEach { pm ->
+                val amt = pm.groupValues[1].replace(",", "").toDoubleOrNull() ?: 0.0
+                val rawLabel = pm.groupValues[2].trim()
+                if (amt >= 1.0) {
+                    val mode = resolvePaymentMode(rawLabel)
+                    results += Triple(mode, cleanPaymentNote(rawLabel, mode), amt)
+                }
+            }
+            if (results.isNotEmpty()) return results
+        } else if (labelFirstMatches.isNotEmpty()) {
+            labelFirstMatches.forEach { pm ->
                 val rawLabel = pm.groupValues[1].trim()
                 val amt = pm.groupValues[2].replace(",", "").toDoubleOrNull() ?: 0.0
                 if (amt >= 1.0) {
@@ -872,12 +933,13 @@ object OnDeviceLedgerOcrParser {
             }
             if (results.isNotEmpty()) return results
         }
-        // Fallback when payment column has mode text + garbled symbol + amount (e.g. "Cash (नकद) ₹ 16,500" or "PhonePe ₹ 7" or carried mode from previous micro-row)
-        val amt = parseRupeeCellAmount(withoutPhones, minAmount = 1.0)
+
+        // Fallback when payment column has mode text + garbled symbol + amount (e.g. "Cash (नकद) ₹ 16,500" or "PhonePe ₹ 7" or carried mode)
+        val amt = parseRupeeCellAmount(chunk, minAmount = 1.0)
         if (amt >= 1.0) {
-            val hasExplicitMode = PAYMENT_KEYWORDS.any { withoutPhones.lowercase(Locale.US).contains(it) }
-            val mode = if (hasExplicitMode) resolvePaymentMode(withoutPhones) else (carriedMode ?: resolvePaymentMode(withoutPhones))
-            val label = if (hasExplicitMode) cleanPaymentNote(withoutPhones, mode) else (carriedLabel ?: cleanPaymentNote(withoutPhones, mode))
+            val hasExplicitMode = PAYMENT_KEYWORDS.any { chunk.lowercase(Locale.US).contains(it) }
+            val mode = if (hasExplicitMode) resolvePaymentMode(chunk) else (carriedMode ?: resolvePaymentMode(chunk))
+            val label = if (hasExplicitMode) cleanPaymentNote(chunk, mode) else (carriedLabel ?: cleanPaymentNote(chunk, mode))
             results += Triple(mode, label, amt)
         }
         return results
@@ -1002,8 +1064,33 @@ object OnDeviceLedgerOcrParser {
                 val tons = tonRateMatch.groupValues[1].toDoubleOrNull() ?: 0.0
                 val rate = tonRateMatch.groupValues[2].toDoubleOrNull() ?: 0.0
                 if (tons > 0.0 && tons <= 250.0 && rate >= 10.0) {
-                    val paymentMatches = PAYMENT_SEGMENT_REGEX.findAll(withoutPhones).toList()
                     var tripOnlySegment = withoutPhones
+                    var extractedInlineCount = 0
+
+                    // 1) Extract amount-first payments like "14,000 UPI + 16,500 Cash" first
+                    val amtFirstMatches = AMOUNT_FIRST_PAYMENT_REGEX.findAll(tripOnlySegment).toList()
+                    amtFirstMatches.forEachIndexed { pIdx, pm ->
+                        val payAmt = pm.groupValues[1].replace(",", "").toDoubleOrNull() ?: 0.0
+                        val labelRaw = pm.groupValues[2].trim()
+                        if (payAmt > 0.0) {
+                            val mode = resolvePaymentMode(labelRaw)
+                            paymentList += ScannedPaymentDraft(
+                                id = "ocr_pay_af_${idx}_${pIdx}_$nowMs",
+                                partyName = detectedParty.ifBlank { "Old Hisab Party" },
+                                amount = payAmt,
+                                mode = mode,
+                                dateIso = activeDate,
+                                note = cleanPaymentNote(labelRaw, mode),
+                                rawLine = pm.value.trim().take(120),
+                                selected = true
+                            )
+                            extractedInlineCount++
+                        }
+                        tripOnlySegment = tripOnlySegment.replace(pm.value, " ")
+                    }
+
+                    // 2) Extract label-first payments like "PhonePe ₹ 14,000" from the remaining text
+                    val paymentMatches = PAYMENT_SEGMENT_REGEX.findAll(tripOnlySegment).toList()
                     paymentMatches.forEachIndexed { pIdx, pm ->
                         val labelRaw = pm.groupValues[1].trim()
                         val payAmt = pm.groupValues[2].replace(",", "").toDoubleOrNull() ?: 0.0
@@ -1019,6 +1106,7 @@ object OnDeviceLedgerOcrParser {
                                 rawLine = pm.value.trim().take(120),
                                 selected = true
                             )
+                            extractedInlineCount++
                         }
                         tripOnlySegment = tripOnlySegment.replace(pm.value, " ")
                     }
@@ -1031,7 +1119,7 @@ object OnDeviceLedgerOcrParser {
                     val finalAmt = explicitTotal ?: computed
 
                     val tripLower = tripOnlySegment.lowercase(Locale.US)
-                    val colType = if (paymentMatches.isEmpty() &&
+                    val colType = if (extractedInlineCount == 0 &&
                         (tripLower.contains("nagad") || tripLower.contains("cash") || tripLower.contains("नकद"))
                     ) {
                         CollectionTypes.NAGAD_CASH
@@ -1058,30 +1146,22 @@ object OnDeviceLedgerOcrParser {
                 }
             }
 
-            val inlinePayments = PAYMENT_SEGMENT_REGEX.findAll(withoutPhones).toList()
-            if (inlinePayments.isNotEmpty()) {
-                var addedAnyPayment = false
-                inlinePayments.forEachIndexed { pIdx, pm ->
-                    val labelRaw = pm.groupValues[1].trim()
-                    val payAmt = pm.groupValues[2].replace(",", "").toDoubleOrNull() ?: 0.0
-                    if (payAmt > 0.0) {
-                        val mode = resolvePaymentMode(labelRaw)
-                        paymentList += ScannedPaymentDraft(
-                            id = "ocr_pay_${idx}_${pIdx}_$nowMs",
-                            partyName = detectedParty.ifBlank { "Old Hisab Party" },
-                            amount = payAmt,
-                            mode = mode,
-                            dateIso = activeDate,
-                            note = cleanPaymentNote(labelRaw, mode),
-                            rawLine = pm.value.trim().take(120),
-                            selected = true
-                        )
-                        addedAnyPayment = true
-                    }
+            // Standalone payment line — supports BOTH "14,000 UPI + 16,500 Cash" AND "PhonePe ₹ 14,000"
+            val parsedStandalonePayments = parsePaymentCell(withoutPhones)
+            if (parsedStandalonePayments.isNotEmpty() && PAYMENT_KEYWORDS.any { lower.contains(it) }) {
+                parsedStandalonePayments.forEachIndexed { pIdx, (mode, noteLabel, payAmt) ->
+                    paymentList += ScannedPaymentDraft(
+                        id = "ocr_pay_${idx}_${pIdx}_$nowMs",
+                        partyName = detectedParty.ifBlank { "Old Hisab Party" },
+                        amount = payAmt,
+                        mode = mode,
+                        dateIso = activeDate,
+                        note = noteLabel,
+                        rawLine = originalLine.take(120),
+                        selected = true
+                    )
                 }
-                if (addedAnyPayment) {
-                    return@forEachIndexed
-                }
+                return@forEachIndexed
             }
 
             val isPaymentLine = PAYMENT_KEYWORDS.any { lower.contains(it) }

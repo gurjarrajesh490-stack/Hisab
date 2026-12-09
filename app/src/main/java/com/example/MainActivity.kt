@@ -454,7 +454,7 @@ private fun OwnerAppShell(
     var showAiScanner by remember { mutableStateOf(false) }
     var bhadaTruckId by remember { mutableStateOf<String?>(null) }
     var showAddBhada by remember { mutableStateOf(false) }
-    var editingBhada by remember { mutableStateOf<BhadaEntry?>(null) }
+    var editingBhadaTarget by remember { mutableStateOf<Pair<BhadaEntry, List<SupplierEntry>>?>(null) }
     var approvingExpense by remember { mutableStateOf<TruckExpense?>(null) }
     var rejectingExpense by remember { mutableStateOf<TruckExpense?>(null) }
     var rejectingHandover by remember { mutableStateOf<CashHandover?>(null) }
@@ -635,7 +635,22 @@ private fun OwnerAppShell(
                             onApproveExpense = { approvingExpense = it },
                             onRejectExpense = { rejectingExpense = it },
                             onDeleteExpense = { vm.deleteExpense(it) },
-                            onEditBhada = { editingBhada = it },
+                            onEditBhada = { b ->
+                                val targetKey = b.partyName.ifBlank { b.supplierName }
+                                    .trim()
+                                    .lowercase(java.util.Locale.US)
+                                    .replace(Regex("\\s+"), " ")
+                                val matchedPays = allSupplierEntries.filter { se ->
+                                    se.entryType == com.example.model.SupplierEntryTypes.PAYMENT &&
+                                        (se.status == com.example.model.SupplierEntryStatus.APPROVED ||
+                                            se.status == com.example.model.SupplierEntryStatus.EDITED) &&
+                                        se.dateIso == b.dateIso &&
+                                        se.supplierName.trim()
+                                            .lowercase(java.util.Locale.US)
+                                            .replace(Regex("\\s+"), " ") == targetKey
+                                }
+                                editingBhadaTarget = b to matchedPays
+                            },
                             onDeleteBhada = { vm.deleteBhadaEntry(it) },
                             onApproveSupplierEntry = { vm.approveSupplierEntry(it.id) },
                             onEditSupplierEntry = { editingSupplierEntry = it },
@@ -680,7 +695,20 @@ private fun OwnerAppShell(
                             onSharePartyLedgerPdfByName = { pName, supId, supEmail ->
                                 sharePartyLedgerPdf(pName, supId, supEmail)
                             },
-                            onEditBhada = { editingBhada = it },
+                            onEditBhada = { editingBhadaTarget = it to emptyList() },
+                            onEditBhadaWithPayments = { b, pays -> editingBhadaTarget = b to pays },
+                            onAddPartyJama = { pName, supEmail, dateIso, cashAmt, phonePeAmt, bankAmt, note ->
+                                vm.addPartyJamaPayments(
+                                    partyName = pName,
+                                    supplierEmail = supEmail,
+                                    truck = activeTruck ?: trucks.firstOrNull(),
+                                    dateIso = dateIso,
+                                    cashAmount = cashAmt,
+                                    phonePeAmount = phonePeAmt,
+                                    bankAmount = bankAmt,
+                                    note = note
+                                )
+                            },
                             onDeleteBhada = { vm.deleteBhadaEntry(it) },
                             onEditSupplierEntry = { editingSupplierEntry = it },
                             onDeleteSupplierEntry = { vm.deleteSupplierEntry(it) },
@@ -831,11 +859,12 @@ private fun OwnerAppShell(
             }
         )
     }
-    editingBhada?.let { b ->
+    editingBhadaTarget?.let { (b, rowPays) ->
         EditBhadaEntryDialog(
             entry = b,
             trucks = trucks,
-            onDismiss = { editingBhada = null },
+            existingRowPayments = rowPays,
+            onDismiss = { editingBhadaTarget = null },
             onSave = { entryId, truck, party, mat, loadLoc, unloadLoc, extraNote, mode, wt, rt, amt, colType, dateIso ->
                 vm.updateBhadaEntry(
                     entryId = entryId,
@@ -851,6 +880,27 @@ private fun OwnerAppShell(
                     amount = amt,
                     collectionType = colType,
                     dateIso = dateIso
+                )
+            },
+            onSaveWithPayments = { entryId, truck, party, mat, loadLoc, unloadLoc, extraNote, mode, wt, rt, amt, colType, dateIso, existingCash, newCash, existingPhonePe, newPhonePe ->
+                vm.updateBhadaWithRowPayments(
+                    entryId = entryId,
+                    truck = truck,
+                    partyName = party,
+                    materialType = mat,
+                    loadingLocation = loadLoc,
+                    unloadingLocation = unloadLoc,
+                    extraNote = extraNote,
+                    billingMode = mode,
+                    weightTons = wt,
+                    ratePerTon = rt,
+                    amount = amt,
+                    collectionType = colType,
+                    dateIso = dateIso,
+                    existingCashEntry = existingCash,
+                    newCashAmount = newCash,
+                    existingPhonePeEntry = existingPhonePe,
+                    newPhonePeAmount = newPhonePe
                 )
             }
         )
