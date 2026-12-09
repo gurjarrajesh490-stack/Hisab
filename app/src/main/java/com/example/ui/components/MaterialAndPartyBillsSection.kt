@@ -20,6 +20,9 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -29,6 +32,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -170,6 +174,7 @@ fun PartyOldBillsAutoCard(
     allSupplierEntries: List<SupplierEntry> = emptyList(),
     maxPreviewItems: Int = 4,
     onApplyPreviousBill: ((materialType: String, ratePerTon: Double, weightTons: Double) -> Unit)? = null,
+    onSharePartyLedgerPdf: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val cleanParty = partyName.trim()
@@ -426,6 +431,32 @@ fun PartyOldBillsAutoCard(
                             )
                         }
                     }
+                }
+            }
+
+            if (onSharePartyLedgerPdf != null) {
+                Button(
+                    onClick = onSharePartyLedgerPdf,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = semantic.heroStart,
+                        contentColor = Color.White
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(42.dp)
+                        .testTag("share_party_ledger_pdf_button")
+                ) {
+                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "पार्टी को खाता विवरण (PDF) शेयर करें",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

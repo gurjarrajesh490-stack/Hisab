@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -96,6 +97,7 @@ fun OwnerManageScreen(
     onApproveSupplier: (SupplierAccess) -> Unit,
     onRejectSupplier: (SupplierAccess) -> Unit,
     onBlockSupplier: (SupplierAccess) -> Unit,
+    onSharePartyLedgerPdf: (SupplierAccess) -> Unit = {},
     onTapAddPartner: () -> Unit,
     onDeletePartner: (String) -> Unit,
     onTapAddOwnerNikasi: () -> Unit,
@@ -256,7 +258,8 @@ fun OwnerManageScreen(
                             onEdit = { onEditSupplier(supplier) },
                             onApprove = { onApproveSupplier(supplier) },
                             onReject = { onRejectSupplier(supplier) },
-                            onBlock = { onBlockSupplier(supplier) }
+                            onBlock = { onBlockSupplier(supplier) },
+                            onSharePartyLedgerPdf = { onSharePartyLedgerPdf(supplier) }
                         )
                     }
                 }
@@ -719,7 +722,8 @@ private fun SupplierAccessCard(
     onEdit: () -> Unit,
     onApprove: () -> Unit,
     onReject: () -> Unit,
-    onBlock: () -> Unit
+    onBlock: () -> Unit,
+    onSharePartyLedgerPdf: () -> Unit = {}
 ) {
     val semantic = LocalTruckSemanticColors.current
     val (bg, fg) = when (supplier.status) {
@@ -902,8 +906,23 @@ private fun SupplierAccessCard(
                 supplierEmail = supplier.email,
                 allBhadaEntries = allBhadaEntries,
                 allSupplierEntries = entries,
-                maxPreviewItems = 3
+                maxPreviewItems = 3,
+                onSharePartyLedgerPdf = onSharePartyLedgerPdf
             )
+
+            // Always allow 1-tap sharing of this Party's Hindi Khata Vivaran PDF (WhatsApp / Share)
+            OutlinedButton(
+                onClick = onSharePartyLedgerPdf,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .testTag("supplier_share_pdf_${supplier.email}")
+            ) {
+                Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("पार्टी को खाता विवरण PDF शेयर करें", fontWeight = FontWeight.Bold)
+            }
 
             if (supplier.statusNote.isNotBlank()) {
                 Text("Note: ${supplier.statusNote}", style = MaterialTheme.typography.bodySmall, color = semantic.kharcha)

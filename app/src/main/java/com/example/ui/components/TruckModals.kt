@@ -1021,7 +1021,8 @@ fun AddBhadaDialog(
         weightTons: Double,
         ratePerTon: Double,
         materialType: String
-    ) -> Unit
+    ) -> Unit,
+    onSharePartyLedgerPdf: ((partyName: String, supplierId: String) -> Unit)? = null
 ) {
     val semantic = LocalTruckSemanticColors.current
     val approvedStaff = remember(staffList) {
@@ -1272,6 +1273,9 @@ fun AddBhadaDialog(
                             }
                             recalculatePerTonTotal(weightTonsText, ratePerTonText)
                         }
+                    },
+                    onSharePartyLedgerPdf = onSharePartyLedgerPdf?.let { share ->
+                        { share(partyName.trim(), selectedSupplier?.supplierId.orEmpty()) }
                     }
                 )
 

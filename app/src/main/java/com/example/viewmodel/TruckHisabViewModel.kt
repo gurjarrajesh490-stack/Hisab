@@ -39,6 +39,7 @@ import com.example.model.Truck
 import com.example.model.TruckExpense
 import com.example.model.UserRoles
 import com.example.pdf.MonthlyPdfGenerator
+import com.example.pdf.PartyLedgerPdfGenerator
 import com.example.ui.components.AiScanUiState
 import com.example.util.DateUtils
 import com.example.util.FleetCalculator
@@ -1433,6 +1434,38 @@ class TruckHisabViewModel(
             res.fold(
                 onSuccess = { uri -> onReady(uri) },
                 onFailure = { err -> _message.value = err.localizedMessage ?: "PDF banane mein error aaya" }
+            )
+        }
+    }
+
+    fun exportPartyLedgerPdf(
+        context: Context,
+        partyName: String,
+        supplierId: String = "",
+        supplierEmail: String = "",
+        onReady: (Uri) -> Unit
+    ) {
+        val cleanParty = partyName.trim()
+        if (cleanParty.isBlank()) {
+            _message.value = "पार्टी का नाम उपलब्ध नहीं है।"
+            return
+        }
+        val firmName = _workspace.value?.firmName.orEmpty()
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = PartyLedgerPdfGenerator.generateAndGetUri(
+                context = context,
+                firmName = firmName,
+                partyName = cleanParty,
+                supplierId = supplierId,
+                supplierEmail = supplierEmail,
+                allBhadaEntries = _bhadaEntries.value,
+                allSupplierEntries = _supplierEntries.value
+            )
+            _isBusy.value = false
+            res.fold(
+                onSuccess = { uri -> onReady(uri) },
+                onFailure = { err -> _message.value = err.localizedMessage ?: "खाता विवरण PDF बनाने में समस्या आई" }
             )
         }
     }

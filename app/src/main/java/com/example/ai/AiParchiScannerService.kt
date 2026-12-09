@@ -3,7 +3,11 @@ package com.example.ai
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.Log
 import com.example.model.CollectionTypes
 import com.example.util.AppLanguage
@@ -316,10 +320,15 @@ class AiParchiScannerService {
             appendLine("2. OLD PARTY HISAB / REGISTER PAGES:")
             appendLine("   - Distinguish carefully between: (i) Trips/Maal/Bill/Bhada -> bhadaEntries, (ii) Jama/Aaya/Mila/Received/Paid by party -> paymentsReceived, (iii) Truck Kharcha (Diesel, Toll, Bhatta, Tyre, Repair, Kanta, Loading, etc.) -> entries.")
             appendLine("   - If a line has weight in tons & rate (e.g. '24.5 ton @ 320' or '25t x 400'), put weightTons=24.5, ratePerTon=320, amount=7840 (or the written total).")
+            appendLine("   - TABULAR PARTY LEDGER STATEMENTS / PDFs (e.g. 'खाता विवरण — राकेश'):")
+            appendLine("     * Extract party name from title/footer like 'खाता विवरण — <Party>' or '<Party> — खाता विवरण'.")
+            appendLine("     * A SINGLE table row often has BOTH a Trip on the left (e.g. '4-11-2026 | सफेद डस्ट | 44.710 × 700 | 31,297') AND a Payment on the right (e.g. 'PhonePe ₹ 14,000' or 'Cash (नकद) ₹ 37,000'). Extract BOTH: put the trip in bhadaEntries (with collectionType='BANK_CREDIT') AND the payment in paymentsReceived!")
+            appendLine("     * Continuation rows below a date with no repeated date belong to the same date above (e.g. extra 'Cash (नकद) ₹ 16,500' or 'PhonePe ₹ 5,000' rows).")
+            appendLine("     * Map 'सफेद डस्ट' -> 'Safed Dust', 'निला डस्ट'/'नीली डस्ट' -> 'Nili Dust', '20 mm' -> '20mm', '10 mm' -> '10mm', '40 mm'/'गिट्टी' -> '40mm / Gitti', 'बजरी'/'रेता' -> 'Bajri / Reta'.")
             appendLine("   - If only a total Jama / Total Received line exists without individual payment lines (e.g. 'कुल जमा 50000' or 'आया 40000'), include THAT as 1 entry in paymentsReceived so we never miss 'कितना आया'!")
-            appendLine("   - Do NOT double-count both individual lines AND their grand sum line (like 'Total', 'योग', 'बाकी / Balance'). Never add 'बाकी / Remaining Balance' as a trip or payment.")
-            appendLine("3. DATES: Convert any date like 07/12/26 or 7-12-2026 to YYYY-MM-DD. If no date is written on a line, leave dateIso empty (today is $today).")
-            appendLine("4. HINDI / HINGLISH / ENGLISH: Support Devanagari numerals (०-९) and Hindi transport words (भाड़ा, टन, रेट, जमा, आया, मिला, नकद, बाकी, डीजल, टोल, कांटा, खर्चा, भत्ता).")
+            appendLine("   - Do NOT double-count both individual lines AND their subtotal / grand summary box rows ('कुल योग', 'कुल माल राशि', 'कुल जमा (PhonePe: ... + Cash: ...)', 'बकाया राशि', 'शेष बकाया'). Never add 'बाकी / शेष बकाया' as a trip or payment.")
+            appendLine("3. DATES: Convert any date like 07/12/26 or 4-11-2026 to YYYY-MM-DD. If no date is written on a line, carry forward the date of the row above, else leave dateIso empty (today is $today).")
+            appendLine("4. HINDI / HINGLISH / ENGLISH: Support Devanagari numerals (०-९) and Hindi transport words (भाड़ा, टन, रेट, जमा, आया, मिला, नकद, बाकी, डीजल, टोल, कांटा, खर्चा, भत्ता, डस्ट, सफेद डस्ट, निला डस्ट).")
             if (extraNoteOrText.isNotBlank()) {
                 appendLine()
                 appendLine("USER TYPED / EXTRA HISAB TEXT:")
@@ -334,99 +343,108 @@ class AiParchiScannerService {
         typedText: String,
         expenseItems: List<String>
     ): AiPageScanResult {
-        val bitmap = if (imageUri != null) {
-            decodeScaledBitmap(context, imageUri, maxDimension = 1500)
-                ?: throw IllegalArgumentException("Photo read nahi ho payi. Dubara clear photo select karein.")
+        val bitmaps = if (imageUri != null) {
+            loadBitmapsFromUri(context, imageUri, maxDimension = 1650, maxPages = 5).also { list ->
+                if (list.isEmpty()) {
+                    throw IllegalArgumentException("Photo ya PDF read nahi ho payi. Dubara clear photo ya PDF file select karein.")
+                }
+            }
         } else {
-            null
+            emptyList()
         }
 
-        if (bitmap == null && typedText.isBlank()) {
-            throw IllegalArgumentException("Pehle purane hisab ke panne ki photo lein ya text likhein.")
+        if (bitmaps.isEmpty() && typedText.isBlank()) {
+            throw IllegalArgumentException("Pehle purane hisab ki photo ya PDF chunein ya text likhein.")
         }
 
-        // Verify App Check token health up front. On AI Studio Preview & Google Play builds,
-        // Firebase AI Logic (Gemini) runs as the primary multimodal reader.
-        // On sideloaded APKs where Google App Check rejects attestation (HTTP 403), seamlessly
-        // switch to real on-device Google ML Kit Devanagari+Latin OCR so bill scanning still works!
-        val preflight = com.example.util.ensureAppCheckReadyForAi(context, forceRefresh = false)
-        if (!preflight.ok) {
-            Log.w(
-                TAG,
-                "App Check unavailable (${preflight.buildType}/${preflight.providerMode}); running on-device ML Kit OCR."
-            )
-            return OnDeviceLedgerOcrParser.scanAndParse(
-                bitmap = bitmap,
-                typedText = typedText,
-                expenseItems = expenseItems
-            )
-        }
-
-        val promptText = buildPromptText(expenseItems, typedText)
-        val inputContent = content {
-            if (bitmap != null) {
-                image(bitmap)
+        try {
+            // Verify App Check token health up front. On AI Studio Preview & Google Play builds,
+            // Firebase AI Logic (Gemini) runs as the primary multimodal reader.
+            // On sideloaded APKs where Google App Check rejects attestation (HTTP 403), seamlessly
+            // switch to real on-device Google ML Kit Devanagari+Latin OCR so photo & PDF scanning still works!
+            val preflight = com.example.util.ensureAppCheckReadyForAi(context, forceRefresh = false)
+            if (!preflight.ok) {
+                Log.w(
+                    TAG,
+                    "App Check unavailable (${preflight.buildType}/${preflight.providerMode}); running on-device ML Kit OCR on ${bitmaps.size} page(s)."
+                )
+                return OnDeviceLedgerOcrParser.scanAndParsePages(
+                    bitmaps = bitmaps,
+                    typedText = typedText,
+                    expenseItems = expenseItems
+                )
             }
-            text(promptText)
-        }
 
-        val jsonString = try {
-            runWithFallback { model ->
-                val buffer = StringBuilder()
-                model.generateContentStream(inputContent).collect { chunk ->
-                    val delta = chunk.text
-                    if (!delta.isNullOrEmpty()) {
-                        buffer.append(delta)
-                    }
+            val promptText = buildPromptText(expenseItems, typedText)
+            val inputContent = content {
+                bitmaps.forEach { bmp ->
+                    image(bmp)
                 }
-                buffer.toString()
+                text(promptText)
             }
-        } catch (e: Exception) {
-            val lower = e.message.orEmpty().lowercase()
-            if ("app check" in lower || "attestation" in lower || "403" in lower) {
-                Log.w(TAG, "Gemini rejected App Check token; forcing fresh token retry once.", e)
-                val refreshed = com.example.util.ensureAppCheckReadyForAi(context, forceRefresh = true)
-                if (!refreshed.ok) {
-                    Log.w(TAG, "Refreshed App Check still rejected; running on-device ML Kit OCR.")
-                    return OnDeviceLedgerOcrParser.scanAndParse(
-                        bitmap = bitmap,
-                        typedText = typedText,
-                        expenseItems = expenseItems
-                    )
-                }
-                try {
-                    runWithFallback { model ->
-                        val buffer = StringBuilder()
-                        model.generateContentStream(inputContent).collect { chunk ->
-                            val delta = chunk.text
-                            if (!delta.isNullOrEmpty()) {
-                                buffer.append(delta)
-                            }
+
+            val jsonString = try {
+                runWithFallback { model ->
+                    val buffer = StringBuilder()
+                    model.generateContentStream(inputContent).collect { chunk ->
+                        val delta = chunk.text
+                        if (!delta.isNullOrEmpty()) {
+                            buffer.append(delta)
                         }
-                        buffer.toString()
                     }
-                } catch (retryEx: Exception) {
-                    Log.w(TAG, "Gemini retry failed after App Check refresh; running on-device ML Kit OCR.", retryEx)
-                    return OnDeviceLedgerOcrParser.scanAndParse(
-                        bitmap = bitmap,
-                        typedText = typedText,
-                        expenseItems = expenseItems
-                    )
+                    buffer.toString()
                 }
-            } else {
-                throw e
+            } catch (e: Exception) {
+                val lower = e.message.orEmpty().lowercase()
+                if ("app check" in lower || "attestation" in lower || "403" in lower) {
+                    Log.w(TAG, "Gemini rejected App Check token; forcing fresh token retry once.", e)
+                    val refreshed = com.example.util.ensureAppCheckReadyForAi(context, forceRefresh = true)
+                    if (!refreshed.ok) {
+                        Log.w(TAG, "Refreshed App Check still rejected; running on-device ML Kit OCR.")
+                        return OnDeviceLedgerOcrParser.scanAndParsePages(
+                            bitmaps = bitmaps,
+                            typedText = typedText,
+                            expenseItems = expenseItems
+                        )
+                    }
+                    try {
+                        runWithFallback { model ->
+                            val buffer = StringBuilder()
+                            model.generateContentStream(inputContent).collect { chunk ->
+                                val delta = chunk.text
+                                if (!delta.isNullOrEmpty()) {
+                                    buffer.append(delta)
+                                }
+                            }
+                            buffer.toString()
+                        }
+                    } catch (retryEx: Exception) {
+                        Log.w(TAG, "Gemini retry failed after App Check refresh; running on-device ML Kit OCR.", retryEx)
+                        return OnDeviceLedgerOcrParser.scanAndParsePages(
+                            bitmaps = bitmaps,
+                            typedText = typedText,
+                            expenseItems = expenseItems
+                        )
+                    }
+                } else {
+                    throw e
+                }
+            }
+
+            if (jsonString.isBlank()) {
+                return OnDeviceLedgerOcrParser.scanAndParsePages(
+                    bitmaps = bitmaps,
+                    typedText = typedText,
+                    expenseItems = expenseItems
+                )
+            }
+
+            return parseStructuredResponse(jsonString, expenseItems)
+        } finally {
+            bitmaps.forEach { bmp ->
+                if (!bmp.isRecycled) runCatching { bmp.recycle() }
             }
         }
-
-        if (jsonString.isBlank()) {
-            return OnDeviceLedgerOcrParser.scanAndParse(
-                bitmap = bitmap,
-                typedText = typedText,
-                expenseItems = expenseItems
-            )
-        }
-
-        return parseStructuredResponse(jsonString, expenseItems)
     }
 
     private fun parseStructuredResponse(
@@ -589,6 +607,62 @@ class AiParchiScannerService {
     private fun parseDateOrToday(raw: String, today: String): String {
         val clean = raw.trim()
         return if (Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(clean)) clean else today
+    }
+
+    private suspend fun loadBitmapsFromUri(
+        context: Context,
+        uri: Uri,
+        maxDimension: Int,
+        maxPages: Int
+    ): List<Bitmap> = withContext(Dispatchers.IO) {
+        if (isPdfUri(context, uri)) {
+            renderPdfPages(context, uri, maxDimension = maxDimension, maxPages = maxPages)
+        } else {
+            listOfNotNull(decodeScaledBitmap(context, uri, maxDimension))
+        }
+    }
+
+    private fun isPdfUri(context: Context, uri: Uri): Boolean {
+        val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty()
+        if (mime.equals("application/pdf", ignoreCase = true)) return true
+        val uriStr = uri.toString().lowercase()
+        if (uriStr.endsWith(".pdf")) return true
+        val displayName = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull().orEmpty()
+        return displayName.lowercase().endsWith(".pdf")
+    }
+
+    private fun renderPdfPages(
+        context: Context,
+        uri: Uri,
+        maxDimension: Int,
+        maxPages: Int
+    ): List<Bitmap> {
+        val result = mutableListOf<Bitmap>()
+        try {
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                PdfRenderer(pfd).use { renderer ->
+                    val count = renderer.pageCount.coerceAtMost(maxPages)
+                    for (i in 0 until count) {
+                        renderer.openPage(i).use { page ->
+                            val scale = maxDimension.toFloat() / max(page.width, page.height).coerceAtLeast(1).toFloat()
+                            val targetW = (page.width * scale).toInt().coerceAtLeast(1)
+                            val targetH = (page.height * scale).toInt().coerceAtLeast(1)
+                            val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                            Canvas(bmp).drawColor(Color.WHITE)
+                            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                            result += bmp
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to render PDF pages for AI/OCR scan", e)
+        }
+        return result
     }
 
     private suspend fun decodeScaledBitmap(

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,7 +41,9 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -222,7 +226,8 @@ fun AiParchiScannerDialog(
         bhadaList: List<ScannedBhadaDraft>,
         paymentsList: List<ScannedPaymentDraft>,
         parchiPhotoBase64: String
-    ) -> Unit
+    ) -> Unit,
+    onSharePartyLedgerPdf: ((partyName: String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -235,6 +240,7 @@ fun AiParchiScannerDialog(
         mutableStateOf(trucks.firstOrNull { it.id == preselectedTruckId } ?: trucks.firstOrNull())
     }
     var selectedImageUri by remember { mutableStateOf<Uri?>(null) }
+    var selectedPdfFileName by remember { mutableStateOf<String?>(null) }
     var compressedBase64 by remember { mutableStateOf("") }
     var typedCodeText by remember { mutableStateOf("") }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
@@ -304,9 +310,30 @@ fun AiParchiScannerDialog(
 
     fun handlePickedUri(uri: Uri) {
         selectedImageUri = uri
+        selectedPdfFileName = null
         localError = null
         scope.launch {
             compressedBase64 = ParchiPhotoHelper.compressUriToBase64(context, uri).getOrDefault("")
+        }
+    }
+
+    fun handlePickedPdfUri(uri: Uri) {
+        selectedImageUri = uri
+        compressedBase64 = ""
+        localError = null
+        val displayName = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: "खाता_विवरण.pdf"
+        selectedPdfFileName = displayName
+    }
+
+    val pdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            handlePickedPdfUri(uri)
         }
     }
 
@@ -388,7 +415,7 @@ fun AiParchiScannerDialog(
                                     color = Color.White
                                 )
                                 Text(
-                                    text = "फोटो डालते ही ऑटो पार्टी Add + सारा हिसाब + कितना आया सब लिखेगा",
+                                    text = "फोटो या PDF डालते ही ऑटो पार्टी Add + सारा हिसाब + कितना आया सब लिखेगा",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color.White.copy(alpha = 0.9f)
                                 )
@@ -471,10 +498,10 @@ fun AiParchiScannerDialog(
                         }
                     }
 
-                    // Camera & Gallery Capture Buttons
+                    // Camera, Gallery & PDF Statement Picker Buttons
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
                             onClick = {
@@ -490,6 +517,7 @@ fun AiParchiScannerDialog(
                                 }
                             },
                             shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = Color(0xFF4F46E5),
                                 contentColor = Color.White
@@ -499,9 +527,9 @@ fun AiParchiScannerDialog(
                                 .heightIn(min = 48.dp)
                                 .testTag("ai_scan_camera_button")
                         ) {
-                            Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("कैमरा फोटो", fontWeight = FontWeight.Bold, maxLines = 1)
+                            Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("कैमरा", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium, maxLines = 1)
                         }
 
                         OutlinedButton(
@@ -512,14 +540,90 @@ fun AiParchiScannerDialog(
                                 )
                             },
                             shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
                                 .testTag("ai_scan_gallery_button")
                         ) {
-                            Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("गैलरी पन्ना", fontWeight = FontWeight.Bold, maxLines = 1)
+                            Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("गैलरी", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                localError = null
+                                pdfLauncher.launch(arrayOf("application/pdf"))
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            border = BorderStroke(1.2.dp, semantic.profit),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.profit),
+                            modifier = Modifier
+                                .weight(1.1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("ai_scan_pdf_button")
+                        ) {
+                            Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("PDF खाता", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        }
+                    }
+
+                    // Selected PDF File Preview Pill
+                    if (selectedPdfFileName != null) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = semantic.profitContainer.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, semantic.profit),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("ai_selected_pdf_preview")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PictureAsPdf,
+                                    contentDescription = null,
+                                    tint = semantic.profit,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = selectedPdfFileName.orEmpty(),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = semantic.onProfitContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "PDF चुनी गई — नीचे 'AI से पूरा हिसाब पढ़ें' दबाएं",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = semantic.onProfitContainer.copy(alpha = 0.85f)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        selectedImageUri = null
+                                        selectedPdfFileName = null
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription = "Remove PDF",
+                                        tint = semantic.onProfitContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -544,6 +648,7 @@ fun AiParchiScannerDialog(
                                     .padding(8.dp)
                                     .clickable {
                                         selectedImageUri = null
+                                        selectedPdfFileName = null
                                         compressedBase64 = ""
                                     }
                             ) {
@@ -632,6 +737,9 @@ fun AiParchiScannerDialog(
                                         directAmountText = if (total % 1.0 == 0.0) total.toLong().toString() else String.format("%.2f", total)
                                     }
                                 }
+                            },
+                            onSharePartyLedgerPdf = onSharePartyLedgerPdf?.let { share ->
+                                { share(detectedPartyName.trim()) }
                             }
                         )
 
@@ -1068,6 +1176,22 @@ fun AiParchiScannerDialog(
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = semantic.profit
                                                 )
+                                                if (onSharePartyLedgerPdf != null && detectedPartyName.isNotBlank()) {
+                                                    OutlinedButton(
+                                                        onClick = { onSharePartyLedgerPdf(detectedPartyName.trim()) },
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                        modifier = Modifier.fillMaxWidth().height(38.dp)
+                                                    ) {
+                                                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                        Spacer(Modifier.width(6.dp))
+                                                        Text(
+                                                            text = "${detectedPartyName.trim()} को खाता PDF शेयर करें",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                    }
+                                                }
                                             } else if (detectedPartyName.isNotBlank()) {
                                                 Row(
                                                     modifier = Modifier.fillMaxWidth(),

@@ -469,6 +469,24 @@ private fun OwnerAppShell(
     var showCustomDate by remember { mutableStateOf(false) }
     var viewingPhoto by remember { mutableStateOf<Pair<String, String>?>(null) }
 
+    val sharePartyLedgerPdf: (String, String, String) -> Unit = { partyName, supplierId, supplierEmail ->
+        vm.exportPartyLedgerPdf(
+            context = context,
+            partyName = partyName,
+            supplierId = supplierId,
+            supplierEmail = supplierEmail
+        ) { uri ->
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "खाता विवरण — $partyName")
+                putExtra(Intent.EXTRA_TEXT, "खाता विवरण — $partyName (PDF)")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(shareIntent, "पार्टी को खाता विवरण PDF शेयर करें"))
+        }
+    }
+
     val navItems = listOf(
         Triple(OwnerTab.TRUCKS, strings.tabTrucks, Icons.Filled.LocalShipping),
         Triple(OwnerTab.APPROVALS, strings.tabApprovals, Icons.Filled.FactCheck),
@@ -652,6 +670,9 @@ private fun OwnerAppShell(
                             onApproveSupplier = { vm.updateSupplierAccessStatus(it, AccessStatus.APPROVED, "") },
                             onRejectSupplier = { supplierStatusRejectTarget = it to AccessStatus.REJECTED },
                             onBlockSupplier = { supplierStatusRejectTarget = it to AccessStatus.BLOCKED },
+                            onSharePartyLedgerPdf = { sup ->
+                                sharePartyLedgerPdf(sup.supplierName, sup.id, sup.email)
+                            },
                             onTapAddPartner = { showAddPartner = true },
                             onDeletePartner = { vm.deletePartner(it) },
                             onTapAddOwnerNikasi = { showAddNikasi = true },
@@ -744,6 +765,12 @@ private fun OwnerAppShell(
                     paymentsList = paymentsList,
                     parchiPhotoBase64 = photo
                 )
+            },
+            onSharePartyLedgerPdf = { partyName ->
+                val matchedSup = supplierList.firstOrNull {
+                    it.supplierName.trim().equals(partyName.trim(), ignoreCase = true)
+                }
+                sharePartyLedgerPdf(partyName, matchedSup?.id.orEmpty(), matchedSup?.email.orEmpty())
             }
         )
     }
@@ -777,6 +804,13 @@ private fun OwnerAppShell(
                     ratePerTon = ratePerTon,
                     materialType = materialType
                 )
+            },
+            onSharePartyLedgerPdf = { partyName, supplierId ->
+                val matchedSup = supplierList.firstOrNull {
+                    (supplierId.isNotBlank() && it.id == supplierId) ||
+                        it.supplierName.trim().equals(partyName.trim(), ignoreCase = true)
+                }
+                sharePartyLedgerPdf(partyName, matchedSup?.id ?: supplierId, matchedSup?.email.orEmpty())
             }
         )
     }
