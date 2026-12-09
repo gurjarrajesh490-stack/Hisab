@@ -81,6 +81,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.model.AccessStatus
 import com.example.model.BhadaBillingModes
+import com.example.model.BhadaEntry
 import com.example.model.CashHandover
 import com.example.model.CollectionTypes
 import com.example.model.HandoverModes
@@ -88,6 +89,7 @@ import com.example.model.OwnerWithdrawal
 import com.example.model.SalaryTypes
 import com.example.model.StaffAccess
 import com.example.model.StaffDesignations
+import com.example.model.SupplierEntry
 import com.example.model.SupplierRoutePreset
 import com.example.model.Truck
 import com.example.model.TruckExpense
@@ -997,6 +999,8 @@ fun AddBhadaDialog(
     supplierRoutes: List<SupplierRoutePreset> = emptyList(),
     savedParties: List<String> = emptyList(),
     staffList: List<StaffAccess> = emptyList(),
+    allBhadaEntries: List<BhadaEntry> = emptyList(),
+    allSupplierEntries: List<SupplierEntry> = emptyList(),
     currentStaffAccess: StaffAccess? = null,
     isOwner: Boolean,
     onDismiss: () -> Unit,
@@ -1015,7 +1019,8 @@ fun AddBhadaDialog(
         autoAddDriverKharchaExpense: Boolean,
         billingMode: String,
         weightTons: Double,
-        ratePerTon: Double
+        ratePerTon: Double,
+        materialType: String
     ) -> Unit
 ) {
     val semantic = LocalTruckSemanticColors.current
@@ -1039,6 +1044,7 @@ fun AddBhadaDialog(
         mutableStateOf(defaultDriver)
     }
     var partyName by remember { mutableStateOf("") }
+    var materialType by remember { mutableStateOf("") }
     var routeNote by remember { mutableStateOf("") }
     var billingMode by remember { mutableStateOf(BhadaBillingModes.FIXED) }
     var weightTonsText by remember { mutableStateOf("") }
@@ -1248,6 +1254,32 @@ fun AddBhadaDialog(
                     placeholder = { Text("e.g. Neemrana Plant / AR TENDER") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("bhada_party_input")
+                )
+
+                // Auto-show Party's Old Bills (Purane Bills — Auto) as soon as Party is selected or typed
+                PartyOldBillsAutoCard(
+                    partyName = partyName,
+                    supplierId = selectedSupplier?.supplierId.orEmpty(),
+                    allBhadaEntries = allBhadaEntries,
+                    allSupplierEntries = allSupplierEntries,
+                    onApplyPreviousBill = { prevMat, prevRate, prevTons ->
+                        if (prevMat.isNotBlank()) materialType = prevMat
+                        if (prevRate > 0.0) {
+                            billingMode = BhadaBillingModes.PER_TON
+                            ratePerTonText = formatCleanNumber(prevRate)
+                            if (weightTonsText.isBlank() && prevTons > 0.0) {
+                                weightTonsText = formatCleanNumber(prevTons)
+                            }
+                            recalculatePerTonTotal(weightTonsText, ratePerTonText)
+                        }
+                    }
+                )
+
+                // Material / Saman Selector ("पार्टी के पास क्या सामान जा रहा है?")
+                MaterialSelectorSection(
+                    selectedMaterial = materialType,
+                    onMaterialSelected = { materialType = it },
+                    title = "पार्टी के पास क्या सामान जा रहा है? (Material / Saman)"
                 )
 
                 // Billing Mode Toggle: Fixed Bhada vs Per-Ton (माल टन में)
@@ -1478,7 +1510,8 @@ fun AddBhadaDialog(
                                 autoAddKharchaExpense && driverKharcha > 0.0,
                                 billingMode,
                                 weightTons,
-                                ratePerTon
+                                ratePerTon,
+                                materialType.trim()
                             )
                             onDismiss()
                         }

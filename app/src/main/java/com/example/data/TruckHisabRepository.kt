@@ -1171,13 +1171,15 @@ class TruckHisabRepository(
         driverKharchaAmount: Double = 0.0,
         billingMode: String = BhadaBillingModes.FIXED,
         weightTons: Double = 0.0,
-        ratePerTon: Double = 0.0
+        ratePerTon: Double = 0.0,
+        materialType: String = ""
     ): Result<Unit> {
         val path = "fleets/${workspace.ownerId}/bhada_entries"
         return try {
             val uid = requireUserId()
             val email = requireVerifiedEmail()
             val cleanParty = partyName.trim().take(100)
+            val cleanMaterial = materialType.trim().take(60)
             require(cleanParty.isNotBlank()) { "Party / Trip Name zaroori hai" }
             require(amount > 0.0 && amount <= 100000000.0) { "Bhada amount ₹0 se zyada hona chahiye" }
             val effectiveType = if (isOwner && collectionType == CollectionTypes.BANK_CREDIT) {
@@ -1207,6 +1209,7 @@ class TruckHisabRepository(
                     "truckId" to truck.id,
                     "truckNumber" to truck.truckNumber.take(30),
                     "partyName" to cleanParty,
+                    "materialType" to cleanMaterial,
                     "routeNote" to routeNote.trim().take(300),
                     "supplierId" to supplierId.trim().take(128),
                     "supplierName" to supplierName.trim().take(100),

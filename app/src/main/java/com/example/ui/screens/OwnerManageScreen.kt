@@ -67,7 +67,9 @@ import com.example.model.SupplierAccess
 import com.example.model.SupplierEntry
 import com.example.model.SupplierEntryStatus
 import com.example.model.SupplierEntryTypes
+import com.example.model.BhadaEntry
 import com.example.ui.components.LanguageSwitcherPill
+import com.example.ui.components.PartyOldBillsAutoCard
 import com.example.ui.components.PlayComplianceAccountCard
 import com.example.ui.theme.LocalTruckSemanticColors
 import com.example.util.DateUtils
@@ -81,6 +83,7 @@ fun OwnerManageScreen(
     staffList: List<StaffAccess>,
     supplierList: List<SupplierAccess>,
     supplierEntries: List<SupplierEntry>,
+    bhadaEntries: List<BhadaEntry> = emptyList(),
     withdrawals: List<OwnerWithdrawal>,
     onTapAddStaff: () -> Unit,
     onEditStaffSalary: (StaffAccess) -> Unit,
@@ -249,6 +252,7 @@ fun OwnerManageScreen(
                         SupplierAccessCard(
                             supplier = supplier,
                             entries = entriesForSupplier,
+                            allBhadaEntries = bhadaEntries,
                             onEdit = { onEditSupplier(supplier) },
                             onApprove = { onApproveSupplier(supplier) },
                             onReject = { onRejectSupplier(supplier) },
@@ -711,6 +715,7 @@ private fun PartnerBreakdownCard(
 private fun SupplierAccessCard(
     supplier: SupplierAccess,
     entries: List<SupplierEntry>,
+    allBhadaEntries: List<BhadaEntry>,
     onEdit: () -> Unit,
     onApprove: () -> Unit,
     onReject: () -> Unit,
@@ -889,6 +894,16 @@ private fun SupplierAccessCard(
                     }
                 }
             }
+
+            // Auto-visible Purane Bills (Trips + Material + Tons x Rate + Balance) for this Party
+            PartyOldBillsAutoCard(
+                partyName = supplier.supplierName,
+                supplierId = supplier.id,
+                supplierEmail = supplier.email,
+                allBhadaEntries = allBhadaEntries,
+                allSupplierEntries = entries,
+                maxPreviewItems = 3
+            )
 
             if (supplier.statusNote.isNotBlank()) {
                 Text("Note: ${supplier.statusNote}", style = MaterialTheme.typography.bodySmall, color = semantic.kharcha)

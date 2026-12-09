@@ -199,6 +199,7 @@
         "truckId": { "type": "string" },
         "truckNumber": { "type": "string" },
         "partyName": { "type": "string" },
+        "materialType": { "type": "string" },
         "routeNote": { "type": "string" },
         "supplierId": { "type": "string" },
         "supplierName": { "type": "string" },

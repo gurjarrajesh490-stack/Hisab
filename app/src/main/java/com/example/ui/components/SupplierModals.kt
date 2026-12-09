@@ -452,11 +452,21 @@ fun SupplierHisabEntryDialog(
                     }
                 }
 
+                if (entryType == SupplierEntryTypes.BILL) {
+                    MaterialSelectorSection(
+                        selectedMaterial = itemTitle,
+                        onMaterialSelected = { mat ->
+                            if (mat.isNotBlank()) itemTitle = mat
+                        },
+                        title = "सामान चुनें या नीचे लिखें (Dust / 20mm / Any)"
+                    )
+                }
+
                 OutlinedTextField(
                     value = itemTitle,
                     onValueChange = { itemTitle = it },
-                    label = { Text("Item / Hisab Detail *") },
-                    placeholder = { Text("e.g. 200L Diesel / 2 New Tyres / Clutch Plate") },
+                    label = { Text("Item / Saman / Hisab Detail *") },
+                    placeholder = { Text("e.g. Nili Dust / Safed Dust / 20mm / 200L Diesel") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("supplier_entry_title_input")
                 )

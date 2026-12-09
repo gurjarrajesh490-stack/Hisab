@@ -407,19 +407,32 @@ private fun buildUserActionableDetail(error: Throwable, probeSummary: String): S
     val recaptchaCode = (error as? RecaptchaException)?.errorCode?.name
     val isRecaptchaNetwork = recaptchaCode == "NETWORK_ERROR" ||
         core.contains("Network Error", ignoreCase = true)
+    val isAttestationRejected = core.contains("App attestation failed", ignoreCase = true) ||
+        core.contains("HTTP 403", ignoreCase = true) ||
+        core.contains("PERMISSION_DENIED", ignoreCase = true)
 
     return buildString {
-        if (isRecaptchaNetwork) {
-            append("Google reCAPTCHA verify connect nahi ho paya (")
-            append(recaptchaCode ?: "NETWORK_ERROR")
-            append("). 10 sec Airplane Mode ON/OFF karein ya Wi-Fi / Private DNS (dns.google) try karein.")
-        } else {
-            append(core)
-        }
-        if (probeSummary.isNotBlank()) {
-            append(" [")
-            append(probeSummary)
-            append("]")
+        when {
+            isAttestationRejected -> {
+                append(
+                    "Google App Check सुरक्षा जाँच ने सीधे (sideloaded) APK पर AI ऑटो-रीडर को रोका है (HTTP 403)। " +
+                        "यह Google Play Store या AI Studio Preview पर चलता है। " +
+                        "अभी इसी स्क्रीन में 'सीधे पुराना बिल लिखें' टैब से फोटो के साथ पूरा पुराना हिसाब और सामान सेव करें!"
+                )
+            }
+            isRecaptchaNetwork -> {
+                append("Google reCAPTCHA verify connect nahi ho paya (")
+                append(recaptchaCode ?: "NETWORK_ERROR")
+                append("). 10 sec Airplane Mode ON/OFF karein ya Wi-Fi try karein.")
+            }
+            else -> {
+                append(core)
+                if (probeSummary.isNotBlank()) {
+                    append(" [")
+                    append(probeSummary)
+                    append("]")
+                }
+            }
         }
     }
 }

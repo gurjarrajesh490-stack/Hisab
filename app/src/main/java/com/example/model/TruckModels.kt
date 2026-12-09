@@ -88,6 +88,33 @@ object BhadaBillingModes {
     const val PER_TON = "PER_TON"
 }
 
+object MaterialTypes {
+    const val DUST = "Dust"
+    const val NILI_DUST = "Nili Dust"
+    const val SAFED_DUST = "Safed Dust"
+    const val MM_20 = "20mm"
+    const val MM_10 = "10mm"
+    const val MM_40 = "40mm / Gitti"
+    const val BAJRI = "Bajri / Reta"
+    const val OTHER_MARKER = "__ANY__"
+
+    val PRESETS: List<Pair<String, String>> = listOf(
+        DUST to "डस्ट (Dust)",
+        NILI_DUST to "नीली डस्ट",
+        SAFED_DUST to "सफेद डस्ट",
+        MM_20 to "20mm",
+        MM_10 to "10mm",
+        MM_40 to "40mm / गिट्टी",
+        BAJRI to "बजरी / रेता"
+    )
+
+    fun displayLabel(raw: String): String {
+        val clean = raw.trim()
+        if (clean.isBlank()) return ""
+        return PRESETS.firstOrNull { it.first.equals(clean, ignoreCase = true) }?.second ?: clean
+    }
+}
+
 object HandoverModes {
     const val CASH = "Cash"
     const val UPI = "UPI"
@@ -285,6 +312,7 @@ data class BhadaEntry(
     val truckId: String = "",
     val truckNumber: String = "",
     val partyName: String = "",
+    val materialType: String = "",
     val routeNote: String = "",
     val supplierId: String = "",
     val supplierName: String = "",

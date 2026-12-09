@@ -783,7 +783,7 @@ class TruckHisabViewModel(
                         truck = truck,
                         partyName = targetParty,
                         routeNote = b.routeNote.ifBlank { routeLocation }.let { noteTxt ->
-                            if (noteTxt.isNotBlank()) "[AI पुराना हिसाब] $noteTxt" else "[AI पुराना हिसाब]"
+                            if (noteTxt.isNotBlank()) "[पुराना हिसाब] $noteTxt" else "[पुराना हिसाब]"
                         },
                         amount = b.amount,
                         collectionType = collectionType,
@@ -795,7 +795,8 @@ class TruckHisabViewModel(
                         supplierName = cleanPartyName,
                         billingMode = billingMode,
                         weightTons = if (isPerTon) b.weightTons else 0.0,
-                        ratePerTon = if (isPerTon) b.ratePerTon else 0.0
+                        ratePerTon = if (isPerTon) b.ratePerTon else 0.0,
+                        materialType = b.materialType
                     )
                     res.fold(
                         onSuccess = { savedBhada++ },
@@ -981,7 +982,8 @@ class TruckHisabViewModel(
         autoAddDriverKharchaExpense: Boolean = false,
         billingMode: String = BhadaBillingModes.FIXED,
         weightTons: Double = 0.0,
-        ratePerTon: Double = 0.0
+        ratePerTon: Double = 0.0,
+        materialType: String = ""
     ) {
         val ws = _workspace.value ?: return
         val isOwner = _session.value is SessionResolution.OwnerReady
@@ -1014,7 +1016,8 @@ class TruckHisabViewModel(
                 driverKharchaAmount = driverKharchaAmount,
                 billingMode = billingMode,
                 weightTons = weightTons,
-                ratePerTon = ratePerTon
+                ratePerTon = ratePerTon,
+                materialType = materialType
             )
             if (bhadaRes.isSuccess && autoAddDriverKharchaExpense && driverKharchaAmount > 0.0) {
                 val expName = if (driverSalaryType == SalaryTypes.PER_TRIP) "Driver Salary" else "Driver Bhatta"

@@ -423,10 +423,12 @@ private fun OwnerAppShell(
     val trucks by vm.trucks.collectAsStateWithLifecycle()
     val activeTruck by vm.activeTruck.collectAsStateWithLifecycle()
     val expenses by vm.scopedExpenses.collectAsStateWithLifecycle()
+    val allBhadaEntries by vm.bhadaEntries.collectAsStateWithLifecycle()
     val handovers by vm.scopedCashHandovers.collectAsStateWithLifecycle()
     val staffList by vm.staffList.collectAsStateWithLifecycle()
     val supplierList by vm.supplierList.collectAsStateWithLifecycle()
     val supplierEntries by vm.scopedSupplierEntries.collectAsStateWithLifecycle()
+    val allSupplierEntries by vm.supplierEntries.collectAsStateWithLifecycle()
     val partners by vm.partners.collectAsStateWithLifecycle()
     val withdrawals by vm.ownerWithdrawals.collectAsStateWithLifecycle()
     val summary by vm.fleetSummary.collectAsStateWithLifecycle()
@@ -625,6 +627,7 @@ private fun OwnerAppShell(
                             staffList = staffList,
                             supplierList = supplierList,
                             supplierEntries = supplierEntries,
+                            bhadaEntries = allBhadaEntries,
                             withdrawals = withdrawals,
                             activeSection = activeManageSection,
                             onSelectSection = { activeManageSection = it },
@@ -722,6 +725,8 @@ private fun OwnerAppShell(
             preselectedTruckId = activeTruck?.id,
             expenseItems = expenseItems,
             existingSuppliers = supplierList,
+            allBhadaEntries = allBhadaEntries,
+            allSupplierEntries = allSupplierEntries,
             isOwner = true,
             scanState = aiScanState,
             onStartScan = { uri, text -> vm.scanHandwrittenPage(context, uri, text) },
@@ -749,9 +754,11 @@ private fun OwnerAppShell(
             supplierRoutes = supplierRoutes,
             savedParties = savedParties,
             staffList = staffList,
+            allBhadaEntries = allBhadaEntries,
+            allSupplierEntries = allSupplierEntries,
             isOwner = true,
             onDismiss = { showAddBhada = false },
-            onSubmit = { truck, party, route, amt, type, dateIso, supId, supName, driverEmail, driverKharcha, driverSalType, autoAddExpense, billingMode, weightTons, ratePerTon ->
+            onSubmit = { truck, party, route, amt, type, dateIso, supId, supName, driverEmail, driverKharcha, driverSalType, autoAddExpense, billingMode, weightTons, ratePerTon, materialType ->
                 vm.addBhadaEntry(
                     truck = truck,
                     partyName = party,
@@ -767,7 +774,8 @@ private fun OwnerAppShell(
                     autoAddDriverKharchaExpense = autoAddExpense,
                     billingMode = billingMode,
                     weightTons = weightTons,
-                    ratePerTon = ratePerTon
+                    ratePerTon = ratePerTon,
+                    materialType = materialType
                 )
             }
         )
@@ -1146,6 +1154,7 @@ private fun StaffAppShell(
             preselectedTruckId = activeTruck?.id,
             expenseItems = expenseItems,
             existingSuppliers = emptyList(),
+            allBhadaEntries = bhadaEntries,
             isOwner = false,
             scanState = aiScanState,
             onStartScan = { uri, text -> vm.scanHandwrittenPage(context, uri, text) },
@@ -1200,10 +1209,11 @@ private fun StaffAppShell(
             preselectedTruckId = activeTruck?.id,
             supplierRoutes = supplierRoutes,
             savedParties = savedParties,
+            allBhadaEntries = bhadaEntries,
             currentStaffAccess = effectiveStaffAccess,
             isOwner = false,
             onDismiss = { showAddBhada = false },
-            onSubmit = { truck, party, route, amt, type, dateIso, supId, supName, driverEmail, driverKharcha, driverSalType, autoAddExpense, billingMode, weightTons, ratePerTon ->
+            onSubmit = { truck, party, route, amt, type, dateIso, supId, supName, driverEmail, driverKharcha, driverSalType, autoAddExpense, billingMode, weightTons, ratePerTon, materialType ->
                 vm.addBhadaEntry(
                     truck = truck,
                     partyName = party,
@@ -1219,7 +1229,8 @@ private fun StaffAppShell(
                     autoAddDriverKharchaExpense = autoAddExpense,
                     billingMode = billingMode,
                     weightTons = weightTons,
-                    ratePerTon = ratePerTon
+                    ratePerTon = ratePerTon,
+                    materialType = materialType
                 )
             }
         )

@@ -365,7 +365,7 @@ service cloud.firestore {
                          request.resource.data.ownerId == ownerId &&
                          request.resource.data.collectedByUid == request.auth.uid &&
                          request.resource.data.keys().hasOnly([
-                           'ownerId', 'truckId', 'truckNumber', 'partyName', 'routeNote',
+                           'ownerId', 'truckId', 'truckNumber', 'partyName', 'materialType', 'routeNote',
                            'supplierId', 'supplierName', 'driverEmail', 'driverKharchaAmount',
                            'billingMode', 'weightTons', 'ratePerTon',
                            'amount', 'collectionType', 'dateIso', 'dateMillis',
@@ -374,6 +374,7 @@ service cloud.firestore {
                          ]) &&
                          isStr(request.resource.data.truckId, 1, 128) &&
                          isStr(request.resource.data.partyName, 1, 100) &&
+                         (!('materialType' in request.resource.data) || isStr(request.resource.data.materialType, 0, 60)) &&
                          (!('supplierId' in request.resource.data) || isStr(request.resource.data.supplierId, 0, 128)) &&
                          (!('supplierName' in request.resource.data) || isStr(request.resource.data.supplierName, 0, 100)) &&
                          (!('driverEmail' in request.resource.data) || isStr(request.resource.data.driverEmail, 0, 120)) &&
@@ -401,6 +402,7 @@ service cloud.firestore {
                          request.resource.data.ownerId == resource.data.ownerId &&
                          request.resource.data.createdAt == resource.data.createdAt &&
                          isStr(request.resource.data.partyName, 1, 100) &&
+                         (!('materialType' in request.resource.data) || isStr(request.resource.data.materialType, 0, 60)) &&
                          (!('supplierId' in request.resource.data) || isStr(request.resource.data.supplierId, 0, 128)) &&
                          (!('supplierName' in request.resource.data) || isStr(request.resource.data.supplierName, 0, 100)) &&
                          (!('driverEmail' in request.resource.data) || isStr(request.resource.data.driverEmail, 0, 120)) &&
@@ -414,7 +416,7 @@ service cloud.firestore {
                          isEmailList(request.resource.data.approvedStaffEmails) &&
                          hasTimestamps(request.resource.data) &&
                          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-                           'truckId', 'truckNumber', 'partyName', 'routeNote',
+                           'truckId', 'truckNumber', 'partyName', 'materialType', 'routeNote',
                            'supplierId', 'supplierName', 'driverEmail', 'driverKharchaAmount',
                            'billingMode', 'weightTons', 'ratePerTon',
                            'amount', 'collectionType', 'dateIso', 'dateMillis',

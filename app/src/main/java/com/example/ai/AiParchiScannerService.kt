@@ -64,6 +64,7 @@ data class ScannedExpenseDraft(
 data class ScannedBhadaDraft(
     val id: String,
     val partyName: String,
+    val materialType: String = "",
     val routeNote: String,
     val weightTons: Double,
     val ratePerTon: Double,
@@ -135,8 +136,11 @@ class AiParchiScannerService {
                         "partyName" to Schema.string(
                             description = "Party name for this trip (use detectedPartyName if not repeated on the line)"
                         ),
+                        "materialType" to Schema.string(
+                            description = "Material / Saman loaded for the party, e.g. 'Dust', 'Nili Dust', 'Safed Dust', '20mm', '10mm', '40mm / Gitti', 'Bajri / Reta', or any other material name written"
+                        ),
                         "routeNote" to Schema.string(
-                            description = "Route, material (rodi/bajri/cement/maal), challan no, or trip detail"
+                            description = "Route, challan no, or trip detail"
                         ),
                         "weightTons" to Schema.double(
                             description = "Weight in metric tons if written (e.g. 28.5), else 0"
@@ -157,7 +161,7 @@ class AiParchiScannerService {
                             description = "Original handwritten/printed line text"
                         )
                     ),
-                    optionalProperties = listOf("partyName", "routeNote", "weightTons", "ratePerTon", "collectionType", "dateIso", "rawLine")
+                    optionalProperties = listOf("partyName", "materialType", "routeNote", "weightTons", "ratePerTon", "collectionType", "dateIso", "rawLine")
                 )
             ),
             "paymentsReceived" to Schema.array(
@@ -298,7 +302,7 @@ class AiParchiScannerService {
             appendLine("You are an expert Indian truck transport Munim & handwritten ledger OCR accountant.")
             appendLine("Carefully read the handwritten old register / diary / parchi / bill photo (and/or typed text below) and extract the COMPLETE account:")
             appendLine("  A. PARTY DETAILS: Party / Client / Crusher / Supplier name -> detectedPartyName, Route/City -> detectedRouteLocation, Rate/Ton -> detectedRatePerTon, Truck No -> detectedTruckNumber.")
-            appendLine("  B. TRIPS / BHADA / MAAL (bhadaEntries): Every trip, freight, maal weight (tons/MT/quintal -> convert to tons), rate per ton, and total freight amount. Use BANK_CREDIT for party khata/billing or NAGAD_CASH if marked nagad/cash.")
+            appendLine("  B. TRIPS / BHADA / MAAL (bhadaEntries): Every trip, freight, material/saman (e.g. Dust, Nili Dust, Safed Dust, 20mm, 10mm, 40mm / Gitti, Bajri / Reta -> materialType), maal weight (tons/MT/quintal -> convert to tons), rate per ton, and total freight amount. Use BANK_CREDIT for party khata/billing or NAGAD_CASH if marked nagad/cash.")
             appendLine("  C. KITNA AAYA / PAYMENTS RECEIVED (paymentsReceived): Every payment received, Jama (जमा), Aaya (आया), Mila (मिला), Advance received, Cash/Bank/PhonePe/UPI/RTGS received from party. Never put money RECEIVED into expenses!")
             appendLine("  D. TRUCK EXPENSES / KHARCHA (entries): Every truck expense mapped to the exact 1-based code table below.")
             appendLine()
@@ -486,6 +490,7 @@ class AiParchiScannerService {
                 if (effectiveAmount <= 0.0) continue
 
                 val party = obj.optString("partyName", "").trim().ifBlank { detectedParty }.ifBlank { "Old Hisab Party" }
+                val materialType = obj.optString("materialType", "").trim().take(60)
                 val routeNote = obj.optString("routeNote", "").trim().ifBlank { detectedRoute }
                 val rawType = obj.optString("collectionType", "").trim().uppercase()
                 val collectionType = if (rawType == CollectionTypes.NAGAD_CASH) CollectionTypes.NAGAD_CASH else CollectionTypes.BANK_CREDIT
@@ -495,6 +500,7 @@ class AiParchiScannerService {
                 bhadaList += ScannedBhadaDraft(
                     id = "bhada_${i}_$nowMs",
                     partyName = party.take(80),
+                    materialType = materialType,
                     routeNote = routeNote.take(160),
                     weightTons = weightTons,
                     ratePerTon = ratePerTon,

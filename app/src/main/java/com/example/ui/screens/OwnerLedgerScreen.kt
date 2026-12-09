@@ -54,6 +54,7 @@ import com.example.model.AuditLedgerEntry
 import com.example.model.BhadaBillingModes
 import com.example.model.CollectionTypes
 import com.example.model.DateFilterMode
+import com.example.model.MaterialTypes
 import com.example.model.PartnerRecord
 import com.example.model.StaffAccess
 import com.example.model.SupplierEntry
@@ -366,6 +367,20 @@ fun OwnerLedgerScreen(
                                         IconButton(onClick = { onDeleteBhada(b.id) }) {
                                             Icon(Icons.Filled.Delete, contentDescription = "Delete Bhada", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
+                                    }
+                                }
+                                if (b.materialType.isNotBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = semantic.amberContainer
+                                    ) {
+                                        Text(
+                                            text = "सामान: ${MaterialTypes.displayLabel(b.materialType)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = semantic.onAmberContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
                                     }
                                 }
                                 if (b.billingMode == BhadaBillingModes.PER_TON && b.weightTons > 0.0 && b.ratePerTon > 0.0) {

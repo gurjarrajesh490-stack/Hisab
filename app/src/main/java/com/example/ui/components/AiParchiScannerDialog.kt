@@ -82,11 +82,18 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.EditNote
 import com.example.ai.AiPageScanResult
 import com.example.ai.ScannedBhadaDraft
 import com.example.ai.ScannedExpenseDraft
 import com.example.ai.ScannedPaymentDraft
+import com.example.model.BhadaEntry
+import com.example.model.CollectionTypes
+import com.example.model.MaterialTypes
 import com.example.model.SupplierAccess
+import com.example.model.SupplierEntry
 import com.example.model.Truck
 import com.example.ui.theme.LocalTruckSemanticColors
 import com.example.util.AppLanguage
@@ -198,6 +205,8 @@ fun AiParchiScannerDialog(
     preselectedTruckId: String?,
     expenseItems: List<String>,
     existingSuppliers: List<SupplierAccess> = emptyList(),
+    allBhadaEntries: List<BhadaEntry> = emptyList(),
+    allSupplierEntries: List<SupplierEntry> = emptyList(),
     isOwner: Boolean,
     scanState: AiScanUiState,
     onStartScan: (imageUri: Uri?, typedText: String) -> Unit,
@@ -220,6 +229,8 @@ fun AiParchiScannerDialog(
     val semantic = LocalTruckSemanticColors.current
     val language = LocalAppLanguage.current
 
+    var isDirectEntryMode by remember { mutableStateOf(false) }
+
     var selectedTruck by remember {
         mutableStateOf(trucks.firstOrNull { it.id == preselectedTruckId } ?: trucks.firstOrNull())
     }
@@ -237,6 +248,18 @@ fun AiParchiScannerDialog(
     val editableExpenses = remember { mutableStateListOf<ScannedExpenseDraft>() }
     val editableBhada = remember { mutableStateListOf<ScannedBhadaDraft>() }
     val editablePayments = remember { mutableStateListOf<ScannedPaymentDraft>() }
+
+    // Direct Old Bill Entry state (manual entry with photo, material, tons/rate, received amount)
+    var directMaterial by remember { mutableStateOf("") }
+    var directTonsText by remember { mutableStateOf("") }
+    var directRateText by remember { mutableStateOf("") }
+    var directAmountText by remember { mutableStateOf("") }
+    var directDateIso by remember { mutableStateOf(DateUtils.todayIso()) }
+    var directNote by remember { mutableStateOf("") }
+    var directCollectionType by remember { mutableStateOf(CollectionTypes.BANK_CREDIT) }
+    var directReceivedText by remember { mutableStateOf("") }
+    var directReceivedMode by remember { mutableStateOf("Cash") }
+    val directAddedBills = remember { mutableStateListOf<ScannedBhadaDraft>() }
 
     // Populate editable review lists whenever AI scan succeeds
     LaunchedEffect(scanState) {
@@ -383,6 +406,44 @@ fun AiParchiScannerDialog(
                     }
                 }
 
+                // Mode Switcher Bar: AI Auto Reader vs Direct Old Bill Entry
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = !isDirectEntryMode,
+                        onClick = {
+                            isDirectEntryMode = false
+                            localError = null
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        label = {
+                            Text("AI ऑटो रीडर", fontWeight = FontWeight.Bold, maxLines = 1)
+                        },
+                        modifier = Modifier.weight(1f).testTag("old_hisab_tab_ai")
+                    )
+                    FilterChip(
+                        selected = isDirectEntryMode,
+                        onClick = {
+                            isDirectEntryMode = true
+                            localError = null
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Filled.EditNote, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        label = {
+                            Text("सीधे बिल लिखें", fontWeight = FontWeight.Bold, maxLines = 1)
+                        },
+                        modifier = Modifier.weight(1f).testTag("old_hisab_tab_direct")
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
                 // Scrollable Body
                 Column(
                     modifier = Modifier
@@ -496,96 +557,422 @@ fun AiParchiScannerDialog(
                         }
                     }
 
-                    // Optional quick text / code input
-                    OutlinedTextField(
-                        value = typedCodeText,
-                        onValueChange = { typedCodeText = it },
-                        label = { Text("या सीधे पुराना हिसाब / कोड लिखें (वैकल्पिक)") },
-                        placeholder = { Text("जैसे: AR Tender 25 टन @ 350, जमा 5000, 1 2000rs") },
-                        maxLines = 3,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("ai_scan_code_text_input")
-                    )
-
-                    if (localError != null) {
-                        Surface(
-                            color = semantic.kharchaContainer,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+                    if (isDirectEntryMode) {
+                        // --- DIRECT OLD BILL ENTRY MODE (Works 100% offline/sideloaded with Photo + Material + Auto Old Bills) ---
+                        if (existingSuppliers.isNotEmpty()) {
                             Text(
-                                text = localError!!,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = semantic.onKharchaContainer,
-                                modifier = Modifier.padding(10.dp)
+                                text = "पार्टी चुनें (या नया नाम लिखें)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
                             )
-                        }
-                    }
-
-                    // Run AI Scan CTA
-                    Button(
-                        onClick = {
-                            if (selectedImageUri == null && typedCodeText.isBlank()) {
-                                localError = "पहले पुराने हिसाब के पन्ने की फोटो लें या नीचे टेक्स्ट लिखें।"
-                            } else {
-                                localError = null
-                                onStartScan(selectedImageUri, typedCodeText)
-                            }
-                        },
-                        enabled = scanState !is AiScanUiState.Scanning,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = semantic.heroStart,
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 50.dp)
-                            .testTag("ai_scan_run_button")
-                    ) {
-                        if (scanState is AiScanUiState.Scanning) {
-                            CircularProgressIndicator(
-                                color = Color.White,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text("AI पूरा पुराना हिसाब पढ़ रहा है...", fontWeight = FontWeight.Bold)
-                        } else {
-                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("AI से पूरा हिसाब पढ़ें", fontWeight = FontWeight.Bold)
-                        }
-                    }
-
-                    // AI Result Section
-                    when (scanState) {
-                        is AiScanUiState.Error -> {
-                            Surface(
-                                color = semantic.kharchaContainer,
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, semantic.kharcha),
-                                modifier = Modifier.fillMaxWidth()
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = "AI स्कैन में समस्या आई",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = semantic.onKharchaContainer
-                                    )
-                                    Text(
-                                        text = scanState.message,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = semantic.onKharchaContainer
+                                existingSuppliers.take(10).forEach { sup ->
+                                    FilterChip(
+                                        selected = detectedPartyName.trim().equals(sup.supplierName.trim(), ignoreCase = true),
+                                        onClick = {
+                                            detectedPartyName = sup.supplierName
+                                            if (sup.routeLocation.isNotBlank()) detectedRouteLocation = sup.routeLocation
+                                            if (sup.ratePerTon > 0.0 && directRateText.isBlank()) {
+                                                directRateText = if (sup.ratePerTon % 1.0 == 0.0) {
+                                                    sup.ratePerTon.toLong().toString()
+                                                } else sup.ratePerTon.toString()
+                                            }
+                                        },
+                                        label = { Text(sup.supplierName, style = MaterialTheme.typography.labelSmall) }
                                     )
                                 }
                             }
                         }
+
+                        OutlinedTextField(
+                            value = detectedPartyName,
+                            onValueChange = { detectedPartyName = it },
+                            label = { Text("पार्टी का नाम (Party Name) *") },
+                            placeholder = { Text("जैसे: AR Tender / Balaji Crusher") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("direct_old_bill_party_input")
+                        )
+
+                        if (isOwner && detectedPartyName.isNotBlank() && !partyAlreadyExists) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "नई पार्टी ऑटो Add करें",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Switch(
+                                    checked = autoCreateParty,
+                                    onCheckedChange = { autoCreateParty = it }
+                                )
+                            }
+                        }
+
+                        // Auto-show existing Purane Bills of this Party!
+                        PartyOldBillsAutoCard(
+                            partyName = detectedPartyName,
+                            allBhadaEntries = allBhadaEntries,
+                            allSupplierEntries = allSupplierEntries,
+                            onApplyPreviousBill = { prevMat, prevRate, prevTons ->
+                                if (prevMat.isNotBlank()) directMaterial = prevMat
+                                if (prevRate > 0.0) {
+                                    directRateText = if (prevRate % 1.0 == 0.0) prevRate.toLong().toString() else prevRate.toString()
+                                    val t = directTonsText.toDoubleOrNull() ?: prevTons
+                                    if (t > 0.0) {
+                                        if (directTonsText.isBlank()) {
+                                            directTonsText = if (t % 1.0 == 0.0) t.toLong().toString() else t.toString()
+                                        }
+                                        val total = t * prevRate
+                                        directAmountText = if (total % 1.0 == 0.0) total.toLong().toString() else String.format("%.2f", total)
+                                    }
+                                }
+                            }
+                        )
+
+                        // Material / Saman Quick Selector
+                        MaterialSelectorSection(
+                            selectedMaterial = directMaterial,
+                            onMaterialSelected = { directMaterial = it },
+                            title = "पार्टी के पास क्या सामान गया? (Dust / Nili Dust / Safed Dust / 20mm / Any)"
+                        )
+
+                        // Tons x Rate/Ton or Direct Amount
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = directTonsText,
+                                onValueChange = { raw ->
+                                    val clean = raw.filter { it.isDigit() || it == '.' }
+                                    directTonsText = clean
+                                    val w = clean.toDoubleOrNull() ?: 0.0
+                                    val r = directRateText.toDoubleOrNull() ?: 0.0
+                                    if (w > 0.0 && r > 0.0) {
+                                        val tot = w * r
+                                        directAmountText = if (tot % 1.0 == 0.0) tot.toLong().toString() else String.format("%.2f", tot)
+                                    }
+                                },
+                                label = { Text("वज़न (टन)") },
+                                placeholder = { Text("e.g. 25") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = directRateText,
+                                onValueChange = { raw ->
+                                    val clean = raw.filter { it.isDigit() || it == '.' }
+                                    directRateText = clean
+                                    val w = directTonsText.toDoubleOrNull() ?: 0.0
+                                    val r = clean.toDoubleOrNull() ?: 0.0
+                                    if (w > 0.0 && r > 0.0) {
+                                        val tot = w * r
+                                        directAmountText = if (tot % 1.0 == 0.0) tot.toLong().toString() else String.format("%.2f", tot)
+                                    }
+                                },
+                                label = { Text("रेट / टन (₹)") },
+                                placeholder = { Text("e.g. 350") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = directAmountText,
+                                onValueChange = { directAmountText = it.filter { c -> c.isDigit() || c == '.' } },
+                                label = { Text("बिल रकम (₹) *") },
+                                placeholder = { Text("e.g. 8750") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.weight(1f).testTag("direct_old_bill_amount_input")
+                            )
+                            Box(modifier = Modifier.weight(1f)) {
+                                DatePickerField(
+                                    label = "बिल तारीख",
+                                    dateIso = directDateIso,
+                                    onDateSelected = { directDateIso = it }
+                                )
+                            }
+                        }
+
+                        if (isOwner) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = directCollectionType == CollectionTypes.BANK_CREDIT,
+                                    onClick = { directCollectionType = CollectionTypes.BANK_CREDIT },
+                                    label = { Text("पार्टी खाता / उधार") }
+                                )
+                                FilterChip(
+                                    selected = directCollectionType == CollectionTypes.NAGAD_CASH,
+                                    onClick = { directCollectionType = CollectionTypes.NAGAD_CASH },
+                                    label = { Text("नकद (Nagad)") }
+                                )
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = directNote,
+                            onValueChange = { directNote = it },
+                            label = { Text("रूट / चालान नं / नोट (Optional)") },
+                            placeholder = { Text("जैसे: नीमराणा प्लांट • चालान 42") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        OutlinedButton(
+                            onClick = {
+                                val w = directTonsText.toDoubleOrNull() ?: 0.0
+                                val r = directRateText.toDoubleOrNull() ?: 0.0
+                                val amt = (directAmountText.toDoubleOrNull() ?: 0.0).takeIf { it > 0.0 }
+                                    ?: (if (w > 0.0 && r > 0.0) w * r else 0.0)
+                                if (detectedPartyName.trim().isBlank()) {
+                                    localError = "पहले पार्टी का नाम लिखें।"
+                                } else if (amt <= 0.0) {
+                                    localError = "सही बिल रकम (₹) या वज़न × रेट लिखें।"
+                                } else {
+                                    localError = null
+                                    directAddedBills += ScannedBhadaDraft(
+                                        id = "direct_${System.currentTimeMillis()}_${directAddedBills.size}",
+                                        partyName = detectedPartyName.trim(),
+                                        materialType = directMaterial.trim(),
+                                        routeNote = directNote.trim(),
+                                        weightTons = w,
+                                        ratePerTon = r,
+                                        amount = amt,
+                                        collectionType = directCollectionType,
+                                        dateIso = directDateIso,
+                                        rawLine = "",
+                                        selected = true
+                                    )
+                                    directTonsText = ""
+                                    directAmountText = ""
+                                    directNote = ""
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("direct_add_another_bill_button")
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("लिस्ट में जोड़ें (+ एक और पुराना बिल लिखें)", fontWeight = FontWeight.Bold)
+                        }
+
+                        if (directAddedBills.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = semantic.profitContainer.copy(alpha = 0.4f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "जुड़े हुए पुराने बिल (${directAddedBills.size})",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = semantic.onProfitContainer
+                                    )
+                                    directAddedBills.forEachIndexed { idx, item ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "${DateUtils.formatDisplayDate(item.dateIso)}${if (item.materialType.isNotBlank()) " • ${MaterialTypes.displayLabel(item.materialType)}" else ""}",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                if (item.weightTons > 0.0 && item.ratePerTon > 0.0) {
+                                                    Text(
+                                                        text = "${item.weightTons} टन × ${InrFormatter.format(item.ratePerTon)}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = InrFormatter.format(item.amount),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = semantic.profit
+                                            )
+                                            IconButton(onClick = { directAddedBills.removeAt(idx) }) {
+                                                Icon(Icons.Filled.Delete, contentDescription = "Remove Bill", tint = semantic.kharcha, modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Optional Received Money ("कितना आया / जमा")
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Text(
+                            text = "पार्टी से कितना आया / जमा (वैकल्पिक)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        OutlinedTextField(
+                            value = directReceivedText,
+                            onValueChange = { directReceivedText = it.filter { c -> c.isDigit() || c == '.' } },
+                            label = { Text("कितना आया / जमा (₹)") },
+                            placeholder = { Text("जैसे: 20000 (खाली छोड़ें अगर अभी नहीं आया)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth().testTag("direct_old_bill_received_input")
+                        )
+                        if ((directReceivedText.toDoubleOrNull() ?: 0.0) > 0.0) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("Cash", "Bank", "UPI").forEach { m ->
+                                    FilterChip(
+                                        selected = directReceivedMode == m,
+                                        onClick = { directReceivedMode = m },
+                                        label = { Text(m) }
+                                    )
+                                }
+                            }
+                        }
+
+                        if (localError != null) {
+                            Surface(
+                                color = semantic.kharchaContainer,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = localError!!,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = semantic.onKharchaContainer,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        // --- AI AUTO READER MODE (Genuine Firebase AI Logic) ---
+                        // Optional quick text / code input
+                        OutlinedTextField(
+                            value = typedCodeText,
+                            onValueChange = { typedCodeText = it },
+                            label = { Text("या सीधे पुराना हिसाब / कोड लिखें (वैकल्पिक)") },
+                            placeholder = { Text("जैसे: AR Tender 25 टन नीली डस्ट @ 350, जमा 5000") },
+                            maxLines = 3,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("ai_scan_code_text_input")
+                        )
+
+                        if (localError != null) {
+                            Surface(
+                                color = semantic.kharchaContainer,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = localError!!,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = semantic.onKharchaContainer,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+
+                        // Run AI Scan CTA
+                        Button(
+                            onClick = {
+                                if (selectedImageUri == null && typedCodeText.isBlank()) {
+                                    localError = "पहले पुराने हिसाब के पन्ने की फोटो लें या नीचे टेक्स्ट लिखें।"
+                                } else {
+                                    localError = null
+                                    onStartScan(selectedImageUri, typedCodeText)
+                                }
+                            },
+                            enabled = scanState !is AiScanUiState.Scanning,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = semantic.heroStart,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 50.dp)
+                                .testTag("ai_scan_run_button")
+                        ) {
+                            if (scanState is AiScanUiState.Scanning) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text("AI पूरा पुराना हिसाब पढ़ रहा है...", fontWeight = FontWeight.Bold)
+                            } else {
+                                Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("AI से पूरा हिसाब पढ़ें", fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        // AI Result Section
+                        when (scanState) {
+                            is AiScanUiState.Error -> {
+                                Surface(
+                                    color = semantic.kharchaContainer,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, semantic.kharcha),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "AI स्कैन में समस्या आई",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = semantic.onKharchaContainer
+                                        )
+                                        Text(
+                                            text = scanState.message,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = semantic.onKharchaContainer
+                                        )
+                                        Button(
+                                            onClick = {
+                                                localError = null
+                                                isDirectEntryMode = true
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = semantic.profit,
+                                                contentColor = Color.White
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 44.dp)
+                                                .testTag("switch_to_direct_bill_button")
+                                        ) {
+                                            Icon(Icons.Filled.EditNote, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("सीधे पुराना बिल लिखें (फोटो व सामान के साथ)", fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
 
                         is AiScanUiState.Success -> {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -830,17 +1217,115 @@ fun AiParchiScannerDialog(
                             }
                         }
 
-                        else -> Unit
+                            else -> Unit
+                        }
                     }
                 }
 
-                // Footer Action Bar when any items extracted
+                // Footer Action Bar (Direct Entry Save OR AI Scan Confirm)
                 val readyExpenses = editableExpenses.filter { it.selected && it.amount > 0 }
                 val readyBhada = editableBhada.filter { it.selected && it.amount > 0 }
                 val readyPayments = editablePayments.filter { it.selected && it.amount > 0 }
                 val totalSelectedCount = readyExpenses.size + readyBhada.size + readyPayments.size
 
-                if (scanState is AiScanUiState.Success && totalSelectedCount > 0) {
+                if (isDirectEntryMode) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = {
+                                onResetScan()
+                                onDismiss()
+                            }
+                        ) {
+                            Text("रद्द करें")
+                        }
+                        Button(
+                            onClick = {
+                                val truck = selectedTruck
+                                val cleanParty = detectedPartyName.trim()
+                                val finalBills = directAddedBills.toMutableList()
+
+                                val w = directTonsText.toDoubleOrNull() ?: 0.0
+                                val r = directRateText.toDoubleOrNull() ?: 0.0
+                                val currentAmt = (directAmountText.toDoubleOrNull() ?: 0.0).takeIf { it > 0.0 }
+                                    ?: (if (w > 0.0 && r > 0.0) w * r else 0.0)
+                                if (currentAmt > 0.0 && cleanParty.isNotBlank()) {
+                                    finalBills += ScannedBhadaDraft(
+                                        id = "direct_cur_${System.currentTimeMillis()}",
+                                        partyName = cleanParty,
+                                        materialType = directMaterial.trim(),
+                                        routeNote = directNote.trim(),
+                                        weightTons = w,
+                                        ratePerTon = r,
+                                        amount = currentAmt,
+                                        collectionType = directCollectionType,
+                                        dateIso = directDateIso,
+                                        rawLine = "",
+                                        selected = true
+                                    )
+                                }
+
+                                val recAmt = directReceivedText.toDoubleOrNull() ?: 0.0
+                                val finalPayments = if (recAmt > 0.0) {
+                                    listOf(
+                                        ScannedPaymentDraft(
+                                            id = "direct_pay_${System.currentTimeMillis()}",
+                                            partyName = cleanParty.ifBlank { "Old Hisab Party" },
+                                            amount = recAmt,
+                                            mode = directReceivedMode,
+                                            dateIso = directDateIso,
+                                            note = "पुराना हिसाब जमा ($directReceivedMode)",
+                                            rawLine = "",
+                                            selected = true
+                                        )
+                                    )
+                                } else emptyList()
+
+                                when {
+                                    truck == null -> localError = "कृपया पहले गाड़ी चुनें।"
+                                    cleanParty.isBlank() -> localError = "कृपया पार्टी का नाम लिखें।"
+                                    finalBills.isEmpty() && finalPayments.isEmpty() ->
+                                        localError = "कम से कम 1 बिल रकम या जमा रकम लिखें।"
+                                    else -> {
+                                        val effectiveRate = finalBills.firstOrNull { it.ratePerTon > 0.0 }?.ratePerTon ?: 0.0
+                                        onConfirmAutoAdd(
+                                            truck,
+                                            cleanParty,
+                                            isOwner && autoCreateParty && !partyAlreadyExists,
+                                            detectedRouteLocation.trim(),
+                                            effectiveRate,
+                                            emptyList(),
+                                            finalBills,
+                                            finalPayments,
+                                            compressedBase64
+                                        )
+                                        onResetScan()
+                                        onDismiss()
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = semantic.profit,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 50.dp)
+                                .testTag("direct_old_bill_save_button")
+                        ) {
+                            Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("पुराना हिसाब सेव करें", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else if (scanState is AiScanUiState.Success && totalSelectedCount > 0) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Surface(
                         color = semantic.amberContainer.copy(alpha = 0.55f),
@@ -970,6 +1455,20 @@ private fun ScannedBhadaReviewCard(
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
+                    if (draft.materialType.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = semantic.amberContainer
+                        ) {
+                            Text(
+                                text = "सामान: ${MaterialTypes.displayLabel(draft.materialType)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = semantic.onAmberContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     if (draft.weightTons > 0.0 && draft.ratePerTon > 0.0) {
                         val tStr = if (draft.weightTons % 1.0 == 0.0) draft.weightTons.toLong().toString() else draft.weightTons.toString()
                         Text(
