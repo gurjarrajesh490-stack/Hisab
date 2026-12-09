@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import com.example.model.ApprovalStatus
 import com.example.model.AuditLedgerEntry
 import com.example.model.BhadaBillingModes
+import com.example.model.BhadaEntry
 import com.example.model.CollectionTypes
 import com.example.model.DateFilterMode
 import com.example.model.MaterialTypes
@@ -92,6 +93,7 @@ fun OwnerLedgerScreen(
     onApproveExpense: (TruckExpense) -> Unit,
     onRejectExpense: (TruckExpense) -> Unit,
     onDeleteExpense: (String) -> Unit,
+    onEditBhada: (BhadaEntry) -> Unit = {},
     onDeleteBhada: (String) -> Unit,
     onApproveSupplierEntry: (SupplierEntry) -> Unit,
     onEditSupplierEntry: (SupplierEntry) -> Unit,
@@ -364,6 +366,12 @@ fun OwnerLedgerScreen(
                                             fontWeight = FontWeight.Bold,
                                             color = semantic.profit
                                         )
+                                        IconButton(
+                                            onClick = { onEditBhada(b) },
+                                            modifier = Modifier.testTag("ledger_edit_bhada_${b.id}")
+                                        ) {
+                                            Icon(Icons.Filled.Edit, contentDescription = "Edit Bhada", tint = semantic.fastag)
+                                        }
                                         IconButton(onClick = { onDeleteBhada(b.id) }) {
                                             Icon(Icons.Filled.Delete, contentDescription = "Delete Bhada", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }

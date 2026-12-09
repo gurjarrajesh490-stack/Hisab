@@ -63,6 +63,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.auth.GoogleAuthHelper
 import com.example.model.AccessStatus
+import com.example.model.BhadaEntry
 import com.example.model.CashHandover
 import com.example.model.DateFilterMode
 import com.example.model.FleetWorkspace
@@ -91,6 +92,7 @@ import com.example.ui.components.ApproveExpenseDialog
 import com.example.ui.components.CashHandoverDialog
 import com.example.ui.components.CustomDateRangeDialog
 import com.example.ui.components.DeleteAccountConfirmDialog
+import com.example.ui.components.EditBhadaEntryDialog
 import com.example.ui.components.LanguagePickerDialog
 import com.example.ui.components.LanguageSelectionScreen
 import com.example.ui.components.LegalPoliciesDialog
@@ -452,6 +454,7 @@ private fun OwnerAppShell(
     var showAiScanner by remember { mutableStateOf(false) }
     var bhadaTruckId by remember { mutableStateOf<String?>(null) }
     var showAddBhada by remember { mutableStateOf(false) }
+    var editingBhada by remember { mutableStateOf<BhadaEntry?>(null) }
     var approvingExpense by remember { mutableStateOf<TruckExpense?>(null) }
     var rejectingExpense by remember { mutableStateOf<TruckExpense?>(null) }
     var rejectingHandover by remember { mutableStateOf<CashHandover?>(null) }
@@ -632,6 +635,7 @@ private fun OwnerAppShell(
                             onApproveExpense = { approvingExpense = it },
                             onRejectExpense = { rejectingExpense = it },
                             onDeleteExpense = { vm.deleteExpense(it) },
+                            onEditBhada = { editingBhada = it },
                             onDeleteBhada = { vm.deleteBhadaEntry(it) },
                             onApproveSupplierEntry = { vm.approveSupplierEntry(it.id) },
                             onEditSupplierEntry = { editingSupplierEntry = it },
@@ -644,7 +648,7 @@ private fun OwnerAppShell(
                             summary = summary,
                             staffList = staffList,
                             supplierList = supplierList,
-                            supplierEntries = supplierEntries,
+                            supplierEntries = allSupplierEntries,
                             bhadaEntries = allBhadaEntries,
                             withdrawals = withdrawals,
                             activeSection = activeManageSection,
@@ -672,6 +676,16 @@ private fun OwnerAppShell(
                             onBlockSupplier = { supplierStatusRejectTarget = it to AccessStatus.BLOCKED },
                             onSharePartyLedgerPdf = { sup ->
                                 sharePartyLedgerPdf(sup.supplierName, sup.id, sup.email)
+                            },
+                            onSharePartyLedgerPdfByName = { pName, supId, supEmail ->
+                                sharePartyLedgerPdf(pName, supId, supEmail)
+                            },
+                            onEditBhada = { editingBhada = it },
+                            onDeleteBhada = { vm.deleteBhadaEntry(it) },
+                            onEditSupplierEntry = { editingSupplierEntry = it },
+                            onDeleteSupplierEntry = { vm.deleteSupplierEntry(it) },
+                            onDeletePartyAllRecords = { pName, bIds, sIds ->
+                                vm.deletePartyAllRecords(pName, bIds, sIds)
                             },
                             onTapAddPartner = { showAddPartner = true },
                             onDeletePartner = { vm.deletePartner(it) },
@@ -811,6 +825,30 @@ private fun OwnerAppShell(
                         it.supplierName.trim().equals(partyName.trim(), ignoreCase = true)
                 }
                 sharePartyLedgerPdf(partyName, matchedSup?.id ?: supplierId, matchedSup?.email.orEmpty())
+            }
+        )
+    }
+    editingBhada?.let { b ->
+        EditBhadaEntryDialog(
+            entry = b,
+            trucks = trucks,
+            onDismiss = { editingBhada = null },
+            onSave = { entryId, truck, party, mat, loadLoc, unloadLoc, extraNote, mode, wt, rt, amt, colType, dateIso ->
+                vm.updateBhadaEntry(
+                    entryId = entryId,
+                    truck = truck,
+                    partyName = party,
+                    materialType = mat,
+                    loadingLocation = loadLoc,
+                    unloadingLocation = unloadLoc,
+                    extraNote = extraNote,
+                    billingMode = mode,
+                    weightTons = wt,
+                    ratePerTon = rt,
+                    amount = amt,
+                    collectionType = colType,
+                    dateIso = dateIso
+                )
             }
         )
     }

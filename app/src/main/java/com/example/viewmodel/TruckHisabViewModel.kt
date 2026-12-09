@@ -802,7 +802,10 @@ class TruckHisabViewModel(
                 val slug = cleanPartyName
                     .lowercase()
                     .replace(Regex("[^a-z0-9]+"), "")
-                    .ifBlank { "party${System.currentTimeMillis() % 10000}" }
+                    .ifBlank {
+                        val stableHash = kotlin.math.abs(cleanPartyName.hashCode()) % 100000
+                        "party$stableHash"
+                    }
                     .take(28)
                 val resolvedPartyEmail = existingSupplier?.email?.takeIf { it.isNotBlank() }
                     ?: "$slug@party.truckhisab.app"
@@ -830,7 +833,8 @@ class TruckHisabViewModel(
 
                 // 2) Save Trips / Bhada / Mal entries (chronological order)
                 bhadaList.sortedBy { it.dateIso }.forEach { b ->
-                    val targetParty = b.partyName.trim().ifBlank { cleanPartyName.ifBlank { "Old Hisab" } }
+                    val draftParty = b.partyName.trim().takeUnless { it.equals("Old Hisab Party", ignoreCase = true) }.orEmpty()
+                    val targetParty = cleanPartyName.ifBlank { draftParty }.ifBlank { "Old Hisab Party" }
                     val isPerTon = b.weightTons > 0.0 && b.ratePerTon > 0.0
                     val billingMode = if (isPerTon) BhadaBillingModes.PER_TON else BhadaBillingModes.FIXED
                     val collectionType = if (isOwner && b.collectionType == CollectionTypes.BANK_CREDIT) {
@@ -855,7 +859,7 @@ class TruckHisabViewModel(
                         isOwner = isOwner,
                         collectorName = submitterName,
                         supplierId = existingSupplier?.id.orEmpty(),
-                        supplierName = cleanPartyName,
+                        supplierName = targetParty,
                         supplierEmail = resolvedPartyEmail,
                         billingMode = billingMode,
                         weightTons = if (isPerTon) b.weightTons else 0.0,
@@ -870,22 +874,28 @@ class TruckHisabViewModel(
 
                 // 3) Save "कितना आया / जमा" Payments Received
                 paymentsList.forEach { p ->
-                    val targetParty = p.partyName.trim().ifBlank { cleanPartyName.ifBlank { "Old Hisab Party" } }
+                    val draftParty = p.partyName.trim().takeUnless { it.equals("Old Hisab Party", ignoreCase = true) }.orEmpty()
+                    val targetParty = cleanPartyName.ifBlank { draftParty }.ifBlank { "Old Hisab Party" }
                     val photoToAttach = if (!photoAttached && parchiPhotoBase64.isNotBlank()) {
                         photoAttached = true
                         parchiPhotoBase64
                     } else ""
+                    val modeLabel = when {
+                        p.mode.equals("UPI", ignoreCase = true) -> "PhonePe / UPI"
+                        p.mode.equals("Bank", ignoreCase = true) -> "Bank"
+                        else -> "Cash (नकद)"
+                    }
                     val res = if (isOwner) {
                         repository.addOwnerSupplierEntry(
                             ownerId = ws.ownerId,
                             truck = truck,
-                            itemTitle = "पुराना हिसाब • पैसा आया (${p.mode})",
+                            itemTitle = "जमा प्राप्त ($modeLabel)",
                             entryType = SupplierEntryTypes.PAYMENT,
                             amount = p.amount,
                             dateIso = p.dateIso,
                             dateMillis = DateUtils.isoToMillis(p.dateIso),
                             billNumber = "OLD-AI",
-                            note = p.note.ifBlank { "[AI पुराना हिसाब] जमा (${p.mode})" },
+                            note = p.note.ifBlank { "[पुराना हिसाब] $modeLabel जमा" },
                             parchiPhotoBase64 = photoToAttach,
                             supplierEmail = resolvedPartyEmail,
                             supplierName = targetParty,
@@ -896,14 +906,14 @@ class TruckHisabViewModel(
                             workspace = ws,
                             truck = truck,
                             partyName = targetParty,
-                            routeNote = "[AI जमा • ${p.mode}] ${p.note}".trim(),
+                            routeNote = "[AI जमा • $modeLabel] ${p.note}".trim(),
                             amount = p.amount,
                             collectionType = CollectionTypes.NAGAD_CASH,
                             dateIso = p.dateIso,
                             dateMillis = DateUtils.isoToMillis(p.dateIso),
                             isOwner = false,
                             collectorName = submitterName,
-                            supplierName = cleanPartyName
+                            supplierName = targetParty
                         )
                     }
                     res.fold(
@@ -1114,10 +1124,93 @@ class TruckHisabViewModel(
         }
     }
 
+    fun updateBhadaEntry(
+        entryId: String,
+        truck: Truck?,
+        partyName: String,
+        materialType: String,
+        loadingLocation: String,
+        unloadingLocation: String,
+        extraNote: String,
+        billingMode: String,
+        weightTons: Double,
+        ratePerTon: Double,
+        amount: Double,
+        collectionType: String,
+        dateIso: String
+    ) {
+        val ws = _workspace.value ?: return
+        val cleanParty = partyName.trim()
+        val resolvedEmail = resolveSupplierEmail(
+            supplierId = "",
+            supplierName = cleanParty,
+            partyName = cleanParty
+        )
+        val encodedRoute = com.example.util.RouteLocationCodec.encode(
+            loadingLocation = loadingLocation,
+            unloadingLocation = unloadingLocation,
+            extraNote = extraNote
+        )
+        runAction("ट्रिप / बिल अपडेट हो गया") {
+            repository.updateBhadaEntry(
+                ownerId = ws.ownerId,
+                entryId = entryId,
+                truck = truck,
+                partyName = cleanParty,
+                materialType = materialType,
+                routeNote = encodedRoute,
+                billingMode = billingMode,
+                weightTons = weightTons,
+                ratePerTon = ratePerTon,
+                amount = amount,
+                collectionType = collectionType,
+                dateIso = dateIso,
+                dateMillis = DateUtils.isoToMillis(dateIso),
+                supplierName = cleanParty,
+                supplierEmail = resolvedEmail
+            )
+        }
+    }
+
     fun deleteBhadaEntry(entryId: String) {
         val ws = _workspace.value ?: return
         runAction("Bhada entry delete ho gayi") {
             repository.deleteBhadaEntry(ws.ownerId, entryId)
+        }
+    }
+
+    fun deletePartyAllRecords(
+        partyName: String,
+        bhadaIds: List<String>,
+        supplierEntryIds: List<String>
+    ) {
+        val ws = _workspace.value ?: return
+        if (bhadaIds.isEmpty() && supplierEntryIds.isEmpty()) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            var deleted = 0
+            var firstError: String? = null
+            try {
+                bhadaIds.forEach { id ->
+                    repository.deleteBhadaEntry(ws.ownerId, id).fold(
+                        onSuccess = { deleted++ },
+                        onFailure = { if (firstError == null) firstError = it.localizedMessage }
+                    )
+                }
+                supplierEntryIds.forEach { id ->
+                    repository.deleteSupplierEntry(ws.ownerId, id).fold(
+                        onSuccess = { deleted++ },
+                        onFailure = { if (firstError == null) firstError = it.localizedMessage }
+                    )
+                }
+                if (deleted > 0) {
+                    _message.value = "$partyName की $deleted एंट्री डिलीट हो गईं"
+                } else if (firstError != null) {
+                    _message.value = firstError
+                }
+            } finally {
+                _isBusy.value = false
+            }
         }
     }
 

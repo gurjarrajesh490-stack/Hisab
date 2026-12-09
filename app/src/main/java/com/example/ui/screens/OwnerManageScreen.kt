@@ -45,8 +45,10 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -70,8 +72,11 @@ import com.example.model.SupplierEntryStatus
 import com.example.model.SupplierEntryTypes
 import com.example.model.BhadaEntry
 import com.example.ui.components.LanguageSwitcherPill
+import com.example.ui.components.PartyDirectoryRowCard
+import com.example.ui.components.PartyKhataStatementDetail
 import com.example.ui.components.PartyOldBillsAutoCard
 import com.example.ui.components.PlayComplianceAccountCard
+import com.example.ui.components.buildPartyDirectory
 import com.example.ui.theme.LocalTruckSemanticColors
 import com.example.util.DateUtils
 import com.example.util.InrFormatter
@@ -98,6 +103,12 @@ fun OwnerManageScreen(
     onRejectSupplier: (SupplierAccess) -> Unit,
     onBlockSupplier: (SupplierAccess) -> Unit,
     onSharePartyLedgerPdf: (SupplierAccess) -> Unit = {},
+    onSharePartyLedgerPdfByName: (partyName: String, supplierId: String, supplierEmail: String) -> Unit = { _, _, _ -> },
+    onEditBhada: (BhadaEntry) -> Unit = {},
+    onDeleteBhada: (String) -> Unit = {},
+    onEditSupplierEntry: (SupplierEntry) -> Unit = {},
+    onDeleteSupplierEntry: (String) -> Unit = {},
+    onDeletePartyAllRecords: (partyName: String, bhadaIds: List<String>, supplierEntryIds: List<String>) -> Unit = { _, _, _ -> },
     onTapAddPartner: () -> Unit,
     onDeletePartner: (String) -> Unit,
     onTapAddOwnerNikasi: () -> Unit,
@@ -113,6 +124,21 @@ fun OwnerManageScreen(
 ) {
     val semantic = LocalTruckSemanticColors.current
     val strings = LocalAppStrings.current
+    var selectedPartyKey by rememberSaveable { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(activeSection) {
+        if (activeSection != ManageSection.SUPPLIERS) {
+            selectedPartyKey = null
+        }
+    }
+
+    val partyDirectory = remember(supplierList, bhadaEntries, supplierEntries) {
+        buildPartyDirectory(
+            suppliers = supplierList,
+            bhadaEntries = bhadaEntries,
+            supplierEntries = supplierEntries
+        )
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -223,49 +249,99 @@ fun OwnerManageScreen(
             }
 
             ManageSection.SUPPLIERS -> {
-                item {
-                    Button(
-                        onClick = onTapAddSupplier,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = semantic.profit, contentColor = Color.White),
-                        modifier = Modifier.fillMaxWidth().height(52.dp).testTag("manage_add_supplier_button")
-                    ) {
-                        Icon(Icons.Filled.Storefront, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("+ Add Supplier / Route & Driver Kharcha", fontWeight = FontWeight.Bold)
-                    }
+                val selectedParty = selectedPartyKey?.let { key ->
+                    partyDirectory.firstOrNull { it.key == key }
                 }
 
-                if (supplierList.isEmpty()) {
-                    item {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "Abhi koi Supplier add nahi hai. Neemrana, Alwar, Gurugram jaise Supplier/Plant add karein aur दूरी अनुसार ड्राइवर खर्चा रेट सेट करें।",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(20.dp)
+                if (selectedParty != null) {
+                    item(key = "party_khata_detail_${selectedParty.key}") {
+                        PartyKhataStatementDetail(
+                            party = selectedParty,
+                            firmName = workspace.firmName,
+                            onBack = { selectedPartyKey = null },
+                            onSharePdf = {
+                                onSharePartyLedgerPdfByName(
+                                    selectedParty.displayName,
+                                    selectedParty.linkedSupplier?.id.orEmpty(),
+                                    selectedParty.supplierEmail
+                                )
+                            },
+                            onEditBhada = onEditBhada,
+                            onDeleteBhada = onDeleteBhada,
+                            onEditSupplierEntry = onEditSupplierEntry,
+                            onDeleteSupplierEntry = onDeleteSupplierEntry,
+                            onDeleteAllPartyRecords = { pName, bIds, sIds ->
+                                onDeletePartyAllRecords(pName, bIds, sIds)
+                                selectedPartyKey = null
+                            }
+                        )
+                    }
+
+                    selectedParty.linkedSupplier?.let { sup ->
+                        item(key = "party_linked_supplier_${sup.id}") {
+                            SupplierAccessCard(
+                                supplier = sup,
+                                entries = selectedParty.supplierEntries,
+                                allBhadaEntries = bhadaEntries,
+                                onEdit = { onEditSupplier(sup) },
+                                onApprove = { onApproveSupplier(sup) },
+                                onReject = { onRejectSupplier(sup) },
+                                onBlock = { onBlockSupplier(sup) },
+                                onSharePartyLedgerPdf = { onSharePartyLedgerPdf(sup) }
                             )
                         }
                     }
                 } else {
-                    items(supplierList, key = { it.id }) { supplier ->
-                        val entriesForSupplier = supplierEntries.filter {
-                            it.supplierEmail.equals(supplier.email, ignoreCase = true)
+                    item {
+                        Button(
+                            onClick = onTapAddSupplier,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = semantic.profit, contentColor = Color.White),
+                            modifier = Modifier.fillMaxWidth().height(52.dp).testTag("manage_add_supplier_button")
+                        ) {
+                            Icon(Icons.Filled.Storefront, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("+ Add Party / Supplier (Route & Rate)", fontWeight = FontWeight.Bold)
                         }
-                        SupplierAccessCard(
-                            supplier = supplier,
-                            entries = entriesForSupplier,
-                            allBhadaEntries = bhadaEntries,
-                            onEdit = { onEditSupplier(supplier) },
-                            onApprove = { onApproveSupplier(supplier) },
-                            onReject = { onRejectSupplier(supplier) },
-                            onBlock = { onBlockSupplier(supplier) },
-                            onSharePartyLedgerPdf = { onSharePartyLedgerPdf(supplier) }
-                        )
+                    }
+
+                    if (partyDirectory.isEmpty()) {
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Abhi koi Party / Supplier add nahi hai. '+ Add Party' dabayein ya AI Scanner / Bhada se party entry karein.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(20.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        item {
+                            Text(
+                                text = "कुल ${partyDirectory.size} पार्टियां — किसी भी पार्टी पर टैप कर पूरा खाता व एडिट/डिलीट देखें",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        items(partyDirectory, key = { it.key }) { party ->
+                            PartyDirectoryRowCard(
+                                party = party,
+                                onOpenKhata = { selectedPartyKey = party.key },
+                                onSharePdf = {
+                                    onSharePartyLedgerPdfByName(
+                                        party.displayName,
+                                        party.linkedSupplier?.id.orEmpty(),
+                                        party.supplierEmail
+                                    )
+                                }
+                            )
+                        }
                     }
                 }
             }

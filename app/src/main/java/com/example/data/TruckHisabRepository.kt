@@ -1271,6 +1271,75 @@ class TruckHisabRepository(
         }
     }
 
+    suspend fun updateBhadaEntry(
+        ownerId: String,
+        entryId: String,
+        truck: Truck?,
+        partyName: String,
+        materialType: String,
+        routeNote: String,
+        billingMode: String,
+        weightTons: Double,
+        ratePerTon: Double,
+        amount: Double,
+        collectionType: String,
+        dateIso: String,
+        dateMillis: Long,
+        supplierName: String = "",
+        supplierEmail: String = ""
+    ): Result<Unit> {
+        val path = "fleets/$ownerId/bhada_entries/$entryId"
+        return try {
+            val uid = requireUserId()
+            require(uid == ownerId) { "Only Owner can edit bhada entries" }
+            val cleanParty = partyName.trim().take(100)
+            require(cleanParty.isNotBlank()) { "Party Name zaroori hai" }
+            require(amount > 0.0 && amount <= 100000000.0) { "Amount ₹0 se zyada hona chahiye" }
+            val cleanBillingMode = if (billingMode == BhadaBillingModes.PER_TON) {
+                BhadaBillingModes.PER_TON
+            } else {
+                BhadaBillingModes.FIXED
+            }
+            val cleanCollectionType = if (collectionType == CollectionTypes.NAGAD_CASH) {
+                CollectionTypes.NAGAD_CASH
+            } else {
+                CollectionTypes.BANK_CREDIT
+            }
+            val updateMap = mutableMapOf<String, Any>(
+                "partyName" to cleanParty,
+                "materialType" to materialType.trim().take(60),
+                "routeNote" to routeNote.trim().take(300),
+                "billingMode" to cleanBillingMode,
+                "weightTons" to weightTons.coerceIn(0.0, 1000000.0),
+                "ratePerTon" to ratePerTon.coerceIn(0.0, 100000000.0),
+                "amount" to amount,
+                "collectionType" to cleanCollectionType,
+                "dateIso" to dateIso,
+                "dateMillis" to dateMillis,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (truck != null) {
+                updateMap["truckId"] = truck.id
+                updateMap["truckNumber"] = truck.truckNumber.take(30)
+            }
+            if (supplierName.isNotBlank()) {
+                updateMap["supplierName"] = supplierName.trim().take(100)
+            }
+            if (supplierEmail.isNotBlank()) {
+                updateMap["supplierEmail"] = supplierEmail.trim().lowercase().take(120)
+            }
+            db.collection("fleets").document(ownerId).collection("bhada_entries").document(entryId)
+                .update(updateMap)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteBhadaEntry(ownerId: String, entryId: String): Result<Unit> {
         val path = "fleets/$ownerId/bhada_entries/$entryId"
         return try {

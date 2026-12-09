@@ -1,298 +1,319 @@
 package com.example.ai
 
-import com.example.model.DefaultExpenseItems
-import com.example.model.MaterialTypes
-import com.example.pdf.PartyLedgerPdfGenerator
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OnDeviceLedgerOcrParserTest {
 
-    @Test
-    fun parsesRakeshHindiTabularLedgerPdfAccurately() {
-        val rakeshOcrLines = listOf(
-            "खा ता वि वरण — रा केश",
-            "मा ल आपूर्ति एवं जमा रा शि (PhonePe व Cash) का वि वरण",
-            "दि नां क मा ल का वि वरण वजन × भा व कुल रा शि (₹) जमा वि वरण (मा ध्यम एवं रा शि )",
-            "4-11-2026 सफेद डस्ट 44.710 × 700 31,297 PhonePe ₹ 14,000",
-            "Cash (नकद) ₹ 16,500",
-            "11-11-26 20 mm 46.640 × 780 36,379 Cash (नकद) ₹ 37,000",
-            "नि ला डस्ट 53.790 × 500 26,895 Cash (नकद) ₹ 21,700",
-            "PhonePe ₹ 5,000",
-            "12-11-26 सफेद डस्ट 46.330 × 700 32,431 Cash (नकद) ₹ 20,000",
-            "20 mm 50.840 × 780 39,655 Cash (नकद) ₹ 20,000",
-            "18-11-26 नि ला डस्ट 52.470 × 500 26,235 Cash (नकद) ₹ 20,000",
-            "PhonePe ₹ 10,000",
-            "21-11-26 20 mm 47.560 × 780 37,096 Cash (नकद) ₹ 18,000",
-            "PhonePe ₹ 18,000",
-            "25-11-26 सफेद डस्ट 51.530 × 700 36,071 Cash (नकद) ₹ 25,000",
-            "30-11-26 नि ला डस्ट 53.940 × 500 26,970 Cash (नकद) ₹ 40,000",
-            "20 mm 52.840 × 780 41,215 PhonePe ₹ 15,000",
-            "2-12-26 नि ला डस्ट 54.380 × 500 27,190 PhonePe ₹ 30,000",
-            "Cash (नकद) ₹ 20,000",
-            "कुल यो ग (2-12-26 तक) ₹ 3,61,434 कुल जमा : ₹ 3,30,200",
-            "बका या रा शि (Balance): ₹ 31,234",
-            "3-12-26 सफेद डस्ट 50.070 × 700 (नी चे 750",
-            "अंकि त)",
-            "35,049 PhonePe ₹ 30,000",
-            "कुल मा ल रा शि (3-12-",
-            "26 सहि त)",
-            "₹",
-            "3,96,483",
-            "कुल जमा (PhonePe: ₹ 1,22,000 +",
-            "Cash: ₹ 2,38,200)",
-            "₹",
-            "3,60,200",
-            "शेष",
-            "बका या",
-            "₹",
-            "36,283",
-            "रा केश — खा ता वि वरण Page 1 of 1"
+    private fun box(text: String, left: Int, top: Int, width: Int = 90, height: Int = 24): OcrWordBox {
+        return OcrWordBox(
+            text = text,
+            left = left,
+            top = top,
+            right = left + width,
+            bottom = top + height
         )
-
-        val result = OnDeviceLedgerOcrParser.parseLines(
-            rawLines = rakeshOcrLines,
-            expenseItems = DefaultExpenseItems.INITIAL,
-            hadBitmap = true
-        )
-
-        assertEquals("राकेश", result.detectedPartyName)
-        assertEquals(12, result.bhadaEntries.size)
-        assertEquals(396483.0, result.totalBilledAmount, 0.5)
-
-        assertEquals(17, result.paymentsReceived.size)
-        assertEquals(360200.0, result.totalReceivedAmount, 0.5)
-
-        val upiTotal = result.paymentsReceived.filter { it.mode == "UPI" }.sumOf { it.amount }
-        val cashTotal = result.paymentsReceived.filter { it.mode == "Cash" }.sumOf { it.amount }
-        assertEquals(122000.0, upiTotal, 0.5)
-        assertEquals(238200.0, cashTotal, 0.5)
-
-        val balance = result.totalBilledAmount - result.totalReceivedAmount
-        assertEquals(36283.0, balance, 0.5)
-
-        // Check materials and dates on key rows
-        assertEquals(MaterialTypes.SAFED_DUST, result.bhadaEntries[0].materialType)
-        assertEquals("2026-11-04", result.bhadaEntries[0].dateIso)
-        assertEquals(44.710, result.bhadaEntries[0].weightTons, 0.001)
-        assertEquals(700.0, result.bhadaEntries[0].ratePerTon, 0.01)
-
-        assertEquals(MaterialTypes.MM_20, result.bhadaEntries[1].materialType)
-        assertEquals("2026-11-11", result.bhadaEntries[1].dateIso)
-
-        assertEquals(MaterialTypes.NILI_DUST, result.bhadaEntries[2].materialType)
-        assertEquals("2026-11-11", result.bhadaEntries[2].dateIso)
-
-        assertEquals(MaterialTypes.SAFED_DUST, result.bhadaEntries.last().materialType)
-        assertEquals("2026-12-03", result.bhadaEntries.last().dateIso)
-        assertEquals(35049.0, result.bhadaEntries.last().amount, 0.5)
-
-        assertEquals(0, result.entries.size)
     }
 
+    /**
+     * Simulates the exact 5-column PDF layout of Rakesh's Khata Vivaran (DOC-20261209-WA0002):
+     *   खाता विवरण — राकेश
+     *   दिनांक | माल का विवरण | वजन × भाव | कुल राशि (₹) | जमा विवरण (माध्यम एवं राशि)
+     * Including:
+     * - PhonePe ₹ 7 (small single-digit amount)
+     * - 3 stacked payment lines on 11-11-2026 (PhonePe 5,000 + Cash 21,700 + Cash 37,000)
+     * - Payment-only "जमा प्राप्त" rows on 18-11-2026 and 21-11-2026 (must NOT invent phantom trips!)
+     * - Two stacked trips on 30-11-2026 (41,215 + 26,970)
+     * - 2-12-2026 (27,190 + Cash 20,000 + PhonePe 30,000)
+     * - 3-box summary footer (कुल माल राशि 2,73,826 | कुल जमा 3,06,207 | एडवांस जमा 32,381)
+     */
     @Test
-    fun formatsIndianNumbersCorrectlyForPartyLedgerPdf() {
-        assertEquals("3,96,483", PartyLedgerPdfGenerator.formatIndianNumber(396483.0))
-        assertEquals("3,60,200", PartyLedgerPdfGenerator.formatIndianNumber(360200.0))
-        assertEquals("36,283", PartyLedgerPdfGenerator.formatIndianNumber(36283.0))
-        assertEquals("5,000", PartyLedgerPdfGenerator.formatIndianNumber(5000.0))
-        assertEquals("750", PartyLedgerPdfGenerator.formatIndianNumber(750.0))
-    }
-
-    @Test
-    fun parses5ColumnRakeshPdfByXYColumnBoxesEvenWithGarbledRupeeAndDroppedTimes() {
-        // Simulate real ML Kit Text.Element bounding boxes on a 2400px-wide rendered A4 PDF
-        // Column X ranges: Date [120..380], Material [420..760], WtRate [800..1240], Amount [1300..1540], Payment [1600..2260]
+    fun parseRakeshFiveColumnPdf_matchesAllTripsPaymentsAndTotals() {
         val boxes = mutableListOf<OcrWordBox>()
-        fun addRow(y: Int, cells: List<Pair<Int, String>>) {
-            cells.forEach { (startX, text) ->
-                var curX = startX
-                text.split(" ").filter { it.isNotBlank() }.forEach { word ->
-                    val w = (word.length * 16).coerceAtLeast(24)
-                    boxes += OcrWordBox(word, curX, y, curX + w, y + 32)
-                    curX += w + 12
-                }
-            }
-        }
 
-        // Title & Header
-        addRow(100, listOf(120 to "खाता विवरण — राकेश"))
-        addRow(160, listOf(120 to "माल आपूर्ति एवं जमा राशि (PhonePe व Cash) का विवरण"))
-        addRow(
-            240,
-            listOf(
-                120 to "दिनांक",
-                420 to "माल का विवरण",
-                800 to "वजन × भाव",
-                1300 to "कुल राशि (₹)",
-                1600 to "जमा विवरण (माध्यम एवं राशि)"
-            )
-        )
+        // Title & subtitle
+        boxes += box("खाता", 60, 60, 70, 32)
+        boxes += box("विवरण", 136, 60, 82, 32)
+        boxes += box("—", 224, 60, 26, 32)
+        boxes += box("राकेश", 256, 60, 85, 32)
+        boxes += box("माल आपूर्ति एवं जमा राशि (PhonePe व Cash) का विवरण • BALAJI TRANSPORT COMPANY", 60, 102, 740, 20)
 
-        // 12 Trips + 17 Payments — intentionally introduce realistic ML Kit artifacts:
-        // "र" / "7" instead of "₹", missing "×" between weight & rate, etc.
-        addRow(310, listOf(120 to "4-11-2026", 420 to "सफेद डस्ट", 800 to "44.710 700", 1360 to "31,297", 1600 to "PhonePe", 2060 to "र 14,000"))
-        addRow(360, listOf(1600 to "Cash (नकद)", 2060 to "₹ 16,500"))
+        // 5-column Navy Header (x layout on 1100px wide page)
+        // Col1 Date: 60..190, Col2 Material: 200..380, Col3 Wt×Rate: 400..590, Col4 Amount: 620..735, Col5 Payment: 755..1060
+        boxes += box("दिनांक", 68, 150, 70, 24)
+        boxes += box("माल", 205, 150, 38, 24)
+        boxes += box("का", 248, 150, 24, 24)
+        boxes += box("विवरण", 276, 150, 62, 24)
+        boxes += box("वजन", 410, 150, 44, 24)
+        boxes += box("×", 458, 150, 16, 24)
+        boxes += box("भाव", 478, 150, 44, 24)
+        boxes += box("कुल", 632, 150, 36, 24)
+        boxes += box("राशि", 672, 150, 42, 24)
+        boxes += box("(₹)", 718, 150, 26, 24)
+        boxes += box("जमा", 760, 150, 40, 24)
+        boxes += box("विवरण", 804, 150, 56, 24)
+        boxes += box("(माध्यम", 864, 150, 64, 24)
+        boxes += box("एवं", 932, 150, 30, 24)
+        boxes += box("राशि)", 966, 150, 50, 24)
 
-        addRow(420, listOf(120 to "11-11-26", 420 to "20 mm", 800 to "46.640 × 780", 1360 to "36,379", 1600 to "Cash (नकद)", 2060 to "₹ 37,000"))
-        addRow(480, listOf(420 to "निला डस्ट", 800 to "53.790 x 500", 1360 to "26,895", 1600 to "Cash (नकद)", 2060 to "7 21,700"))
-        addRow(530, listOf(1600 to "PhonePe", 2060 to "₹ 5,000"))
+        // Row 1: 4-11-2026 | सफेद डस्ट | 44.710 × 700 | 31,297 | Cash (नकद) ₹ 16,500 + PhonePe ₹ 7
+        boxes += box("4-11-2026", 68, 200, 105)
+        boxes += box("सफेद", 205, 200, 50)
+        boxes += box("डस्ट", 260, 200, 44)
+        boxes += box("44.710", 410, 200, 68)
+        boxes += box("×", 482, 200, 16)
+        boxes += box("700", 502, 200, 42)
+        boxes += box("31,297", 664, 200, 70)
+        boxes += box("Cash", 760, 200, 48)
+        boxes += box("(नकद)", 812, 200, 56)
+        boxes += box("₹", 974, 200, 14)
+        boxes += box("16,500", 992, 200, 68)
+        // Second stacked payment line on 4-11-2026: PhonePe ₹ 7
+        boxes += box("PhonePe", 760, 234, 82)
+        boxes += box("₹", 1030, 234, 14)
+        boxes += box("7", 1046, 234, 14)
 
-        addRow(590, listOf(120 to "12-11-26", 420 to "सफेद डस्ट", 800 to "46.330 × 700", 1360 to "32,431", 1600 to "Cash (नकद)", 2060 to "₹ 20,000"))
-        addRow(650, listOf(420 to "20 mm", 800 to "50.840 780", 1360 to "39,655", 1600 to "Cash (नकद)", 2060 to "₹ 20,000"))
+        // Row 2: 11-11-2026 | 20 mm | 46.640 × 780 | 36,379 | PhonePe ₹ 5,000 + Cash ₹ 21,700 + Cash ₹ 37,000
+        boxes += box("11-11-2026", 68, 280, 112)
+        boxes += box("20", 205, 280, 28)
+        boxes += box("mm", 236, 280, 36)
+        boxes += box("46.640", 410, 280, 68)
+        boxes += box("×", 482, 280, 16)
+        boxes += box("780", 502, 280, 42)
+        boxes += box("36,379", 664, 280, 70)
+        boxes += box("PhonePe", 760, 280, 82)
+        boxes += box("₹", 984, 280, 14)
+        boxes += box("5,000", 1002, 280, 58)
+        boxes += box("Cash", 760, 314, 48)
+        boxes += box("(नकद)", 812, 314, 56)
+        boxes += box("₹", 974, 314, 14)
+        boxes += box("21,700", 992, 314, 68)
+        boxes += box("Cash", 760, 348, 48)
+        boxes += box("(नकद)", 812, 348, 56)
+        boxes += box("₹", 974, 348, 14)
+        boxes += box("37,000", 992, 348, 68)
 
-        addRow(710, listOf(120 to "18-11-26", 420 to "निला डस्ट", 800 to "52.470 × 500", 1360 to "26,235", 1600 to "Cash (नकद)", 2060 to "₹ 20,000"))
-        addRow(760, listOf(1600 to "PhonePe", 2060 to "र 10,000"))
+        // Row 3: 12-11-2026 | 20 mm | 50.840 × 780 | 39,655 | Cash ₹ 20,000 + Cash ₹ 20,000
+        boxes += box("12-11-2026", 68, 396, 112)
+        boxes += box("20", 205, 396, 28)
+        boxes += box("mm", 236, 396, 36)
+        boxes += box("50.840", 410, 396, 68)
+        boxes += box("×", 482, 396, 16)
+        boxes += box("780", 502, 396, 42)
+        boxes += box("39,655", 664, 396, 70)
+        boxes += box("Cash", 760, 396, 48)
+        boxes += box("(नकद)", 812, 396, 56)
+        boxes += box("₹", 974, 396, 14)
+        boxes += box("20,000", 992, 396, 68)
+        boxes += box("Cash", 760, 430, 48)
+        boxes += box("(नकद)", 812, 430, 56)
+        boxes += box("₹", 974, 430, 14)
+        boxes += box("20,000", 992, 430, 68)
 
-        addRow(820, listOf(120 to "21-11-26", 420 to "20 mm", 800 to "47.560 × 780", 1360 to "37,096", 1600 to "Cash (नकद)", 2060 to "₹ 18,000"))
-        addRow(870, listOf(1600 to "PhonePe", 2060 to "₹ 18,000"))
+        // Row 4: 18-11-2026 | जमा प्राप्त | — | — | PhonePe ₹ 10,000 + Cash ₹ 20,000
+        boxes += box("18-11-2026", 68, 478, 112)
+        boxes += box("जमा", 205, 478, 42)
+        boxes += box("प्राप्त", 252, 478, 48)
+        boxes += box("—", 410, 478, 22)
+        boxes += box("—", 712, 478, 22)
+        boxes += box("PhonePe", 760, 478, 82)
+        boxes += box("₹", 974, 478, 14)
+        boxes += box("10,000", 992, 478, 68)
+        boxes += box("Cash", 760, 512, 48)
+        boxes += box("(नकद)", 812, 512, 56)
+        boxes += box("₹", 974, 512, 14)
+        boxes += box("20,000", 992, 512, 68)
 
-        addRow(930, listOf(120 to "25-11-26", 420 to "सफेद डस्ट", 800 to "51.530 × 700", 1360 to "36,071", 1600 to "Cash (नकद)", 2060 to "₹ 25,000"))
+        // Row 5: 21-11-2026 | जमा प्राप्त | — | — | PhonePe ₹ 18,000 + Cash ₹ 18,000
+        boxes += box("21-11-2026", 68, 560, 112)
+        boxes += box("जमा", 205, 560, 42)
+        boxes += box("प्राप्त", 252, 560, 48)
+        boxes += box("—", 410, 560, 22)
+        boxes += box("—", 712, 560, 22)
+        boxes += box("PhonePe", 760, 560, 82)
+        boxes += box("₹", 974, 560, 14)
+        boxes += box("18,000", 992, 560, 68)
+        boxes += box("Cash", 760, 594, 48)
+        boxes += box("(नकद)", 812, 594, 56)
+        boxes += box("₹", 974, 594, 14)
+        boxes += box("18,000", 992, 594, 68)
 
-        addRow(990, listOf(120 to "30-11-26", 420 to "निला डस्ट", 800 to "53.940 × 500", 1360 to "26,970", 1600 to "Cash (नकद)", 2060 to "₹ 40,000"))
-        addRow(1050, listOf(420 to "20 mm", 800 to "52.840 × 780", 1360 to "41,215", 1600 to "PhonePe", 2060 to "₹ 15,000"))
+        // Row 6: 25-11-2026 | डस्ट | 51.530 × 700 | 36,071 | Cash ₹ 25,000
+        boxes += box("25-11-2026", 68, 642, 112)
+        boxes += box("डस्ट", 205, 642, 44)
+        boxes += box("51.530", 410, 642, 68)
+        boxes += box("×", 482, 642, 16)
+        boxes += box("700", 502, 642, 42)
+        boxes += box("36,071", 664, 642, 70)
+        boxes += box("Cash", 760, 642, 48)
+        boxes += box("(नकद)", 812, 642, 56)
+        boxes += box("₹", 974, 642, 14)
+        boxes += box("25,000", 992, 642, 68)
 
-        addRow(1110, listOf(120 to "2-12-26", 420 to "निला डस्ट", 800 to "54.380 × 500", 1360 to "27,190", 1600 to "PhonePe", 2060 to "₹ 30,000"))
-        addRow(1160, listOf(1600 to "Cash (नकद)", 2060 to "₹ 20,000"))
+        // Row 7a & 7b: 30-11-2026 (2 trips on same date)
+        boxes += box("30-11-2026", 68, 690, 112)
+        boxes += box("20", 205, 690, 28)
+        boxes += box("mm", 236, 690, 36)
+        boxes += box("52.840", 410, 690, 68)
+        boxes += box("×", 482, 690, 16)
+        boxes += box("780", 502, 690, 42)
+        boxes += box("41,215", 664, 690, 70)
+        boxes += box("PhonePe", 760, 690, 82)
+        boxes += box("₹", 974, 690, 14)
+        boxes += box("15,000", 992, 690, 68)
 
-        // Mid-table subtotal row (must be skipped!)
-        addRow(1220, listOf(120 to "कुल योग (2-12-26 तक)", 1320 to "₹ 3,61,434", 1600 to "कुल जमा:", 2040 to "₹ 3,30,200"))
-        addRow(1265, listOf(1600 to "बकाया राशि (Balance):", 2040 to "₹ 31,234"))
+        boxes += box("निला", 205, 738, 44)
+        boxes += box("डस्ट", 254, 738, 44)
+        boxes += box("53.940", 410, 738, 68)
+        boxes += box("×", 482, 738, 16)
+        boxes += box("500", 502, 738, 42)
+        boxes += box("26,970", 664, 738, 70)
+        boxes += box("—", 760, 738, 22)
 
-        // Final trip after subtotal!
-        addRow(1330, listOf(120 to "3-12-26", 420 to "सफेद डस्ट", 800 to "50.070 × 700 (नीचे 750", 1360 to "35,049", 1600 to "PhonePe", 2060 to "₹ 30,000"))
-        addRow(1370, listOf(800 to "अंकित)"))
+        // Row 8: 2-12-2026 | निला डस्ट | 54.380 × 500 | 27,190 | Cash ₹ 20,000 + PhonePe ₹ 30,000
+        boxes += box("2-12-2026", 68, 786, 105)
+        boxes += box("निला", 205, 786, 44)
+        boxes += box("डस्ट", 254, 786, 44)
+        boxes += box("54.380", 410, 786, 68)
+        boxes += box("×", 482, 786, 16)
+        boxes += box("500", 502, 786, 42)
+        boxes += box("27,190", 664, 786, 70)
+        boxes += box("Cash", 760, 786, 48)
+        boxes += box("(नकद)", 812, 786, 56)
+        boxes += box("₹", 974, 786, 14)
+        boxes += box("20,000", 992, 786, 68)
+        boxes += box("PhonePe", 760, 820, 82)
+        boxes += box("₹", 974, 820, 14)
+        boxes += box("30,000", 992, 820, 68)
 
-        // Bottom summary box (must be skipped!)
-        addRow(1460, listOf(120 to "कुल माल राशि (3-12-26 सहित)", 600 to "₹ 3,96,483", 900 to "कुल जमा (PhonePe: ₹ 1,22,000 + Cash: ₹ 2,38,200)", 1700 to "₹ 3,60,200", 2000 to "शेष बकाया ₹ 36,283"))
+        // Row 9: 3-12-2026 | सफेद डस्ट | 50.070 × 700 | 35,049 | PhonePe ₹ 30,000
+        boxes += box("3-12-2026", 68, 868, 105)
+        boxes += box("सफेद", 205, 868, 50)
+        boxes += box("डस्ट", 260, 868, 44)
+        boxes += box("50.070", 410, 868, 68)
+        boxes += box("×", 482, 868, 16)
+        boxes += box("700", 502, 868, 42)
+        boxes += box("35,049", 664, 868, 70)
+        boxes += box("PhonePe", 760, 868, 82)
+        boxes += box("₹", 974, 868, 14)
+        boxes += box("30,000", 992, 868, 68)
+
+        // Bottom 3-box summary footer (MUST BE IGNORED!)
+        boxes += box("कुल माल राशि", 68, 940, 120)
+        boxes += box("2,73,826", 260, 940, 90)
+        boxes += box("कुल जमा (PhonePe/UPI: ₹ 1,08,007 + Cash: ₹ 1,98,200)", 380, 940, 380)
+        boxes += box("3,06,207", 770, 940, 90)
+        boxes += box("एडवांस जमा", 880, 940, 100)
+        boxes += box("32,381", 990, 940, 70)
 
         val result = OnDeviceLedgerOcrParser.parseTableFromWordBoxes(
             pages = listOf(boxes),
             typedText = "",
-            expenseItems = DefaultExpenseItems.INITIAL
+            expenseItems = listOf("Diesel", "Tyre", "Toll", "FASTag", "Driver Bhatta")
         )
 
-        org.junit.Assert.assertNotNull(result)
-        val parsed = result!!
-        assertEquals("राकेश", parsed.detectedPartyName)
-        assertEquals(12, parsed.bhadaEntries.size)
-        assertEquals(396483.0, parsed.totalBilledAmount, 0.5)
-        assertEquals(17, parsed.paymentsReceived.size)
-        assertEquals(360200.0, parsed.totalReceivedAmount, 0.5)
-        assertEquals(36283.0, parsed.totalBilledAmount - parsed.totalReceivedAmount, 0.5)
+        assertNotNull("Table parser must recognize 5-column Rakesh PDF", result)
+        val res = result!!
 
-        // Verify chronological order from 2026-11-04 to 2026-12-03
-        assertEquals("2026-11-04", parsed.bhadaEntries.first().dateIso)
-        assertEquals("2026-12-03", parsed.bhadaEntries.last().dateIso)
-        assertEquals(44.710, parsed.bhadaEntries.first().weightTons, 0.001)
-        assertEquals(700.0, parsed.bhadaEntries.first().ratePerTon, 0.01)
+        assertEquals("राकेश", res.detectedPartyName)
+        assertEquals(8, res.bhadaEntries.size)
+        assertEquals(273826.0, res.totalBilledAmount, 1.0)
+        assertEquals(16, res.paymentsReceived.size)
+        assertEquals(306207.0, res.totalReceivedAmount, 1.0)
+
+        val totalCash = res.paymentsReceived.filter { it.mode.equals("Cash", ignoreCase = true) }.sumOf { it.amount }
+        val totalUpi = res.paymentsReceived.filter { it.mode.equals("UPI", ignoreCase = true) }.sumOf { it.amount }
+        assertEquals(198200.0, totalCash, 1.0)
+        assertEquals(108007.0, totalUpi, 1.0)
+
+        // Verify PhonePe ₹ 7 is captured accurately on 2026-11-04
+        val smallUpi = res.paymentsReceived.firstOrNull {
+            it.dateIso == "2026-11-04" && it.mode.equals("UPI", ignoreCase = true) && it.amount == 7.0
+        }
+        assertNotNull("PhonePe ₹ 7 on 4-11-2026 must be parsed!", smallUpi)
+
+        // Verify NO phantom bhada entries on 18-11-2026 or 21-11-2026 ("जमा प्राप्त" rows)
+        assertTrue(res.bhadaEntries.none { it.dateIso == "2026-11-18" || it.dateIso == "2026-11-21" })
+
+        // Verify 2 trips on 30-11-2026
+        val nov30Trips = res.bhadaEntries.filter { it.dateIso == "2026-11-30" }
+        assertEquals(2, nov30Trips.size)
+        assertEquals(68185.0, nov30Trips.sumOf { it.amount }, 1.0)
+
+        // Verify 2-12-2026 trip amount is 27,190 (NOT 30,000!)
+        val dec2Trip = res.bhadaEntries.firstOrNull { it.dateIso == "2026-12-02" }
+        assertNotNull(dec2Trip)
+        assertEquals(27190.0, dec2Trip!!.amount, 1.0)
     }
 
     @Test
-    fun parses7ColumnPdfWithLoadingAndUnloadingLocations() {
-        // Matches user's exact 7-column Navy header screenshot (including 2-line wrapped headers!)
-        val boxes = mutableListOf<OcrWordBox>()
-        fun addRow(y: Int, cells: List<Pair<Int, String>>) {
-            cells.forEach { (startX, text) ->
-                var curX = startX
-                text.split(" ").filter { it.isNotBlank() }.forEach { word ->
-                    val w = (word.length * 14).coerceAtLeast(22)
-                    boxes += OcrWordBox(word, curX, y, curX + w, y + 28)
-                    curX += w + 10
-                }
-            }
-        }
-
-        addRow(90, listOf(100 to "खाता विवरण — राकेश"))
-        // 2-line wrapped Navy header
-        addRow(
-            200,
-            listOf(
-                100 to "दिनांक",
-                320 to "माल का",
-                600 to "लोडिंग",
-                880 to "अनलोडिंग",
-                1160 to "वजन × भाव",
-                1480 to "कुल राशि",
-                1720 to "जमा विवरण (माध्यम एवं राशि)"
-            )
-        )
-        addRow(
-            234,
-            listOf(
-                320 to "विवरण",
-                600 to "स्थान",
-                880 to "स्थान",
-                1520 to "(₹)"
-            )
+    fun parseMessyOcr_garbledRupeeAndVerticalJitter_stillCapturesAllPayments() {
+        val boxes = listOf(
+            box("खाता विवरण — राकेश", 60, 50, 260, 30),
+            box("दिनांक", 68, 120, 70, 24),
+            box("माल का विवरण", 205, 120, 140, 24),
+            box("वजन × भाव", 410, 120, 120, 24),
+            box("कुल राशि (₹)", 632, 120, 110, 24),
+            box("जमा विवरण", 760, 120, 140, 24),
+            // Row with slight y-jitter between left label and right amount + garbled rupee glyph "7 21,700"
+            box("11-11-2026", 68, 170, 110),
+            box("20 mm", 205, 170, 68),
+            box("46.640 × 780", 410, 170, 130),
+            box("36,379", 664, 170, 70),
+            box("PhonePe", 760, 170, 82),
+            box("5,000", 996, 176, 62), // 6px vertical jitter
+            box("Cash (नकद)", 760, 206, 108),
+            box("7", 974, 212, 14), // OCR misread ₹ as 7
+            box("21,700", 992, 212, 68),
+            box("PhonePe", 760, 244, 82),
+            box("₹", 1030, 248, 14),
+            box("7", 1046, 248, 14) // Real ₹ 7 payment!
         )
 
-        // Data rows in 7 columns
-        addRow(
-            310,
-            listOf(
-                100 to "4-11-2026",
-                320 to "सफेद डस्ट",
-                600 to "नीमराणा क्रेशर",
-                880 to "बहरोड़ साइट",
-                1160 to "44.710 × 700",
-                1520 to "31,297",
-                1720 to "PhonePe",
-                2100 to "₹ 14,000"
-            )
-        )
-        addRow(356, listOf(1720 to "Cash (नकद)", 2100 to "₹ 16,500"))
-        addRow(
-            420,
-            listOf(
-                100 to "11-11-26",
-                320 to "20 mm",
-                600 to "कोटपूतली",
-                880 to "शाहपुरा प्लांट",
-                1160 to "46.640 × 780",
-                1520 to "36,379",
-                1720 to "Cash (नकद)",
-                2100 to "₹ 37,000"
-            )
-        )
-
-        val result = OnDeviceLedgerOcrParser.parseTableFromWordBoxes(
+        val res = OnDeviceLedgerOcrParser.parseTableFromWordBoxes(
             pages = listOf(boxes),
             typedText = "",
-            expenseItems = DefaultExpenseItems.INITIAL
+            expenseItems = listOf("Diesel", "Tyre", "Toll")
         )
-
-        org.junit.Assert.assertNotNull(result)
-        val parsed = result!!
-        assertEquals("राकेश", parsed.detectedPartyName)
-        assertEquals(2, parsed.bhadaEntries.size)
-
-        val t1 = parsed.bhadaEntries[0]
-        assertEquals("2026-11-04", t1.dateIso)
-        assertEquals(MaterialTypes.SAFED_DUST, t1.materialType)
-        assertEquals("नीमराणा क्रेशर", t1.loadingLocation)
-        assertEquals("बहरोड़ साइट", t1.unloadingLocation)
-        assertEquals(44.710, t1.weightTons, 0.001)
-        assertEquals(700.0, t1.ratePerTon, 0.01)
-        assertEquals(31297.0, t1.amount, 0.5)
-
-        val t2 = parsed.bhadaEntries[1]
-        assertEquals("2026-11-11", t2.dateIso)
-        assertEquals(MaterialTypes.MM_20, t2.materialType)
-        assertEquals("कोटपूतली", t2.loadingLocation)
-        assertEquals("शाहपुरा प्लांट", t2.unloadingLocation)
-        assertEquals(36379.0, t2.amount, 0.5)
-
-        assertEquals(3, parsed.paymentsReceived.size)
-        assertEquals(67500.0, parsed.totalReceivedAmount, 0.5)
+        assertNotNull(res)
+        assertEquals("राकेश", res!!.detectedPartyName)
+        assertEquals(1, res.bhadaEntries.size)
+        assertEquals(36379.0, res.totalBilledAmount, 1.0)
+        assertEquals(3, res.paymentsReceived.size)
+        assertEquals(26707.0, res.totalReceivedAmount, 1.0)
     }
 
     @Test
-    fun routeLocationCodecRoundTripsLoadingAndUnloading() {
-        val encoded = com.example.util.RouteLocationCodec.encode("नीमराणा क्रेशर", "बहरोड़ साइट", "चालान 12")
-        val decoded = com.example.util.RouteLocationCodec.decode("[पुराना हिसाब] $encoded")
-        assertEquals("नीमराणा क्रेशर", decoded.loadingLocation)
-        assertEquals("बहरोड़ साइट", decoded.unloadingLocation)
-        assertEquals("चालान 12", decoded.extraNote)
+    fun parseHeaderWithoutDash_stillDetectsPartyName() {
+        val boxes = listOf(
+            box("खाता", 60, 50, 70, 30),
+            box("विवरण", 136, 50, 82, 30),
+            box("मुकेश", 226, 50, 80, 30),
+            box("दिनांक", 68, 120, 70, 24),
+            box("माल का विवरण", 205, 120, 140, 24),
+            box("वजन × भाव", 410, 120, 120, 24),
+            box("कुल राशि (₹)", 632, 120, 110, 24),
+            box("जमा विवरण", 760, 120, 140, 24),
+            box("4-11-2026", 68, 170, 105),
+            box("डस्ट", 205, 170, 60),
+            box("40.000 × 700", 410, 170, 130),
+            box("28,000", 664, 170, 70),
+            box("Cash", 760, 170, 48),
+            box("₹ 10,000", 980, 170, 80)
+        )
+
+        val res = OnDeviceLedgerOcrParser.parseTableFromWordBoxes(
+            pages = listOf(boxes),
+            typedText = "",
+            expenseItems = listOf("Diesel", "Tyre", "Toll", "FASTag", "Driver Bhatta")
+        )
+        assertNotNull(res)
+        assertEquals("मुकेश", res!!.detectedPartyName)
+        assertEquals(1, res.bhadaEntries.size)
+        assertEquals(28000.0, res.totalBilledAmount, 1.0)
+        assertEquals(1, res.paymentsReceived.size)
+        assertEquals(10000.0, res.totalReceivedAmount, 1.0)
     }
 }

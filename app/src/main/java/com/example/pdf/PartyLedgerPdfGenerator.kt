@@ -145,13 +145,36 @@ object PartyLedgerPdfGenerator {
                 isAntiAlias = true
             }
 
-            // 2. Always render BOTH Cash (नकद) and PhonePe stacked inside जमा विवरण (माध्यम एवं राशि)
+            val approvedPaymentsByDate = matchedSupplier
+                .filter { it.entryType == SupplierEntryTypes.PAYMENT }
+                .groupBy { it.dateIso }
+
+            // 2. Render every individual Cash (नकद) / PhonePe / Bank payment line on the first row of each date
             val rows = matchedLedger.rows.map { r ->
                 val paymentLines = buildList {
-                    add(LedgerPaymentItem(r.dateIso, "CASH", "Cash (नकद)", r.cashAmount))
-                    add(LedgerPaymentItem(r.dateIso, "UPI", "PhonePe", r.phonePeAmount))
-                    if (r.bankAmount > 0.0) {
-                        add(LedgerPaymentItem(r.dateIso, "BANK", "Bank", r.bankAmount))
+                    if (r.isFirstRowOfDateGroup) {
+                        val datePays = approvedPaymentsByDate[r.dateIso].orEmpty()
+                        if (datePays.isNotEmpty()) {
+                            datePays.forEach { se ->
+                                val cat = SupplierLedgerMatcher.classifyPaymentCategory("${se.itemTitle} ${se.note}")
+                                val lbl = when (cat) {
+                                    "UPI" -> "PhonePe"
+                                    "BANK" -> "Bank"
+                                    else -> "Cash (नकद)"
+                                }
+                                add(LedgerPaymentItem(r.dateIso, cat, lbl, se.amount))
+                            }
+                        } else {
+                            if (r.cashAmount > 0.0) {
+                                add(LedgerPaymentItem(r.dateIso, "CASH", "Cash (नकद)", r.cashAmount))
+                            }
+                            if (r.phonePeAmount > 0.0) {
+                                add(LedgerPaymentItem(r.dateIso, "UPI", "PhonePe", r.phonePeAmount))
+                            }
+                            if (r.bankAmount > 0.0) {
+                                add(LedgerPaymentItem(r.dateIso, "BANK", "Bank", r.bankAmount))
+                            }
+                        }
                     }
                 }
                 val h = computeRowHeight(
