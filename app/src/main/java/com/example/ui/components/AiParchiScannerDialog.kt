@@ -984,11 +984,33 @@ fun AiParchiScannerDialog(
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text(
-                                        text = "इस फोटो में कोई ट्रिप, जमा रकम या खर्चा स्पष्ट नहीं मिला। कृपया साफ रोशनी में दोबारा फोटो लें।",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.padding(12.dp)
-                                    )
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = scanState.result.summaryNote.ifBlank {
+                                                "इस फोटो में कोई ट्रिप, जमा रकम या खर्चा स्पष्ट नहीं मिला। कृपया साफ रोशनी में दोबारा फोटो लें या नीचे सीधे बिल लिखें।"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        Button(
+                                            onClick = {
+                                                localError = null
+                                                isDirectEntryMode = true
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = semantic.profit,
+                                                contentColor = Color.White
+                                            ),
+                                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                                        ) {
+                                            Icon(Icons.Filled.EditNote, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("सीधे पुराना बिल लिखें (फोटो व सामान के साथ)", fontWeight = FontWeight.Bold)
+                                        }
+                                    }
                                 }
                             } else {
                                 if (scanState.result.summaryNote.isNotBlank()) {
@@ -998,7 +1020,7 @@ fun AiParchiScannerDialog(
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Text(
-                                            text = "AI सारांश: ${scanState.result.summaryNote}",
+                                            text = scanState.result.summaryNote,
                                             style = MaterialTheme.typography.bodySmall,
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.onSurface,

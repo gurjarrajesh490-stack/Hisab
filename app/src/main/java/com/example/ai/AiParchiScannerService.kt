@@ -345,12 +345,20 @@ class AiParchiScannerService {
             throw IllegalArgumentException("Pehle purane hisab ke panne ki photo lein ya text likhein.")
         }
 
-        // Verify App Check token health up front so cold-start reCAPTCHA hiccups recover
-        // automatically and real underlying errors are never masked as a generic dummy-token error.
+        // Verify App Check token health up front. On AI Studio Preview & Google Play builds,
+        // Firebase AI Logic (Gemini) runs as the primary multimodal reader.
+        // On sideloaded APKs where Google App Check rejects attestation (HTTP 403), seamlessly
+        // switch to real on-device Google ML Kit Devanagari+Latin OCR so bill scanning still works!
         val preflight = com.example.util.ensureAppCheckReadyForAi(context, forceRefresh = false)
         if (!preflight.ok) {
-            throw IllegalStateException(
-                "App Check verify nahi ho paya (${preflight.buildType}/${preflight.providerMode}): ${preflight.errorDetail}"
+            Log.w(
+                TAG,
+                "App Check unavailable (${preflight.buildType}/${preflight.providerMode}); running on-device ML Kit OCR."
+            )
+            return OnDeviceLedgerOcrParser.scanAndParse(
+                bitmap = bitmap,
+                typedText = typedText,
+                expenseItems = expenseItems
             )
         }
 
@@ -375,13 +383,15 @@ class AiParchiScannerService {
             }
         } catch (e: Exception) {
             val lower = e.message.orEmpty().lowercase()
-            if ("app check" in lower) {
+            if ("app check" in lower || "attestation" in lower || "403" in lower) {
                 Log.w(TAG, "Gemini rejected App Check token; forcing fresh token retry once.", e)
                 val refreshed = com.example.util.ensureAppCheckReadyForAi(context, forceRefresh = true)
                 if (!refreshed.ok) {
-                    throw IllegalStateException(
-                        "App Check verify nahi ho paya (${refreshed.buildType}/${refreshed.providerMode}): ${refreshed.errorDetail}",
-                        e
+                    Log.w(TAG, "Refreshed App Check still rejected; running on-device ML Kit OCR.")
+                    return OnDeviceLedgerOcrParser.scanAndParse(
+                        bitmap = bitmap,
+                        typedText = typedText,
+                        expenseItems = expenseItems
                     )
                 }
                 try {
@@ -396,9 +406,11 @@ class AiParchiScannerService {
                         buffer.toString()
                     }
                 } catch (retryEx: Exception) {
-                    throw IllegalStateException(
-                        "${retryEx.message ?: "App Check token invalid"} (${refreshed.buildType}/${refreshed.providerMode})",
-                        retryEx
+                    Log.w(TAG, "Gemini retry failed after App Check refresh; running on-device ML Kit OCR.", retryEx)
+                    return OnDeviceLedgerOcrParser.scanAndParse(
+                        bitmap = bitmap,
+                        typedText = typedText,
+                        expenseItems = expenseItems
                     )
                 }
             } else {
@@ -407,7 +419,11 @@ class AiParchiScannerService {
         }
 
         if (jsonString.isBlank()) {
-            throw IllegalStateException("AI ne koi response nahi diya. Dubara koshish karein.")
+            return OnDeviceLedgerOcrParser.scanAndParse(
+                bitmap = bitmap,
+                typedText = typedText,
+                expenseItems = expenseItems
+            )
         }
 
         return parseStructuredResponse(jsonString, expenseItems)
