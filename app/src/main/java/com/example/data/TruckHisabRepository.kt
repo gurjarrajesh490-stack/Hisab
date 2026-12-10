@@ -1013,7 +1013,7 @@ class TruckHisabRepository(
                 mapOf(
                     "ownerId" to workspace.ownerId,
                     "truckId" to truck.id,
-                    "truckNumber" to truck.truckNumber.take(30),
+                    "truckNumber" to truck.truckNumber.trim().let { if (it.length < 3) it.padEnd(3, '-') else it }.take(30),
                     "expenseName" to cleanExpenseName,
                     "amount" to amount,
                     "approvedAmount" to amount,
@@ -1153,6 +1153,69 @@ class TruckHisabRepository(
                     "captureLocation" to captureLocation.trim().take(220),
                     "status" to ApprovalStatus.PENDING,
                     "rejectionReason" to "",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateExpense(
+        ownerId: String,
+        expenseId: String,
+        truck: Truck,
+        expenseName: String,
+        amount: Double,
+        dateIso: String,
+        dateMillis: Long,
+        note: String,
+        parchiPhotoBase64: String,
+        meterPhotoBase64: String = "",
+        odometerKm: Double = 0.0,
+        dieselLiters: Double = 0.0,
+        liveCameraCapture: Boolean = false,
+        captureTimeText: String = "",
+        captureLocation: String = "",
+        reviewerName: String
+    ): Result<Unit> {
+        val path = "fleets/$ownerId/expenses/$expenseId"
+        return try {
+            val uid = requireUserId()
+            require(uid == ownerId) { "Only Owner can edit expenses" }
+            val cleanExpenseName = expenseName.trim().take(60)
+            require(cleanExpenseName.isNotBlank()) { "Expense name zaroori hai" }
+            require(amount > 0.0 && amount <= 100000000.0) { "Amount ₹0 se zyada hona chahiye" }
+            require(dateIso.length == 10 && dateMillis > 0L) { "Valid date select karein" }
+            require(parchiPhotoBase64.length <= 200000) { "Parchi photo size limit se zyada hai" }
+            require(meterPhotoBase64.length <= 200000) { "Meter photo size limit se zyada hai" }
+            val safeTruckNumber = truck.truckNumber.trim().let { if (it.length < 3) it.padEnd(3, '-') else it }.take(30)
+
+            db.collection("fleets").document(ownerId).collection("expenses").document(expenseId).update(
+                mapOf(
+                    "truckId" to truck.id,
+                    "truckNumber" to safeTruckNumber,
+                    "expenseName" to cleanExpenseName,
+                    "amount" to amount,
+                    "approvedAmount" to amount,
+                    "dateIso" to dateIso,
+                    "dateMillis" to dateMillis,
+                    "note" to note.trim().take(500),
+                    "parchiPhotoBase64" to parchiPhotoBase64,
+                    "meterPhotoBase64" to meterPhotoBase64,
+                    "odometerKm" to odometerKm.coerceIn(0.0, 100000000.0),
+                    "dieselLiters" to dieselLiters.coerceIn(0.0, 1000000.0),
+                    "liveCameraCapture" to liveCameraCapture,
+                    "captureTimeText" to captureTimeText.trim().take(80),
+                    "captureLocation" to captureLocation.trim().take(220),
+                    "status" to ApprovalStatus.APPROVED,
+                    "rejectionReason" to "",
+                    "reviewedByName" to reviewerName.trim().ifBlank { "Owner" }.take(60),
+                    "reviewedAtMillis" to System.currentTimeMillis(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()

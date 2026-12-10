@@ -132,6 +132,7 @@ fun OwnerManageScreen(
     onRenamePartyRecords: (oldName: String, newName: String, bhadaIds: List<String>, supplierEntryIds: List<String>, linkedSupplierId: String) -> Unit = { _, _, _, _, _ -> },
     onTapAddPartner: () -> Unit,
     onDeletePartner: (String) -> Unit,
+    onShareAllPartiesBillPdf: (PartnerProfitBreakdown?) -> Unit = {},
     onTapAddOwnerNikasi: () -> Unit,
     onEditOwnerNikasi: (OwnerWithdrawal) -> Unit,
     onDeleteOwnerNikasi: (String) -> Unit,
@@ -356,20 +357,41 @@ fun OwnerManageScreen(
                     }
                 } else {
                     item {
-                        Button(
-                            onClick = onTapAddSupplier,
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = semantic.profit, contentColor = Color.White),
-                            modifier = Modifier.fillMaxWidth().testTag("manage_add_supplier_button")
-                        ) {
-                            Icon(Icons.Filled.Storefront, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "+ नई पार्टी जोड़ें (Add Party)",
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 2
-                            )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = onTapAddSupplier,
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = semantic.profit, contentColor = Color.White),
+                                modifier = Modifier.fillMaxWidth().testTag("manage_add_supplier_button")
+                            ) {
+                                Icon(Icons.Filled.Storefront, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "+ नई पार्टी जोड़ें (Add Party)",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2
+                                )
+                            }
+                            if (partyDirectory.isNotEmpty()) {
+                                val allPartyBillTotal = partyDirectory.sumOf { it.totalMalAmount }
+                                OutlinedButton(
+                                    onClick = { onShareAllPartiesBillPdf(null) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("party_tab_share_all_parties_pdf_button")
+                                ) {
+                                    Icon(Icons.Filled.Share, contentDescription = "सभी पार्टी का कुल बिल PDF शेयर करें", modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "सभी पार्टी कुल बिल PDF शेयर करें (${InrFormatter.format(allPartyBillTotal)})",
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 2
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -425,20 +447,78 @@ fun OwnerManageScreen(
 
             ManageSection.PARTNERS -> {
                 item {
-                    Button(
-                        onClick = onTapAddPartner,
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = semantic.heroStart, contentColor = Color.White),
-                        modifier = Modifier.fillMaxWidth().testTag("manage_add_partner_button")
-                    ) {
-                        Icon(Icons.Filled.Groups, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "+ Add Partner (Truck / Overall Fleet)",
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 2
-                        )
+                    val allPartiesBill = partyDirectory.sumOf { it.totalMalAmount }
+                    val allPartiesPaid = partyDirectory.sumOf { it.totalPaid }
+                    val allPartiesDue = allPartiesBill - allPartiesPaid
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        // Prominent All-Party Total Bill PDF Share Card for Partners!
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFF162A5B)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "पार्टनर को भेजें — सभी पार्टी का कुल बिल",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color.White
+                                        )
+                                        Text(
+                                            text = "${partyDirectory.size} पार्टियाँ • कुल बिल ${InrFormatter.format(allPartiesBill)} • शेष ${InrFormatter.format(kotlin.math.abs(allPartiesDue))}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.85f)
+                                        )
+                                    }
+                                }
+                                Button(
+                                    onClick = { onShareAllPartiesBillPdf(null) },
+                                    enabled = partyDirectory.isNotEmpty(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = semantic.profit,
+                                        contentColor = Color.White
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("partner_share_all_parties_pdf_button")
+                                ) {
+                                    Icon(Icons.Filled.Share, contentDescription = "पार्टनर को सभी पार्टी बिल PDF शेयर करें", modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "All Party Total Bill PDF शेयर करें",
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        Button(
+                            onClick = onTapAddPartner,
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = semantic.heroStart, contentColor = Color.White),
+                            modifier = Modifier.fillMaxWidth().testTag("manage_add_partner_button")
+                        ) {
+                            Icon(Icons.Filled.Groups, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "+ Add Partner (Truck / Overall Fleet)",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2
+                            )
+                        }
                     }
                 }
 
@@ -461,6 +541,8 @@ fun OwnerManageScreen(
                     items(summary.partnerBreakdowns, key = { it.partner.id }) { pb ->
                         PartnerBreakdownCard(
                             breakdown = pb,
+                            hasParties = partyDirectory.isNotEmpty(),
+                            onShareAllPartiesPdf = { onShareAllPartiesBillPdf(pb) },
                             onDelete = { onDeletePartner(pb.partner.id) }
                         )
                     }
@@ -833,6 +915,8 @@ private fun StaffAccessCard(
 @Composable
 private fun PartnerBreakdownCard(
     breakdown: PartnerProfitBreakdown,
+    hasParties: Boolean = true,
+    onShareAllPartiesPdf: () -> Unit = {},
     onDelete: () -> Unit
 ) {
     val semantic = LocalTruckSemanticColors.current
@@ -887,6 +971,24 @@ private fun PartnerBreakdownCard(
             }
             if (p.notes.isNotBlank()) {
                 Text(p.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Button(
+                onClick = onShareAllPartiesPdf,
+                enabled = hasParties,
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF162A5B), contentColor = Color.White),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("partner_card_share_bill_pdf_${p.id}")
+            ) {
+                Icon(Icons.Filled.Share, contentDescription = "${p.partnerName} को सभी पार्टी का कुल बिल PDF भेजें", modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "${p.partnerName} को All Party Bill PDF शेयर करें",
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
             }
         }
     }

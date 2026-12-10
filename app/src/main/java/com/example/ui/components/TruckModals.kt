@@ -80,6 +80,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.model.AccessStatus
+import com.example.model.ApprovalStatus
 import com.example.model.BhadaBillingModes
 import com.example.model.BhadaEntry
 import com.example.model.CashHandover
@@ -181,6 +182,7 @@ fun QuickExpenseEntryDialog(
     preselectedTruckId: String? = null,
     initialAmount: Double? = null,
     initialNote: String = "",
+    editingExpense: TruckExpense? = null,
     resubmitExpense: TruckExpense? = null,
     supplierRoutes: List<SupplierRoutePreset> = emptyList(),
     isOwner: Boolean,
@@ -205,14 +207,15 @@ fun QuickExpenseEntryDialog(
     val semantic = LocalTruckSemanticColors.current
     val language = LocalAppLanguage.current
     val strings = LocalAppStrings.current
+    val existingExpense = editingExpense ?: resubmitExpense
 
     var selectedTruck by remember {
         mutableStateOf(
-            trucks.firstOrNull { it.id == (resubmitExpense?.truckId ?: preselectedTruckId) }
+            trucks.firstOrNull { it.id == (existingExpense?.truckId ?: preselectedTruckId) }
                 ?: trucks.firstOrNull()
         )
     }
-    val initialSelectedName = resubmitExpense?.expenseName
+    val initialSelectedName = existingExpense?.expenseName
         ?: initialExpenseName.ifBlank { expenseItems.firstOrNull().orEmpty() }
     var expenseName by remember { mutableStateOf(initialSelectedName) }
     var expenseCodeText by remember {
@@ -221,17 +224,21 @@ fun QuickExpenseEntryDialog(
         )
     }
     var amountText by remember {
-        val defaultAmt = resubmitExpense?.amount?.takeIf { it > 0 } ?: initialAmount?.takeIf { it > 0 }
+        val defaultAmt = editingExpense?.let {
+            if (it.status == ApprovalStatus.APPROVED && it.approvedAmount > 0.0) it.approvedAmount else it.amount
+        }?.takeIf { it > 0 }
+            ?: resubmitExpense?.amount?.takeIf { it > 0 }
+            ?: initialAmount?.takeIf { it > 0 }
         mutableStateOf(defaultAmt?.let { formatCleanDecimal(it) }.orEmpty())
     }
-    var dateIso by remember { mutableStateOf(resubmitExpense?.dateIso?.ifBlank { DateUtils.todayIso() } ?: DateUtils.todayIso()) }
-    var note by remember { mutableStateOf(resubmitExpense?.note?.ifBlank { initialNote } ?: initialNote) }
-    var parchiBase64 by remember { mutableStateOf(resubmitExpense?.parchiPhotoBase64.orEmpty()) }
-    var meterPhotoBase64 by remember { mutableStateOf(resubmitExpense?.meterPhotoBase64.orEmpty()) }
-    var dieselLitersText by remember { mutableStateOf(resubmitExpense?.dieselLiters?.let { formatCleanDecimal(it) }.orEmpty()) }
-    var liveCameraCapture by remember { mutableStateOf(resubmitExpense?.liveCameraCapture ?: false) }
-    var captureTimeText by remember { mutableStateOf(resubmitExpense?.captureTimeText.orEmpty()) }
-    var captureLocation by remember { mutableStateOf(resubmitExpense?.captureLocation.orEmpty()) }
+    var dateIso by remember { mutableStateOf(existingExpense?.dateIso?.ifBlank { DateUtils.todayIso() } ?: DateUtils.todayIso()) }
+    var note by remember { mutableStateOf(existingExpense?.note?.ifBlank { initialNote } ?: initialNote) }
+    var parchiBase64 by remember { mutableStateOf(existingExpense?.parchiPhotoBase64.orEmpty()) }
+    var meterPhotoBase64 by remember { mutableStateOf(existingExpense?.meterPhotoBase64.orEmpty()) }
+    var dieselLitersText by remember { mutableStateOf(existingExpense?.dieselLiters?.takeIf { it > 0.0 }?.let { formatCleanDecimal(it) }.orEmpty()) }
+    var liveCameraCapture by remember { mutableStateOf(existingExpense?.liveCameraCapture ?: false) }
+    var captureTimeText by remember { mutableStateOf(existingExpense?.captureTimeText.orEmpty()) }
+    var captureLocation by remember { mutableStateOf(existingExpense?.captureLocation.orEmpty()) }
     var lastMeterStamp by remember { mutableStateOf<LivePhotoStampData?>(null) }
     var lastBillStamp by remember { mutableStateOf<LivePhotoStampData?>(null) }
     var askedLocationOnce by remember { mutableStateOf(false) }
@@ -351,7 +358,11 @@ fun QuickExpenseEntryDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = if (resubmitExpense != null) strings.resubmitExpenseTitle else strings.expenseEntryTitle,
+                text = when {
+                    editingExpense != null -> "खर्चा एडिट करें (Edit Expense)"
+                    resubmitExpense != null -> strings.resubmitExpenseTitle
+                    else -> strings.expenseEntryTitle
+                },
                 fontWeight = FontWeight.Bold
             )
         },
@@ -851,7 +862,7 @@ fun QuickExpenseEntryDialog(
                 onClick = {
                     val truck = selectedTruck
                     val amount = amountText.toDoubleOrNull() ?: 0.0
-                    val odoKm = resubmitExpense?.odometerKm ?: 0.0
+                    val odoKm = existingExpense?.odometerKm ?: 0.0
                     val liters = if (isDiesel) dieselLitersText.toDoubleOrNull() ?: 0.0 else 0.0
                     val meterPhoto = if (isDiesel) meterPhotoBase64 else ""
                     when {
@@ -881,7 +892,14 @@ fun QuickExpenseEntryDialog(
                 enabled = !photoBusy,
                 modifier = Modifier.testTag("submit_expense_confirm_button")
             ) {
-                Text(if (resubmitExpense != null) strings.fixAndResubmit else if (isOwner) strings.saveExpense else strings.submitForApproval)
+                Text(
+                    when {
+                        editingExpense != null -> "खर्चा अपडेट करें"
+                        resubmitExpense != null -> strings.fixAndResubmit
+                        isOwner -> strings.saveExpense
+                        else -> strings.submitForApproval
+                    }
+                )
             }
         },
         dismissButton = {

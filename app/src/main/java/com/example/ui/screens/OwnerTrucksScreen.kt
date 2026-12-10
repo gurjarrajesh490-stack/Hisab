@@ -33,13 +33,16 @@ import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CurrencyRupee
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.PendingActions
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Toll
@@ -73,16 +76,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.model.ApprovalStatus
 import com.example.model.DateFilterMode
 import com.example.model.FleetSummary
 import com.example.model.FleetWorkspace
 import com.example.model.Truck
+import com.example.model.TruckExpense
 import com.example.model.TruckStats
 import com.example.ui.components.ExpenseCategoryPickerDialog
 import com.example.ui.components.LanguageSwitcherPill
 import com.example.ui.theme.LocalTruckSemanticColors
 import com.example.util.DateUtils
+import com.example.util.ExpenseCodeHelper
 import com.example.util.InrFormatter
+import com.example.util.LocalAppLanguage
 import com.example.util.LocalAppStrings
 import com.example.viewmodel.AuditFilterState
 
@@ -93,6 +100,7 @@ fun OwnerTrucksScreen(
     summary: FleetSummary,
     monthlySummary: FleetSummary,
     lastMonthSummary: FleetSummary,
+    expenses: List<TruckExpense> = emptyList(),
     expenseItems: List<String>,
     filters: AuditFilterState,
     activeTruck: Truck?,
@@ -103,6 +111,10 @@ fun OwnerTrucksScreen(
     onTapEditTruck: (Truck) -> Unit,
     onTapAddExpenseName: () -> Unit,
     onTapQuickExpense: (expenseName: String, preselectedTruckId: String?) -> Unit,
+    onEditExpense: (TruckExpense) -> Unit = {},
+    onDeleteExpense: (String) -> Unit = {},
+    onViewParchiPhoto: (title: String, base64: String) -> Unit = { _, _ -> },
+    onOpenAllExpenses: () -> Unit = {},
     onTapAddBhada: (preselectedTruckId: String?) -> Unit,
     onOpenParties: () -> Unit,
     onTapAddStaffOwnerOnly: () -> Unit,
@@ -112,10 +124,12 @@ fun OwnerTrucksScreen(
     onSignOut: () -> Unit = {}
 ) {
     val semantic = LocalTruckSemanticColors.current
+    val language = LocalAppLanguage.current
     val strings = LocalAppStrings.current
     val totalPendingCount = summary.pendingExpenseCount + summary.pendingHandoverCount + summary.pendingSupplierCount
     var showMonthlyPnLDialog by remember { mutableStateOf(false) }
     var showExpensePicker by remember { mutableStateOf(false) }
+    var showAllHomeExpenses by remember { mutableStateOf(false) }
     var expensePickerTruckId by remember { mutableStateOf<String?>(null) }
     var expensePickerTruckLabel by remember { mutableStateOf<String?>(null) }
 
@@ -344,10 +358,11 @@ fun OwnerTrucksScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             HeroKpiTile(
-                                label = "महीने का खर्चा",
+                                label = "महीने का खर्चा ↗",
                                 value = InrFormatter.format(monthlySummary.totalApprovedExpenses),
                                 valueColor = Color(0xFFFCA5A5),
-                                modifier = Modifier.weight(1f)
+                                onClick = onOpenAllExpenses,
+                                modifier = Modifier.weight(1f).testTag("hero_monthly_expense_tile")
                             )
                             HeroKpiTile(
                                 label = "स्टाफ कैश",
@@ -466,6 +481,124 @@ fun OwnerTrucksScreen(
                         onClick = onOpenAiScanner,
                         modifier = Modifier.weight(1f).testTag("hub_tab_old_hisab_ai")
                     )
+                }
+            }
+        }
+
+        // 2b. RECENT ADDED EXPENSES (हाल के जोड़े गए खर्चे — Edit & Delete यहीं से करें!)
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "जोड़े गए खर्चे (${expenses.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = if (activeTruck != null) "${activeTruck.truckNumber} के खर्चे • एडिट व डिलीट करें" else "सभी गाड़ियों के खर्चे • एडिट व डिलीट करें",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = semantic.heroStart.copy(alpha = 0.12f),
+                    modifier = Modifier
+                        .clickable { onOpenAllExpenses() }
+                        .testTag("home_view_all_expenses_button")
+                ) {
+                    Text(
+                        text = "सभी देखें →",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = semantic.heroStart,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+
+        if (expenses.isEmpty()) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "अभी कोई खर्चा दर्ज नहीं है",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "नया डीजल, टोल या रिपेयर खर्चा जोड़ने पर यहाँ तुरंत दिखेगा।",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                expensePickerTruckId = activeTruck?.id
+                                expensePickerTruckLabel = activeTruck?.truckNumber
+                                showExpensePicker = true
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEA580C), contentColor = Color.White),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.heightIn(min = 44.dp).testTag("home_empty_add_expense_button")
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("खर्चा लिखें", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        } else {
+            val visibleExpenses = if (showAllHomeExpenses) expenses else expenses.take(5)
+            items(visibleExpenses, key = { "home_exp_${it.id}" }) { exp ->
+                val codedName = ExpenseCodeHelper.formatExpenseWithCode(exp.expenseName, expenseItems, language)
+                HomeRecentExpenseCard(
+                    expense = exp,
+                    codedExpenseName = codedName,
+                    onEdit = { onEditExpense(exp) },
+                    onDelete = { onDeleteExpense(exp.id) },
+                    onViewPhoto = {
+                        if (exp.parchiPhotoBase64.isNotBlank()) {
+                            onViewParchiPhoto("${exp.truckNumber} • $codedName", exp.parchiPhotoBase64)
+                        }
+                    },
+                    onViewMeterPhoto = {
+                        if (exp.meterPhotoBase64.isNotBlank()) {
+                            onViewParchiPhoto("${exp.truckNumber} • डीजल पंप ⛽ मीटर फोटो", exp.meterPhotoBase64)
+                        }
+                    }
+                )
+            }
+            if (expenses.size > 5) {
+                item {
+                    OutlinedButton(
+                        onClick = { showAllHomeExpenses = !showAllHomeExpenses },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(44.dp).testTag("home_toggle_more_expenses_button")
+                    ) {
+                        Text(
+                            text = if (showAllHomeExpenses) "कम खर्चे दिखाएं" else "बाकी ${expenses.size - 5} खर्चे भी यहीं देखें",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }
@@ -930,13 +1063,14 @@ private fun HeroKpiTile(
     label: String,
     value: String,
     valueColor: Color,
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = Color.White.copy(alpha = 0.09f),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-        modifier = modifier
+        modifier = if (onClick != null) modifier.clickable(onClick = onClick) else modifier
     ) {
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
@@ -954,6 +1088,143 @@ private fun HeroKpiTile(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+@Composable
+private fun HomeRecentExpenseCard(
+    expense: TruckExpense,
+    codedExpenseName: String,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    onViewPhoto: () -> Unit,
+    onViewMeterPhoto: () -> Unit
+) {
+    val semantic = LocalTruckSemanticColors.current
+    val shownAmt = if (expense.status == ApprovalStatus.APPROVED && expense.approvedAmount > 0.0) {
+        expense.approvedAmount
+    } else {
+        expense.amount
+    }
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, semantic.kharcha.copy(alpha = 0.18f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        modifier = Modifier.fillMaxWidth().testTag("home_expense_card_${expense.id}")
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = codedExpenseName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${expense.truckNumber} • ${DateUtils.formatDisplayDate(expense.dateIso)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (expense.dieselLiters > 0.0) {
+                        val lStr = if (expense.dieselLiters % 1.0 == 0.0) {
+                            expense.dieselLiters.toLong().toString()
+                        } else {
+                            String.format(java.util.Locale.US, "%.1f", expense.dieselLiters)
+                        }
+                        Text(
+                            text = "डीजल: $lStr लीटर",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = semantic.fastag
+                        )
+                    }
+                }
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "-${InrFormatter.format(shownAmt)}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = semantic.kharcha
+                    )
+                    StatusBadge(status = expense.status)
+                }
+            }
+
+            if (expense.note.isNotBlank()) {
+                Text(
+                    text = expense.note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = onEdit,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, semantic.fastag),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.fastag),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.heightIn(min = 40.dp).testTag("home_edit_expense_${expense.id}")
+                    ) {
+                        Icon(Icons.Filled.Edit, contentDescription = "खर्चा एडिट करें", modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("एडिट करें", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    }
+                    if (expense.meterPhotoBase64.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = onViewMeterPhoto,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.heightIn(min = 40.dp)
+                        ) {
+                            Icon(Icons.Filled.PhotoCamera, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("मीटर फोटो", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    if (expense.parchiPhotoBase64.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = onViewPhoto,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.heightIn(min = 40.dp)
+                        ) {
+                            Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("पर्ची", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.testTag("home_delete_expense_${expense.id}")
+                ) {
+                    Icon(Icons.Filled.Delete, contentDescription = "खर्चा डिलीट करें", tint = semantic.kharcha)
+                }
+            }
         }
     }
 }

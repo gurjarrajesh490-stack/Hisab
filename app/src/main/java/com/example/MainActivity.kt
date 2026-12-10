@@ -451,6 +451,8 @@ private fun OwnerAppShell(
     var editingTruck by remember { mutableStateOf<Truck?>(null) }
     var showAddExpenseName by remember { mutableStateOf(false) }
     var quickExpenseTrigger by remember { mutableStateOf<QuickExpenseLaunch?>(null) }
+    var editingExpense by remember { mutableStateOf<TruckExpense?>(null) }
+    var ledgerTypeFilter by rememberSaveable { mutableStateOf("ALL") }
     var showAiScanner by remember { mutableStateOf(false) }
     var bhadaTruckId by remember { mutableStateOf<String?>(null) }
     var showAddBhada by remember { mutableStateOf(false) }
@@ -487,6 +489,28 @@ private fun OwnerAppShell(
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(Intent.createChooser(shareIntent, "पार्टी को खाता विवरण PDF शेयर करें"))
+        }
+    }
+
+    val shareAllPartiesBillPdf: (com.example.model.PartnerProfitBreakdown?) -> Unit = { partnerBreakdown ->
+        vm.exportAllPartiesTotalBillPdf(
+            context = context,
+            partnerBreakdown = partnerBreakdown
+        ) { uri ->
+            val pLabel = partnerBreakdown?.partner?.partnerName?.takeIf { it.isNotBlank() }
+            val subject = if (pLabel != null) {
+                "सभी पार्टी का कुल बिल — पार्टनर: $pLabel"
+            } else {
+                "सभी पार्टी का कुल बिल व हिसाब विवरण (PDF)"
+            }
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, subject)
+                putExtra(Intent.EXTRA_TEXT, subject)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(shareIntent, "पार्टनर को सभी पार्टी कुल बिल PDF शेयर करें"))
         }
     }
 
@@ -556,6 +580,7 @@ private fun OwnerAppShell(
                             summary = summary,
                             monthlySummary = monthlySummary,
                             lastMonthSummary = lastMonthSummary,
+                            expenses = expenses,
                             expenseItems = expenseItems,
                             filters = filters,
                             activeTruck = activeTruck,
@@ -570,6 +595,13 @@ private fun OwnerAppShell(
                                     expenseName = name,
                                     truckId = truckId ?: activeTruck?.id
                                 )
+                            },
+                            onEditExpense = { editingExpense = it },
+                            onDeleteExpense = { vm.deleteExpense(it) },
+                            onViewParchiPhoto = { title, b64 -> viewingPhoto = title to b64 },
+                            onOpenAllExpenses = {
+                                ledgerTypeFilter = "EXPENSE"
+                                currentTab = OwnerTab.LEDGER
                             },
                             onTapAddBhada = { truckId ->
                                 bhadaTruckId = truckId ?: activeTruck?.id
@@ -632,7 +664,10 @@ private fun OwnerAppShell(
                                 }
                             },
                             onViewParchiPhoto = { title, b64 -> viewingPhoto = title to b64 },
+                            selectedTypeFilter = ledgerTypeFilter,
+                            onSelectTypeFilter = { ledgerTypeFilter = it },
                             onApproveExpense = { approvingExpense = it },
+                            onEditExpense = { editingExpense = it },
                             onRejectExpense = { rejectingExpense = it },
                             onDeleteExpense = { vm.deleteExpense(it) },
                             onEditBhada = { b ->
@@ -740,6 +775,7 @@ private fun OwnerAppShell(
                             },
                             onTapAddPartner = { showAddPartner = true },
                             onDeletePartner = { vm.deletePartner(it) },
+                            onShareAllPartiesBillPdf = { pb -> shareAllPartiesBillPdf(pb) },
                             onTapAddOwnerNikasi = { showAddNikasi = true },
                             onEditOwnerNikasi = { editingNikasi = it },
                             onDeleteOwnerNikasi = { vm.deleteOwnerWithdrawal(it) },
@@ -789,6 +825,35 @@ private fun OwnerAppShell(
             onDismiss = { quickExpenseTrigger = null },
             onSubmit = { truck, name, amt, dateIso, note, photo, meterPhoto, odoKm, liters, liveCam, captureTime, captureLoc ->
                 vm.submitExpense(
+                    truck = truck,
+                    expenseName = name,
+                    amount = amt,
+                    dateIso = dateIso,
+                    note = note,
+                    parchiPhotoBase64 = photo,
+                    meterPhotoBase64 = meterPhoto,
+                    odometerKm = odoKm,
+                    dieselLiters = liters,
+                    liveCameraCapture = liveCam,
+                    captureTimeText = captureTime,
+                    captureLocation = captureLoc
+                )
+            }
+        )
+    }
+    editingExpense?.let { exp ->
+        QuickExpenseEntryDialog(
+            initialExpenseName = exp.expenseName,
+            expenseItems = expenseItems,
+            trucks = trucks,
+            preselectedTruckId = exp.truckId,
+            editingExpense = exp,
+            supplierRoutes = supplierRoutes,
+            isOwner = true,
+            onDismiss = { editingExpense = null },
+            onSubmit = { truck, name, amt, dateIso, note, photo, meterPhoto, odoKm, liters, liveCam, captureTime, captureLoc ->
+                vm.updateExpense(
+                    expenseId = exp.id,
                     truck = truck,
                     expenseName = name,
                     amount = amt,

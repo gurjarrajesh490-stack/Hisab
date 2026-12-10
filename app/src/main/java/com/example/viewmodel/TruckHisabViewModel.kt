@@ -707,7 +707,24 @@ class TruckHisabViewModel(
             is SessionResolution.StaffApproved -> s.access.staffName.ifBlank { currentDisplayName }
             else -> currentDisplayName
         }
-        val msg = if (isOwner) "Kharcha save aur approve ho gaya" else "Kharcha Owner approval ke liye bhej diya gaya"
+        val msg = if (isOwner) "खर्चा सेव हो गया!" else "Kharcha Owner approval ke liye bhej diya gaya"
+        if (isOwner) {
+            val cur = _filters.value
+            val activeRange = DateUtils.resolveRange(cur.dateFilterMode, cur.customStartIso, cur.customEndIso)
+            val needsTruckReset = !cur.selectedTruckId.isNullOrBlank() && cur.selectedTruckId != truck.id
+            val needsDateReset = !DateUtils.inRange(dateIso, activeRange)
+            val needsStatusReset = cur.selectedStatus != "ALL" && cur.selectedStatus != ApprovalStatus.APPROVED
+            val needsItemReset = !cur.selectedExpenseItem.isNullOrBlank() &&
+                !cur.selectedExpenseItem.equals(expenseName, ignoreCase = true)
+            if (needsTruckReset || needsDateReset || needsStatusReset || needsItemReset) {
+                _filters.value = cur.copy(
+                    selectedTruckId = if (needsTruckReset) truck.id else cur.selectedTruckId,
+                    dateFilterMode = if (needsDateReset) DateFilterMode.ALL_TIME else cur.dateFilterMode,
+                    selectedStatus = if (needsStatusReset) "ALL" else cur.selectedStatus,
+                    selectedExpenseItem = if (needsItemReset) null else cur.selectedExpenseItem
+                )
+            }
+        }
         runAction(msg) {
             repository.submitExpense(
                 workspace = ws,
@@ -1073,6 +1090,45 @@ class TruckHisabViewModel(
                 liveCameraCapture = liveCameraCapture,
                 captureTimeText = captureTimeText,
                 captureLocation = captureLocation
+            )
+        }
+    }
+
+    fun updateExpense(
+        expenseId: String,
+        truck: Truck,
+        expenseName: String,
+        amount: Double,
+        dateIso: String,
+        note: String,
+        parchiPhotoBase64: String,
+        meterPhotoBase64: String = "",
+        odometerKm: Double = 0.0,
+        dieselLiters: Double = 0.0,
+        liveCameraCapture: Boolean = false,
+        captureTimeText: String = "",
+        captureLocation: String = ""
+    ) {
+        val ws = _workspace.value ?: return
+        val reviewer = ws.ownerName.ifBlank { currentDisplayName }
+        runAction("खर्चा अपडेट हो गया!") {
+            repository.updateExpense(
+                ownerId = ws.ownerId,
+                expenseId = expenseId,
+                truck = truck,
+                expenseName = expenseName,
+                amount = amount,
+                dateIso = dateIso,
+                dateMillis = DateUtils.isoToMillis(dateIso),
+                note = note,
+                parchiPhotoBase64 = parchiPhotoBase64,
+                meterPhotoBase64 = meterPhotoBase64,
+                odometerKm = odometerKm,
+                dieselLiters = dieselLiters,
+                liveCameraCapture = liveCameraCapture,
+                captureTimeText = captureTimeText,
+                captureLocation = captureLocation,
+                reviewerName = reviewer
             )
         }
     }
@@ -2178,6 +2234,34 @@ class TruckHisabViewModel(
             res.fold(
                 onSuccess = { uri -> onReady(uri) },
                 onFailure = { err -> _message.value = err.localizedMessage ?: "खाता विवरण PDF बनाने में समस्या आई" }
+            )
+        }
+    }
+
+    /**
+     * Generates a consolidated All-Party Total Bill PDF for sharing with Partners
+     * (optionally including a specific Partner's profit share snapshot).
+     */
+    fun exportAllPartiesTotalBillPdf(
+        context: Context,
+        partnerBreakdown: com.example.model.PartnerProfitBreakdown? = null,
+        onReady: (Uri) -> Unit
+    ) {
+        val firmName = _workspace.value?.firmName.orEmpty()
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = com.example.pdf.AllPartiesBillPdfGenerator.generateAndGetUri(
+                context = context,
+                firmName = firmName,
+                suppliers = _supplierList.value,
+                allBhadaEntries = _bhadaEntries.value,
+                allSupplierEntries = _supplierEntries.value,
+                partnerBreakdown = partnerBreakdown
+            )
+            _isBusy.value = false
+            res.fold(
+                onSuccess = { uri -> onReady(uri) },
+                onFailure = { err -> _message.value = err.localizedMessage ?: "सभी पार्टी का कुल बिल PDF बनाने में समस्या आई" }
             )
         }
     }

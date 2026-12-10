@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterAltOff
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
@@ -43,6 +44,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -90,7 +95,10 @@ fun OwnerLedgerScreen(
     onResetFilters: () -> Unit,
     onExportPdf: () -> Unit,
     onViewParchiPhoto: (title: String, base64: String) -> Unit,
+    selectedTypeFilter: String = "ALL",
+    onSelectTypeFilter: (String) -> Unit = {},
     onApproveExpense: (TruckExpense) -> Unit,
+    onEditExpense: (TruckExpense) -> Unit = {},
     onRejectExpense: (TruckExpense) -> Unit,
     onDeleteExpense: (String) -> Unit,
     onEditBhada: (BhadaEntry) -> Unit = {},
@@ -103,6 +111,22 @@ fun OwnerLedgerScreen(
     val semantic = LocalTruckSemanticColors.current
     val language = LocalAppLanguage.current
     val strings = LocalAppStrings.current
+    var showDetailedFilters by remember { mutableStateOf(false) }
+
+    val expenseCount = remember(entries) { entries.count { it is AuditLedgerEntry.ExpenseEntry } }
+    val bhadaCount = remember(entries) { entries.count { it is AuditLedgerEntry.BhadaItem } }
+    val supplierCount = remember(entries) { entries.count { it is AuditLedgerEntry.SupplierItem } }
+    val handoverCount = remember(entries) { entries.count { it is AuditLedgerEntry.HandoverItem } }
+
+    val displayedEntries = remember(entries, selectedTypeFilter) {
+        when (selectedTypeFilter) {
+            "EXPENSE" -> entries.filterIsInstance<AuditLedgerEntry.ExpenseEntry>()
+            "BHADA" -> entries.filterIsInstance<AuditLedgerEntry.BhadaItem>()
+            "SUPPLIER" -> entries.filterIsInstance<AuditLedgerEntry.SupplierItem>()
+            "HANDOVER" -> entries.filterIsInstance<AuditLedgerEntry.HandoverItem>()
+            else -> entries
+        }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -120,7 +144,7 @@ fun OwnerLedgerScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "${strings.ledgerHeading} (${entries.size})",
+                        text = "${strings.ledgerHeading} (${displayedEntries.size})",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -144,7 +168,59 @@ fun OwnerLedgerScreen(
             }
         }
 
-        // Filter Panel Card
+        // Quick Entry Type Bar (All / Expenses Only / Bhada / Party / Handover) + Collapsible Filters Toggle
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        "ALL" to "सभी (${entries.size})",
+                        "EXPENSE" to "खर्चे ($expenseCount)",
+                        "BHADA" to "भाड़ा ($bhadaCount)",
+                        "SUPPLIER" to "पार्टी ($supplierCount)",
+                        "HANDOVER" to "हैंडओवर ($handoverCount)"
+                    ).forEach { (code, label) ->
+                        FilterChip(
+                            selected = selectedTypeFilter == code,
+                            onClick = { onSelectTypeFilter(code) },
+                            label = { Text(label, fontWeight = FontWeight.Bold) },
+                            modifier = Modifier.testTag("ledger_type_chip_${code.lowercase()}")
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = showDetailedFilters,
+                        onClick = { showDetailedFilters = !showDetailedFilters },
+                        leadingIcon = { Icon(Icons.Filled.FilterList, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = {
+                            Text(if (showDetailedFilters) "फ़िल्टर छुपाएं" else "अन्य फ़िल्टर (तारीख / गाड़ी / स्टाफ)")
+                        },
+                        modifier = Modifier.testTag("toggle_ledger_filters_button")
+                    )
+                    TextButton(
+                        onClick = {
+                            onSelectTypeFilter("ALL")
+                            onResetFilters()
+                        },
+                        modifier = Modifier.testTag("reset_ledger_filters_button")
+                    ) {
+                        Icon(Icons.Filled.FilterAltOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Reset")
+                    }
+                }
+            }
+        }
+
+        // Detailed Filter Panel Card (Collapsible so expenses show right away!)
+        if (showDetailedFilters) {
         item {
             Card(
                 shape = RoundedCornerShape(16.dp),
@@ -162,11 +238,6 @@ fun OwnerLedgerScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("Filters", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        TextButton(onClick = onResetFilters, modifier = Modifier.testTag("reset_ledger_filters_button")) {
-                            Icon(Icons.Filled.FilterAltOff, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Reset")
-                        }
                     }
 
                     // 1. Date Range
@@ -296,8 +367,9 @@ fun OwnerLedgerScreen(
                 }
             }
         }
+        }
 
-        if (entries.isEmpty()) {
+        if (displayedEntries.isEmpty()) {
             item {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -305,7 +377,11 @@ fun OwnerLedgerScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Selected filters mein koi entry nahi mili.",
+                        text = if (selectedTypeFilter == "EXPENSE") {
+                            "अभी कोई खर्चा दर्ज नहीं है या फ़िल्टर में नहीं मिला।"
+                        } else {
+                            "Selected filters mein koi entry nahi mili."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(24.dp)
@@ -313,7 +389,7 @@ fun OwnerLedgerScreen(
                 }
             }
         } else {
-            items(entries, key = { it.id }) { entry ->
+            items(displayedEntries, key = { it.id }) { entry ->
                 when (entry) {
                     is AuditLedgerEntry.ExpenseEntry -> {
                         val e = entry.expense
@@ -332,6 +408,7 @@ fun OwnerLedgerScreen(
                                 }
                             },
                             onApprove = { onApproveExpense(e) },
+                            onEdit = { onEditExpense(e) },
                             onReject = { onRejectExpense(e) },
                             onDelete = { onDeleteExpense(e.id) }
                         )
@@ -502,6 +579,7 @@ private fun LedgerExpenseCard(
     onViewPhoto: () -> Unit,
     onViewMeterPhoto: () -> Unit,
     onApprove: () -> Unit,
+    onEdit: () -> Unit,
     onReject: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -678,23 +756,37 @@ private fun LedgerExpenseCard(
                             Text("Parchi", style = MaterialTheme.typography.labelSmall, maxLines = 1)
                         }
                     }
+                    OutlinedButton(
+                        onClick = onEdit,
+                        border = BorderStroke(1.dp, semantic.fastag),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.fastag),
+                        modifier = Modifier.height(40.dp).testTag("ledger_edit_expense_${expense.id}"),
+                        contentPadding = PaddingValues(horizontal = 12.dp)
+                    ) {
+                        Icon(Icons.Filled.Edit, contentDescription = "खर्चा एडिट करें", modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("एडिट करें", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    }
                     if (expense.status == ApprovalStatus.PENDING) {
                         Button(
                             onClick = onApprove,
                             colors = ButtonDefaults.buttonColors(containerColor = semantic.profit, contentColor = Color.White),
-                            modifier = Modifier.height(38.dp),
+                            modifier = Modifier.height(40.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp)
                         ) { Text("Approve", style = MaterialTheme.typography.labelSmall) }
                         OutlinedButton(
                             onClick = onReject,
                             border = BorderStroke(1.dp, semantic.kharcha),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.kharcha),
-                            modifier = Modifier.height(38.dp),
+                            modifier = Modifier.height(40.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp)
                         ) { Text("Reject", style = MaterialTheme.typography.labelSmall) }
                     }
                 }
-                IconButton(onClick = onDelete) {
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.testTag("ledger_delete_expense_${expense.id}")
+                ) {
                     Icon(Icons.Filled.Delete, contentDescription = "Delete Expense", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
