@@ -73,6 +73,11 @@ object InrFormatter {
         val df = DecimalFormat("#.##")
         return "${df.format(pct)}%"
     }
+
+    fun formatCompact(value: Double): String {
+        val df = DecimalFormat("#.##")
+        return df.format(value)
+    }
 }
 
 object DateUtils {
@@ -337,25 +342,34 @@ object FleetCalculator {
         val periodWithdrawals = withdrawals.filter { DateUtils.inRange(it.dateIso, dateRange) }
 
         val truckStats = scopedTrucks.map { truck ->
+            val tCapital = truck.openingCapital.coerceAtLeast(0.0)
             val tBhada = periodBhada.filter { it.truckId == truck.id }.sumOf { it.amount }
             val tExpList = periodExpenses.filter { it.truckId == truck.id }
             val tApproved = tExpList.filter { it.status == ApprovalStatus.APPROVED }
                 .sumOf { it.effectiveApprovedAmount() }
             val tPendingList = tExpList.filter { it.status == ApprovalStatus.PENDING }
+            val tPool = tCapital + tBhada
+            val tRemaining = tPool - tApproved
             TruckStats(
                 truck = truck,
+                openingCapital = tCapital,
                 totalBhada = tBhada,
+                totalAvailablePool = tPool,
                 totalApprovedExpenses = tApproved,
+                remainingBalance = tRemaining,
                 pendingExpenseCount = tPendingList.size,
                 pendingExpenseAmount = tPendingList.sumOf { it.amount },
-                netProfit = tBhada - tApproved
+                netProfit = tRemaining - tCapital // == tBhada - tApproved
             )
         }
 
+        val totalOpeningCapital = scopedTrucks.sumOf { it.openingCapital.coerceAtLeast(0.0) }
         val totalBhada = periodBhada.sumOf { it.amount }
+        val totalAvailablePool = totalOpeningCapital + totalBhada
         val totalApprovedExpenses = periodExpenses
             .filter { it.status == ApprovalStatus.APPROVED }
             .sumOf { it.effectiveApprovedAmount() }
+        val remainingBalance = totalAvailablePool - totalApprovedExpenses
 
         val pendingExpenseList = scopedExpenses.filter { it.status == ApprovalStatus.PENDING }
         val pendingHandoverList = scopedHandovers.filter { it.status == ApprovalStatus.PENDING }
@@ -410,15 +424,18 @@ object FleetCalculator {
         }
 
         return FleetSummary(
+            totalOpeningCapital = totalOpeningCapital,
             totalBhada = totalBhada,
+            totalAvailablePool = totalAvailablePool,
             totalApprovedExpenses = totalApprovedExpenses,
+            remainingBalance = remainingBalance,
             pendingExpenseCount = pendingExpenseList.size,
             pendingExpenseAmount = pendingExpenseList.sumOf { it.amount },
             pendingHandoverCount = pendingHandoverList.size,
             pendingHandoverAmount = pendingHandoverList.sumOf { it.amount },
             pendingSupplierCount = pendingSupplierList.size,
             pendingSupplierAmount = pendingSupplierList.sumOf { it.amount },
-            netOperatingProfit = totalBhada - totalApprovedExpenses,
+            netOperatingProfit = remainingBalance - totalOpeningCapital,
             totalCashReceivedByOwner = totalCashReceivedByOwner,
             totalStaffCashInHand = totalStaffCashInHand,
             totalOwnerNikasi = totalOwnerNikasi,

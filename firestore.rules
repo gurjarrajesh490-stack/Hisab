@@ -234,12 +234,13 @@ service cloud.firestore {
         allow create: if isOwner(ownerId) &&
                          request.resource.data.ownerId == ownerId &&
                          request.resource.data.keys().hasOnly([
-                           'ownerId', 'truckNumber', 'modelName', 'driverName',
+                           'ownerId', 'truckNumber', 'modelName', 'driverName', 'openingCapital',
                            'approvedStaffEmails', 'approvedSupplierEmails', 'createdAt', 'updatedAt'
                          ]) &&
                          isStr(request.resource.data.truckNumber, 3, 30) &&
                          isStr(request.resource.data.modelName, 0, 60) &&
                          isStr(request.resource.data.driverName, 0, 60) &&
+                         (!('openingCapital' in request.resource.data) || isNonNegNum(request.resource.data.openingCapital)) &&
                          isEmailList(request.resource.data.approvedStaffEmails) &&
                          (!('approvedSupplierEmails' in request.resource.data) || isEmailList(request.resource.data.approvedSupplierEmails)) &&
                          hasTimestamps(request.resource.data);
@@ -248,11 +249,12 @@ service cloud.firestore {
                          request.resource.data.ownerId == resource.data.ownerId &&
                          request.resource.data.createdAt == resource.data.createdAt &&
                          isStr(request.resource.data.truckNumber, 3, 30) &&
+                         (!('openingCapital' in request.resource.data) || isNonNegNum(request.resource.data.openingCapital)) &&
                          isEmailList(request.resource.data.approvedStaffEmails) &&
                          (!('approvedSupplierEmails' in request.resource.data) || isEmailList(request.resource.data.approvedSupplierEmails)) &&
                          hasTimestamps(request.resource.data) &&
                          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-                           'truckNumber', 'modelName', 'driverName',
+                           'truckNumber', 'modelName', 'driverName', 'openingCapital',
                            'approvedStaffEmails', 'approvedSupplierEmails', 'updatedAt'
                          ]);
 

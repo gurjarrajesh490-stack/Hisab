@@ -38,11 +38,16 @@ import com.example.model.SupplierRoutePreset
 import com.example.model.Truck
 import com.example.model.TruckExpense
 import com.example.model.UserRoles
+import com.example.pdf.MonthlyExpensePdfGenerator
 import com.example.pdf.MonthlyPdfGenerator
 import com.example.pdf.PartyLedgerPdfGenerator
 import com.example.ui.components.AiScanUiState
+import com.example.util.AppLanguage
+import com.example.util.AutoEmiManager
 import com.example.util.DateUtils
 import com.example.util.FleetCalculator
+import com.example.util.OfflineBackupManager
+import com.example.util.TruckEmiPlan
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -70,7 +75,8 @@ data class AuditFilterState(
 )
 
 class TruckHisabViewModel(
-    private val repository: TruckHisabRepository
+    private val repository: TruckHisabRepository,
+    private val appContext: Context? = null
 ) : ViewModel() {
 
     private val auth = Firebase.auth
@@ -128,6 +134,17 @@ class TruckHisabViewModel(
 
     private val _streamError = MutableStateFlow<String?>(null)
     val streamError: StateFlow<String?> = _streamError.asStateFlow()
+
+    val isDeviceOnline: StateFlow<Boolean> = OfflineBackupManager.isDeviceOnline
+    val lastBackupMillis: StateFlow<Long> = OfflineBackupManager.lastBackupMillis
+    val hasPendingBackup: StateFlow<Boolean> = repository.hasPendingBackupWrites
+    val isAutoSyncing: StateFlow<Boolean> = OfflineBackupManager.isAutoSyncing
+
+    private val _emiPlans = MutableStateFlow<List<TruckEmiPlan>>(emptyList())
+    val emiPlans: StateFlow<List<TruckEmiPlan>> = _emiPlans.asStateFlow()
+
+    private val postedEmiTagsInSession = mutableSetOf<String>()
+    private var isSyncingAutoEmi: Boolean = false
 
     private val aiScannerService = AiParchiScannerService()
     private val _aiScanState = MutableStateFlow<AiScanUiState>(AiScanUiState.Idle)
@@ -320,6 +337,90 @@ class TruckHisabViewModel(
         _streamError.value = null
     }
 
+    fun saveEmiPlan(plan: TruckEmiPlan) {
+        val ws = _workspace.value ?: return
+        val ctx = appContext ?: return
+        val updated = AutoEmiManager.upsertPlan(ctx, ws.ownerId, plan)
+        _emiPlans.value = updated
+        _message.value = "ऑटो EMI सेव हो गई — हर महीने ${plan.dueDayOfMonth} तारीख को ऑटो जुड़ेगी ✓"
+        syncDueAutoEmis(ws.ownerId)
+    }
+
+    fun deleteEmiPlan(planId: String) {
+        val ws = _workspace.value ?: return
+        val ctx = appContext ?: return
+        val updated = AutoEmiManager.deletePlan(ctx, ws.ownerId, planId)
+        _emiPlans.value = updated
+        _message.value = "ऑटो EMI प्लान हटा दिया गया"
+    }
+
+    private fun syncDueAutoEmis(ownerId: String) {
+        if (isSyncingAutoEmi) return
+        val ws = _workspace.value ?: return
+        if (ws.ownerId != ownerId) return
+        val plans = _emiPlans.value.filter { it.active }
+        if (plans.isEmpty()) return
+        val currentTrucks = _trucks.value
+        if (currentTrucks.isEmpty()) return
+        val currentExpenses = _expenses.value
+        val todayIso = DateUtils.todayIso()
+
+        val pendingToPost = mutableListOf<Triple<TruckEmiPlan, Truck, com.example.util.DueEmiInstallment>>()
+        for (plan in plans) {
+            val truck = currentTrucks.firstOrNull { it.id == plan.truckId }
+                ?: currentTrucks.firstOrNull { it.truckNumber.equals(plan.truckNumber, ignoreCase = true) }
+                ?: continue
+            val missing = AutoEmiManager.findMissingDueInstallments(plan, currentExpenses, todayIso)
+            for (inst in missing) {
+                if (inst.tag !in postedEmiTagsInSession) {
+                    pendingToPost += Triple(plan, truck, inst)
+                }
+            }
+        }
+        if (pendingToPost.isEmpty()) return
+
+        isSyncingAutoEmi = true
+        pendingToPost.forEach { (_, _, inst) -> postedEmiTagsInSession += inst.tag }
+
+        viewModelScope.launch {
+            var addedCount = 0
+            try {
+                for ((plan, truck, inst) in pendingToPost) {
+                    val res = repository.submitExpense(
+                        workspace = ws,
+                        truck = truck,
+                        expenseName = "EMI",
+                        amount = plan.monthlyAmount,
+                        dateIso = inst.dueDateIso,
+                        dateMillis = DateUtils.isoToMillis(inst.dueDateIso),
+                        note = inst.formattedNote,
+                        parchiPhotoBase64 = "",
+                        isOwner = true,
+                        submitterName = ws.ownerName.ifBlank { currentDisplayName }
+                    )
+                    if (res.isSuccess) {
+                        addedCount++
+                    } else {
+                        postedEmiTagsInSession -= inst.tag
+                    }
+                }
+                if (addedCount > 0) {
+                    _message.value = if (addedCount == 1) {
+                        "ऑटो मासिक EMI खर्चा अपने-आप जुड़ गया ✓"
+                    } else {
+                        "$addedCount ऑटो मासिक EMI खर्चे अपने-आप जुड़ गए ✓"
+                    }
+                }
+            } finally {
+                isSyncingAutoEmi = false
+            }
+        }
+    }
+
+    fun clearOfflineCacheOnSignOut() {
+        repository.clearOfflineSessionCache()
+    }
+
     fun refreshSession(preferredRole: String? = null) {
         viewModelScope.launch {
             _session.value = SessionResolution.Loading
@@ -409,24 +510,34 @@ class TruckHisabViewModel(
 
         jobs += collectSafe(repository.observeFleet(ownerId)) { ws ->
             _workspace.value = ws
-            if (role == UserRoles.OWNER &&
-                ws != null &&
-                legacyUpgradeAttemptedForOwnerId != ws.ownerId &&
-                DefaultExpenseItems.needsLegacyUpgrade(ws.expenseItems)
-            ) {
-                legacyUpgradeAttemptedForOwnerId = ws.ownerId
-                viewModelScope.launch {
-                    repository.upgradeLegacyExpenseItemsIfNeeded(ws)
+            if (role == UserRoles.OWNER && ws != null) {
+                appContext?.let { ctx ->
+                    _emiPlans.value = AutoEmiManager.loadPlans(ctx, ws.ownerId)
                 }
+                if (legacyUpgradeAttemptedForOwnerId != ws.ownerId &&
+                    DefaultExpenseItems.needsLegacyUpgrade(ws.expenseItems)
+                ) {
+                    legacyUpgradeAttemptedForOwnerId = ws.ownerId
+                    viewModelScope.launch {
+                        repository.upgradeLegacyExpenseItemsIfNeeded(ws)
+                    }
+                }
+                syncDueAutoEmis(ws.ownerId)
             }
         }
         jobs += collectSafe(repository.observeTrucks(ownerId, role, userEmail)) { list ->
             _trucks.value = list
+            if (role == UserRoles.OWNER) {
+                syncDueAutoEmis(ownerId)
+            }
         }
 
         when (role) {
             UserRoles.OWNER -> {
-                jobs += collectSafe(repository.observeExpenses(ownerId, isOwner = true, staffEmail = "")) { _expenses.value = it }
+                jobs += collectSafe(repository.observeExpenses(ownerId, isOwner = true, staffEmail = "")) { list ->
+                    _expenses.value = list
+                    syncDueAutoEmis(ownerId)
+                }
                 jobs += collectSafe(repository.observeBhadaEntries(ownerId, isOwner = true, staffEmail = "")) { list ->
                     _bhadaEntries.value = list
                     maybeBackfillSupplierEmails(ownerId)
@@ -585,17 +696,37 @@ class TruckHisabViewModel(
 
     // --- TRUCKS & PERMANENT EXPENSE ITEMS ---
 
-    fun addTruck(truckNumber: String, modelName: String, driverName: String) {
+    fun addTruck(truckNumber: String, modelName: String, driverName: String, openingCapital: Double = 0.0) {
         val ws = _workspace.value ?: return
         runAction("Gaadi $truckNumber add ho gayi") {
-            repository.addTruck(ws, truckNumber, modelName, driverName)
+            repository.addTruck(ws, truckNumber, modelName, driverName, openingCapital)
         }
     }
 
-    fun updateTruck(truckId: String, truckNumber: String, modelName: String, driverName: String) {
+    fun updateTruck(
+        truckId: String,
+        truckNumber: String,
+        modelName: String,
+        driverName: String,
+        openingCapital: Double = 0.0
+    ) {
         val ws = _workspace.value ?: return
         runAction("Gaadi update ho gayi") {
-            repository.updateTruck(ws.ownerId, truckId, truckNumber, modelName, driverName)
+            repository.updateTruck(ws.ownerId, truckId, truckNumber, modelName, driverName, openingCapital)
+        }
+    }
+
+    fun updateTruckCapital(truck: Truck, openingCapital: Double) {
+        val ws = _workspace.value ?: return
+        runAction("${truck.truckNumber} की शुरुआती पूंजी सेव हो गई ✓") {
+            repository.updateTruck(
+                ownerId = ws.ownerId,
+                truckId = truck.id,
+                truckNumber = truck.truckNumber,
+                modelName = truck.modelName,
+                driverName = truck.driverName,
+                openingCapital = openingCapital
+            )
         }
     }
 
@@ -754,6 +885,12 @@ class TruckHisabViewModel(
     }
 
     fun scanHandwrittenPage(context: Context, imageUri: Uri?, typedText: String) {
+        if (!OfflineBackupManager.checkCurrentConnectivity(context)) {
+            _aiScanState.value = AiScanUiState.Error(
+                "AI से फोटो/PDF पढ़ने के लिए इंटरनेट जरूरी है। बाकी सभी एंट्री (खर्चा, भाड़ा, पार्टी) ऑफलाइन चलती हैं।"
+            )
+            return
+        }
         viewModelScope.launch {
             _aiScanState.value = AiScanUiState.Scanning
             try {
@@ -2266,6 +2403,33 @@ class TruckHisabViewModel(
         }
     }
 
+    fun exportMonthlyExpensesPdf(
+        context: Context,
+        periodLabel: String,
+        truckLabel: String,
+        expenses: List<TruckExpense>,
+        language: AppLanguage = AppLanguage.HI,
+        onReady: (Uri) -> Unit
+    ) {
+        val firmName = _workspace.value?.firmName.orEmpty()
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = MonthlyExpensePdfGenerator.generateAndGetUri(
+                context = context,
+                firmName = firmName,
+                periodLabel = periodLabel,
+                truckLabel = truckLabel,
+                expenses = expenses,
+                language = language
+            )
+            _isBusy.value = false
+            res.fold(
+                onSuccess = { uri -> onReady(uri) },
+                onFailure = { err -> _message.value = err.localizedMessage ?: "मासिक खर्चा PDF बनाने में समस्या आई" }
+            )
+        }
+    }
+
     // --- GOOGLE PLAY POLICY: IN-APP ACCOUNT & DATA DELETION ---
 
     fun deleteAccountAndData(onDeleted: () -> Unit) {
@@ -2293,8 +2457,11 @@ class TruckHisabViewModel(
             _isBusy.value = true
             val res = block()
             _isBusy.value = false
+            val offlineNote = if (!OfflineBackupManager.isDeviceOnline.value) {
+                " • फोन में सेव (इंटरनेट पर ऑटो बैकअप होगा)"
+            } else ""
             res.fold(
-                onSuccess = { _message.value = successMsg },
+                onSuccess = { _message.value = "$successMsg$offlineNote" },
                 onFailure = { err -> _message.value = err.localizedMessage ?: "Action fail ho gaya" }
             )
         }
@@ -2310,7 +2477,8 @@ class TruckHisabViewModel(
     class Factory(private val context: Context) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return TruckHisabViewModel(TruckHisabRepository(context.applicationContext)) as T
+            val appCtx = context.applicationContext
+            return TruckHisabViewModel(TruckHisabRepository(appCtx), appCtx) as T
         }
     }
 }

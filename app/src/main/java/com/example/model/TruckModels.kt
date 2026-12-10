@@ -141,34 +141,26 @@ object DefaultExpenseItems {
     val INITIAL = listOf(
         "Diesel",            // (1)  डीजल
         "Tyre",              // (2)  टायर
-        "Puncture",          // (3)  पंक्चर
-        "Toll",              // (4)  टोल
-        "FASTag",            // (5)  फास्टैग
-        "Driver Bhatta",     // (6)  ड्राइवर भत्ता
-        "Khuraki",           // (7)  खुराकी
-        "Driver Salary",     // (8)  ड्राइवर सैलरी
-        "Cleaner Salary",    // (9)  क्लीनर सैलरी
-        "Urea DEF",          // (10) यूरिया (DEF)
-        "Engine Oil",        // (11) इंजन ऑयल
-        "Grease",            // (12) ग्रीस
-        "Repair",            // (13) रिपेयर / मिस्त्री
-        "Spare Parts",       // (14) स्पेयर पार्ट्स
-        "Battery",           // (15) बैटरी
-        "Loading",           // (16) लोडिंग
-        "Unloading",         // (17) अनलोडिंग
-        "Kanta",             // (18) कांटा (तौल)
-        "Chai Pani",         // (19) चाय-पानी
-        "Parking",           // (20) पार्किंग
-        "Washing",           // (21) धुलाई
-        "Police",            // (22) पुलिस
-        "RTO",               // (23) RTO
-        "Challan",           // (24) चालान
-        "Insurance",         // (25) बीमा
-        "EMI",               // (26) किस्त (EMI)
-        "Permit",            // (27) परमिट
-        "Road Tax",          // (28) रोड टैक्स
-        "Fitness",           // (29) फिटनेस
-        "Broker Commission"  // (30) ब्रोकर कमीशन
+        "FASTag",            // (3)  फास्टैग
+        "Driver Bhatta",     // (4)  ड्राइवर भत्ता
+        "Driver Salary",     // (5)  ड्राइवर सैलरी
+        "Urea DEF",          // (6)  यूरिया (DEF)
+        "Engine Oil",        // (7)  इंजन ऑयल
+        "Grease",            // (8)  ग्रीस
+        "Repair",            // (9)  रिपेयर / मिस्त्री
+        "Spare Parts",       // (10) स्पेयर पार्ट्स
+        "Battery",           // (11) बैटरी
+        "Chai Pani",         // (12) चाय-पानी
+        "Washing",           // (13) धुलाई
+        "Police",            // (14) पुलिस
+        "RTO",               // (15) RTO
+        "Challan",           // (16) चालान
+        "Insurance",         // (17) बीमा
+        "EMI",               // (18) किस्त (EMI)
+        "Permit",            // (19) परमिट
+        "Road Tax",          // (20) रोड टैक्स
+        "Fitness",           // (21) फिटनेस
+        "Broker Commission"  // (22) ब्रोकर कमीशन
     )
 
     private val LEGACY_COMBINED_KEYS = setOf(
@@ -181,28 +173,58 @@ object DefaultExpenseItems {
         "insurance/emi/permit"
     )
 
+    /**
+     * Removed default expense tabs (former positions #3, 4, 7, 9, 16, 17, 18, 20).
+     * Automatically dropped from both new and existing workspaces.
+     */
+    val REMOVED_DEFAULT_KEYS = setOf(
+        "puncture",
+        "toll",
+        "khuraki",
+        "cleaner salary",
+        "loading",
+        "unloading",
+        "kanta",
+        "parking"
+    )
+
     fun needsLegacyUpgrade(existing: List<String>): Boolean {
         if (existing.isEmpty()) return true
-        return existing.any { it.trim().lowercase() in LEGACY_COMBINED_KEYS }
+        return existing.any {
+            val k = it.trim().lowercase()
+            k in LEGACY_COMBINED_KEYS || k in REMOVED_DEFAULT_KEYS
+        }
     }
 
     /**
-     * Upgrades old workspaces that still hold combined items (like "Loading/Unloading" or
-     * "Insurance/EMI/Permit") into the 30 separate individual codes while preserving any
-     * custom expense names the Owner previously added.
+     * Upgrades old workspaces that still hold combined items or removed default categories
+     * while preserving any custom expense names the Owner previously added.
      */
     fun upgradeLegacyItems(existing: List<String>): List<String> {
         if (!needsLegacyUpgrade(existing)) return existing
+        val hasLegacyCombined = existing.any { it.trim().lowercase() in LEGACY_COMBINED_KEYS }
         val defaultLower = INITIAL.map { it.lowercase() }.toSet()
-        val extraCustom = existing
+        if (hasLegacyCombined || existing.isEmpty()) {
+            val extraCustom = existing
+                .map { it.trim() }
+                .filter {
+                    val lower = it.lowercase()
+                    it.isNotBlank() &&
+                        lower !in LEGACY_COMBINED_KEYS &&
+                        lower !in REMOVED_DEFAULT_KEYS &&
+                        lower !in defaultLower
+                }
+                .distinctBy { it.lowercase() }
+            return (INITIAL + extraCustom).take(40)
+        }
+        val cleaned = existing
             .map { it.trim() }
             .filter {
-                it.isNotBlank() &&
-                    it.lowercase() !in LEGACY_COMBINED_KEYS &&
-                    it.lowercase() !in defaultLower
+                val lower = it.lowercase()
+                it.isNotBlank() && lower !in REMOVED_DEFAULT_KEYS
             }
             .distinctBy { it.lowercase() }
-        return (INITIAL + extraCustom).take(40)
+        return if (cleaned.isEmpty()) INITIAL else cleaned.take(40)
     }
 }
 
@@ -265,6 +287,7 @@ data class Truck(
     val truckNumber: String = "",
     val modelName: String = "",
     val driverName: String = "",
+    val openingCapital: Double = 0.0,
     val approvedStaffEmails: List<String> = emptyList(),
     val approvedSupplierEmails: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -479,8 +502,11 @@ enum class ManageSection(val label: String) {
 
 data class TruckStats(
     val truck: Truck,
+    val openingCapital: Double = 0.0,
     val totalBhada: Double,
+    val totalAvailablePool: Double = 0.0,
     val totalApprovedExpenses: Double,
+    val remainingBalance: Double = 0.0,
     val pendingExpenseCount: Int,
     val pendingExpenseAmount: Double,
     val netProfit: Double
@@ -518,8 +544,11 @@ data class PartnerProfitBreakdown(
 )
 
 data class FleetSummary(
+    val totalOpeningCapital: Double = 0.0,
     val totalBhada: Double = 0.0,
+    val totalAvailablePool: Double = 0.0,
     val totalApprovedExpenses: Double = 0.0,
+    val remainingBalance: Double = 0.0,
     val pendingExpenseCount: Int = 0,
     val pendingExpenseAmount: Double = 0.0,
     val pendingHandoverCount: Int = 0,

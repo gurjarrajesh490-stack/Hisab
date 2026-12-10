@@ -253,6 +253,7 @@ private fun AuthenticatedRoot(
     }
 
     val performSignOut: () -> Unit = {
+        vm.clearOfflineCacheOnSignOut()
         GoogleAuthHelper.signOut(credentialManager, scope) {}
     }
 
@@ -443,13 +444,23 @@ private fun OwnerAppShell(
     val savedParties by vm.savedPartyNames.collectAsStateWithLifecycle()
     val aiScanState by vm.aiScanState.collectAsStateWithLifecycle()
     val isBusy by vm.isBusy.collectAsStateWithLifecycle()
+    val isDeviceOnline by vm.isDeviceOnline.collectAsStateWithLifecycle()
+    val hasPendingBackup by vm.hasPendingBackup.collectAsStateWithLifecycle()
+    val lastBackupMillis by vm.lastBackupMillis.collectAsStateWithLifecycle()
+    val isAutoSyncing by vm.isAutoSyncing.collectAsStateWithLifecycle()
+    val emiPlans by vm.emiPlans.collectAsStateWithLifecycle()
+    val allOwnerExpenses by vm.expenses.collectAsStateWithLifecycle()
+    val appLanguage = com.example.util.LocalAppLanguage.current
 
     val pendingTotal = summary.pendingExpenseCount + summary.pendingHandoverCount + summary.pendingSupplierCount
 
     // Dialog states
     var showAddTruck by remember { mutableStateOf(false) }
     var editingTruck by remember { mutableStateOf<Truck?>(null) }
+    var showEditCapitalDialog by remember { mutableStateOf(false) }
     var showAddExpenseName by remember { mutableStateOf(false) }
+    var showExpenseHub by remember { mutableStateOf(false) }
+    var expenseHubTruckId by remember { mutableStateOf<String?>(null) }
     var quickExpenseTrigger by remember { mutableStateOf<QuickExpenseLaunch?>(null) }
     var editingExpense by remember { mutableStateOf<TruckExpense?>(null) }
     var ledgerTypeFilter by rememberSaveable { mutableStateOf("ALL") }
@@ -573,6 +584,11 @@ private fun OwnerAppShell(
                         onSelectTruck = { vm.updateTruckFilter(it) },
                         onTapAddTruck = { showAddTruck = true }
                     )
+                    com.example.ui.components.OfflineBackupStatusBar(
+                        isDeviceOnline = isDeviceOnline,
+                        hasPendingBackup = hasPendingBackup,
+                        isAutoSyncing = isAutoSyncing
+                    )
                     Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                     when (currentTab) {
                         OwnerTab.TRUCKS -> OwnerTrucksScreen(
@@ -580,7 +596,6 @@ private fun OwnerAppShell(
                             summary = summary,
                             monthlySummary = monthlySummary,
                             lastMonthSummary = lastMonthSummary,
-                            expenses = expenses,
                             expenseItems = expenseItems,
                             filters = filters,
                             activeTruck = activeTruck,
@@ -589,19 +604,10 @@ private fun OwnerAppShell(
                             onOpenCustomDate = { showCustomDate = true },
                             onTapAddTruck = { showAddTruck = true },
                             onTapEditTruck = { editingTruck = it },
-                            onTapAddExpenseName = { showAddExpenseName = true },
-                            onTapQuickExpense = { name, truckId ->
-                                quickExpenseTrigger = QuickExpenseLaunch(
-                                    expenseName = name,
-                                    truckId = truckId ?: activeTruck?.id
-                                )
-                            },
-                            onEditExpense = { editingExpense = it },
-                            onDeleteExpense = { vm.deleteExpense(it) },
-                            onViewParchiPhoto = { title, b64 -> viewingPhoto = title to b64 },
-                            onOpenAllExpenses = {
-                                ledgerTypeFilter = "EXPENSE"
-                                currentTab = OwnerTab.LEDGER
+                            onTapEditCapital = { showEditCapitalDialog = true },
+                            onOpenExpenseHub = { truckId ->
+                                expenseHubTruckId = truckId ?: activeTruck?.id
+                                showExpenseHub = true
                             },
                             onTapAddBhada = { truckId ->
                                 bhadaTruckId = truckId ?: activeTruck?.id
@@ -779,6 +785,10 @@ private fun OwnerAppShell(
                             onTapAddOwnerNikasi = { showAddNikasi = true },
                             onEditOwnerNikasi = { editingNikasi = it },
                             onDeleteOwnerNikasi = { vm.deleteOwnerWithdrawal(it) },
+                            isDeviceOnline = isDeviceOnline,
+                            hasPendingBackup = hasPendingBackup,
+                            lastBackupMillis = lastBackupMillis,
+                            isAutoSyncing = isAutoSyncing,
                             onOpenLanguagePicker = onOpenLanguagePicker,
                             onOpenTerms = onOpenTerms,
                             onOpenPrivacy = onOpenPrivacy,
@@ -793,17 +803,65 @@ private fun OwnerAppShell(
     }
 
     // --- OWNER MODALS ---
+    if (showExpenseHub) {
+        com.example.ui.components.OwnerExpenseHubDialog(
+            expenseItems = expenseItems,
+            expenses = allOwnerExpenses,
+            trucks = trucks,
+            emiPlans = emiPlans,
+            preselectedTruckId = expenseHubTruckId,
+            onTapAddExpenseName = { showAddExpenseName = true },
+            onAddExpenseForCategory = { canonicalName, truckId ->
+                quickExpenseTrigger = QuickExpenseLaunch(
+                    expenseName = canonicalName,
+                    truckId = truckId ?: activeTruck?.id
+                )
+            },
+            onEditExpense = { editingExpense = it },
+            onDeleteExpense = { vm.deleteExpense(it) },
+            onViewParchiPhoto = { title, b64 -> viewingPhoto = title to b64 },
+            onSaveEmiPlan = { vm.saveEmiPlan(it) },
+            onDeleteEmiPlan = { vm.deleteEmiPlan(it) },
+            onShareMonthlyPdf = { periodLabel, truckLabel, filteredList ->
+                vm.exportMonthlyExpensesPdf(
+                    context = context,
+                    periodLabel = periodLabel,
+                    truckLabel = truckLabel,
+                    expenses = filteredList,
+                    language = appLanguage
+                ) { uri ->
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/pdf"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, "मासिक खर्चा विवरण — $periodLabel")
+                        putExtra(Intent.EXTRA_TEXT, "मासिक खर्चा विवरण ($periodLabel • $truckLabel) PDF")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(Intent.createChooser(shareIntent, "मासिक खर्चा PDF शेयर करें"))
+                }
+            },
+            onDismiss = { showExpenseHub = false }
+        )
+    }
     if (showAddTruck) {
         AddOrEditTruckDialog(
             onDismiss = { showAddTruck = false },
-            onSave = { num, model, driver -> vm.addTruck(num, model, driver) }
+            onSave = { num, model, driver, capital -> vm.addTruck(num, model, driver, capital) }
         )
     }
     editingTruck?.let { t ->
         AddOrEditTruckDialog(
             existingTruck = t,
             onDismiss = { editingTruck = null },
-            onSave = { num, model, driver -> vm.updateTruck(t.id, num, model, driver) }
+            onSave = { num, model, driver, capital -> vm.updateTruck(t.id, num, model, driver, capital) }
+        )
+    }
+    if (showEditCapitalDialog) {
+        com.example.ui.components.EditTruckCapitalDialog(
+            trucks = trucks,
+            preselectedTruckId = activeTruck?.id,
+            onDismiss = { showEditCapitalDialog = false },
+            onSaveCapital = { truck, capital -> vm.updateTruckCapital(truck, capital) }
         )
     }
     if (showAddExpenseName) {
@@ -1221,6 +1279,9 @@ private fun StaffAppShell(
     val liveStaffAccess by vm.currentStaffAccess.collectAsStateWithLifecycle()
     val effectiveStaffAccess = liveStaffAccess ?: staffAccess
     val aiScanState by vm.aiScanState.collectAsStateWithLifecycle()
+    val isDeviceOnline by vm.isDeviceOnline.collectAsStateWithLifecycle()
+    val hasPendingBackup by vm.hasPendingBackup.collectAsStateWithLifecycle()
+    val isAutoSyncing by vm.isAutoSyncing.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     val staffEmail = effectiveStaffAccess.email.ifBlank { vm.currentEmail }
@@ -1257,28 +1318,35 @@ private fun StaffAppShell(
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
         ) { innerPadding ->
-            Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                com.example.ui.screens.DriverSimpleScreen(
-                    workspace = workspace,
-                    staffAccess = effectiveStaffAccess,
-                    assignedTruck = assignedDriverTruck,
-                    cashSummary = cashSummary,
-                    expenses = expenses,
-                    bhadaEntries = bhadaEntries,
-                    handovers = handovers,
-                    expenseItems = expenseItems,
-                    onTapQuickExpense = { quickExpenseName = it },
-                    onTapUnloadBhada = { showAddBhada = true },
-                    onTapCashHandover = { showHandoverDialog = true },
-                    onResubmitExpense = { resubmitExpense = it },
-                    onResubmitHandover = { resubmitHandover = it },
-                    onViewParchiPhoto = { title, b64 -> viewingPhoto = title to b64 },
-                    onOpenLanguagePicker = onOpenLanguagePicker,
-                    onOpenTerms = onOpenTerms,
-                    onOpenPrivacy = onOpenPrivacy,
-                    onRequestDeleteAccount = onRequestDeleteAccount,
-                    onSignOut = onSignOut
+            Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                com.example.ui.components.OfflineBackupStatusBar(
+                    isDeviceOnline = isDeviceOnline,
+                    hasPendingBackup = hasPendingBackup,
+                    isAutoSyncing = isAutoSyncing
                 )
+                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    com.example.ui.screens.DriverSimpleScreen(
+                        workspace = workspace,
+                        staffAccess = effectiveStaffAccess,
+                        assignedTruck = assignedDriverTruck,
+                        cashSummary = cashSummary,
+                        expenses = expenses,
+                        bhadaEntries = bhadaEntries,
+                        handovers = handovers,
+                        expenseItems = expenseItems,
+                        onTapQuickExpense = { quickExpenseName = it },
+                        onTapUnloadBhada = { showAddBhada = true },
+                        onTapCashHandover = { showHandoverDialog = true },
+                        onResubmitExpense = { resubmitExpense = it },
+                        onResubmitHandover = { resubmitHandover = it },
+                        onViewParchiPhoto = { title, b64 -> viewingPhoto = title to b64 },
+                        onOpenLanguagePicker = onOpenLanguagePicker,
+                        onOpenTerms = onOpenTerms,
+                        onOpenPrivacy = onOpenPrivacy,
+                        onRequestDeleteAccount = onRequestDeleteAccount,
+                        onSignOut = onSignOut
+                    )
+                }
             }
         }
     } else {
@@ -1336,6 +1404,11 @@ private fun StaffAppShell(
                                 onSelectTruck = { vm.updateTruckFilter(it) }
                             )
                         }
+                        com.example.ui.components.OfflineBackupStatusBar(
+                            isDeviceOnline = isDeviceOnline,
+                            hasPendingBackup = hasPendingBackup,
+                            isAutoSyncing = isAutoSyncing
+                        )
                         Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                             when (currentTab) {
                                 StaffTab.HOME -> StaffHomeScreen(
@@ -1538,6 +1611,9 @@ private fun SupplierAppShell(
     val trucks by vm.trucks.collectAsStateWithLifecycle()
     val supplierBhadaEntries by vm.bhadaEntries.collectAsStateWithLifecycle()
     val supplierEntries by vm.supplierEntries.collectAsStateWithLifecycle()
+    val isDeviceOnline by vm.isDeviceOnline.collectAsStateWithLifecycle()
+    val hasPendingBackup by vm.hasPendingBackup.collectAsStateWithLifecycle()
+    val isAutoSyncing by vm.isAutoSyncing.collectAsStateWithLifecycle()
 
     var showAddUnloadEntry by remember { mutableStateOf(false) }
     var resubmitEntry by remember { mutableStateOf<SupplierEntry?>(null) }
@@ -1548,48 +1624,55 @@ private fun SupplierAppShell(
         contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
     ) { innerPadding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            com.example.ui.screens.SupplierSimpleScreen(
-                workspace = workspace,
-                supplierAccess = supplierAccess,
-                bhadaEntries = supplierBhadaEntries,
-                supplierEntries = supplierEntries,
-                onTapAddUnloadEntry = { showAddUnloadEntry = true },
-                onSharePdf = {
-                    val cleanName = supplierAccess.supplierName.ifBlank { "पार्टी" }
-                    vm.exportPartyLedgerPdf(
-                        context = context,
-                        partyName = cleanName,
-                        supplierId = supplierAccess.id,
-                        supplierEmail = supplierAccess.email
-                    ) { uri ->
-                        val intent = Intent(Intent.ACTION_SEND).apply {
-                            type = "application/pdf"
-                            putExtra(Intent.EXTRA_STREAM, uri)
-                            putExtra(Intent.EXTRA_SUBJECT, "खाता विवरण — $cleanName")
-                            putExtra(
-                                Intent.EXTRA_TEXT,
-                                "खाता विवरण — $cleanName (माल ट्रिप, Cash व PhonePe मिलान PDF)"
-                            )
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        context.startActivity(
-                            Intent.createChooser(intent, "खाता विवरण (PDF) शेयर करें")
-                        )
-                    }
-                },
-                onResubmitEntry = { resubmitEntry = it },
-                onViewParchiPhoto = { title, b64 -> viewingPhoto = title to b64 },
-                onOpenLanguagePicker = onOpenLanguagePicker,
-                onOpenTerms = onOpenTerms,
-                onOpenPrivacy = onOpenPrivacy,
-                onRequestDeleteAccount = onRequestDeleteAccount,
-                onSignOut = onSignOut
+            com.example.ui.components.OfflineBackupStatusBar(
+                isDeviceOnline = isDeviceOnline,
+                hasPendingBackup = hasPendingBackup,
+                isAutoSyncing = isAutoSyncing
             )
+            Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                com.example.ui.screens.SupplierSimpleScreen(
+                    workspace = workspace,
+                    supplierAccess = supplierAccess,
+                    bhadaEntries = supplierBhadaEntries,
+                    supplierEntries = supplierEntries,
+                    onTapAddUnloadEntry = { showAddUnloadEntry = true },
+                    onSharePdf = {
+                        val cleanName = supplierAccess.supplierName.ifBlank { "पार्टी" }
+                        vm.exportPartyLedgerPdf(
+                            context = context,
+                            partyName = cleanName,
+                            supplierId = supplierAccess.id,
+                            supplierEmail = supplierAccess.email
+                        ) { uri ->
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "application/pdf"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                putExtra(Intent.EXTRA_SUBJECT, "खाता विवरण — $cleanName")
+                                putExtra(
+                                    Intent.EXTRA_TEXT,
+                                    "खाता विवरण — $cleanName (माल ट्रिप, Cash व PhonePe मिलान PDF)"
+                                )
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(
+                                Intent.createChooser(intent, "खाता विवरण (PDF) शेयर करें")
+                            )
+                        }
+                    },
+                    onResubmitEntry = { resubmitEntry = it },
+                    onViewParchiPhoto = { title, b64 -> viewingPhoto = title to b64 },
+                    onOpenLanguagePicker = onOpenLanguagePicker,
+                    onOpenTerms = onOpenTerms,
+                    onOpenPrivacy = onOpenPrivacy,
+                    onRequestDeleteAccount = onRequestDeleteAccount,
+                    onSignOut = onSignOut
+                )
+            }
         }
     }
 

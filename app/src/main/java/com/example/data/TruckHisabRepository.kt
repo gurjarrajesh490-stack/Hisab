@@ -27,6 +27,9 @@ import com.example.model.TruckExpense
 import com.example.model.UserRoles
 import com.example.model.WithdrawalCategories
 import com.example.model.WithdrawalModes
+import com.example.util.OfflineBackupManager
+import com.example.util.awaitOfflineSafe
+import com.example.util.getOfflineFirst
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -35,14 +38,20 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
 
 data class InitialStaffDraft(
     val email: String,
@@ -65,13 +74,36 @@ data class InitialPartnerDraft(
 
 class TruckHisabRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val appContext: Context? = null
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        db = OfflineBackupManager.getConfiguredFirestore(context.applicationContext),
+        auth = Firebase.auth,
+        appContext = context.applicationContext
     )
+
+    private val pendingWriteSources = MutableStateFlow<Set<String>>(emptySet())
+    private val _hasPendingBackupWrites = MutableStateFlow(false)
+    val hasPendingBackupWrites: StateFlow<Boolean> = _hasPendingBackupWrites.asStateFlow()
+
+    private fun trackPendingWrites(sourceKey: String, hasPending: Boolean) {
+        val current = pendingWriteSources.value
+        val updated = if (hasPending) current + sourceKey else current - sourceKey
+        if (updated != current) {
+            val wasPending = current.isNotEmpty()
+            pendingWriteSources.value = updated
+            val nowPending = updated.isNotEmpty()
+            _hasPendingBackupWrites.value = nowPending
+            if (wasPending && !nowPending && OfflineBackupManager.isDeviceOnline.value) {
+                appContext?.let { OfflineBackupManager.recordSuccessfulBackup(it) }
+            }
+        }
+    }
+
+    fun clearOfflineSessionCache() {
+        appContext?.let { OfflineBackupManager.clearCachedSession(it) }
+    }
 
     private fun requireUserId(): String {
         return auth.currentUser?.uid?.takeIf { it.isNotBlank() }
@@ -87,28 +119,48 @@ class TruckHisabRepository(
 
     suspend fun resolveUserSession(preferredRole: String? = null): Result<SessionResolution> {
         var currentPath = "fleets"
+        val uid = try {
+            requireUserId()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+        val cachedSession = appContext?.let { OfflineBackupManager.getCachedSession(it, uid) }
+        val online = appContext?.let { OfflineBackupManager.checkCurrentConnectivity(it) }
+            ?: OfflineBackupManager.isDeviceOnline.value
+
+        // If phone has no internet and we already have a cached session, launch straight into
+        // the offline workspace with zero network blocking.
+        if (preferredRole == null && cachedSession != null && !online) {
+            return Result.success(cachedSession)
+        }
+
         return try {
-            val uid = requireUserId()
             val email = auth.currentUser?.email?.trim()?.lowercase().orEmpty()
 
             if (preferredRole == UserRoles.STAFF) {
-                return resolveStaffOnly(uid, email)
+                return resolveStaffOnly(uid, email).also { res ->
+                    res.getOrNull()?.let { s -> appContext?.let { OfflineBackupManager.saveCachedSession(it, uid, s) } }
+                }
             }
             if (preferredRole == UserRoles.SUPPLIER) {
-                return resolveSupplierOnly(uid, email)
+                return resolveSupplierOnly(uid, email).also { res ->
+                    res.getOrNull()?.let { s -> appContext?.let { OfflineBackupManager.saveCachedSession(it, uid, s) } }
+                }
             }
 
-            // 1. Check if this user is already an Owner
+            // 1. Check if this user is already an Owner (offline-first with cache fallback)
             val fleetRef = db.collection("fleets").document(uid)
             currentPath = fleetRef.path
-            val fleetSnap = fleetRef.get().await()
+            val fleetSnap = fleetRef.getOfflineFirst(isOnline = online)
             if (fleetSnap.exists()) {
                 val workspace = fleetSnap.toObject(
                     FleetWorkspace::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                 )
                 return if (workspace != null && workspace.setupCompleted) {
-                    Result.success(SessionResolution.OwnerReady(uid))
+                    val ready = SessionResolution.OwnerReady(uid)
+                    appContext?.let { OfflineBackupManager.saveCachedSession(it, uid, ready) }
+                    Result.success(ready)
                 } else {
                     Result.success(SessionResolution.OwnerOnboarding)
                 }
@@ -123,8 +175,7 @@ class TruckHisabRepository(
                 currentPath = "staff_access"
                 val staffDocs = db.collection("staff_access")
                     .whereEqualTo("email", email)
-                    .get()
-                    .await()
+                    .getOfflineFirst(isOnline = online)
                     .toObjects(StaffAccess::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
 
                 val preferred = staffDocs.firstOrNull { it.status == AccessStatus.APPROVED }
@@ -132,15 +183,16 @@ class TruckHisabRepository(
                     ?: staffDocs.firstOrNull()
 
                 if (preferred != null) {
-                    return resolveStaffRecord(uid, preferred)
+                    return resolveStaffRecord(uid, preferred).also { res ->
+                        res.getOrNull()?.let { s -> appContext?.let { OfflineBackupManager.saveCachedSession(it, uid, s) } }
+                    }
                 }
 
                 // 3. Check if this email has been registered as Supplier by any Truck Owner
                 currentPath = "supplier_access"
                 val supplierDocs = db.collection("supplier_access")
                     .whereEqualTo("email", email)
-                    .get()
-                    .await()
+                    .getOfflineFirst(isOnline = online)
                     .toObjects(SupplierAccess::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
 
                 val preferredSup = supplierDocs.firstOrNull { it.status == AccessStatus.APPROVED }
@@ -148,7 +200,9 @@ class TruckHisabRepository(
                     ?: supplierDocs.firstOrNull()
 
                 if (preferredSup != null) {
-                    return resolveSupplierRecord(uid, preferredSup)
+                    return resolveSupplierRecord(uid, preferredSup).also { res ->
+                        res.getOrNull()?.let { s -> appContext?.let { OfflineBackupManager.saveCachedSession(it, uid, s) } }
+                    }
                 }
             }
 
@@ -157,6 +211,9 @@ class TruckHisabRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (cachedSession != null) {
+                return Result.success(cachedSession)
+            }
             handleFirestoreError(e, OperationType.GET, currentPath)
             Result.failure(e)
         }
@@ -170,8 +227,7 @@ class TruckHisabRepository(
             }
             val staffDocs = db.collection("staff_access")
                 .whereEqualTo("email", email)
-                .get()
-                .await()
+                .getOfflineFirst()
                 .toObjects(StaffAccess::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
 
             val preferred = staffDocs.firstOrNull { it.status == AccessStatus.APPROVED }
@@ -196,8 +252,7 @@ class TruckHisabRepository(
             }
             val supplierDocs = db.collection("supplier_access")
                 .whereEqualTo("email", email)
-                .get()
-                .await()
+                .getOfflineFirst()
                 .toObjects(SupplierAccess::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
 
             val preferred = supplierDocs.firstOrNull { it.status == AccessStatus.APPROVED }
@@ -224,7 +279,7 @@ class TruckHisabRepository(
                                 "staffUid" to uid,
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
-                        ).await()
+                        ).awaitOfflineSafe()
                     } catch (_: Exception) {
                         // Non-blocking bind attempt
                     }
@@ -246,7 +301,7 @@ class TruckHisabRepository(
                                 "supplierUid" to uid,
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
-                        ).await()
+                        ).awaitOfflineSafe()
                     } catch (_: Exception) {
                         // Non-blocking bind attempt
                     }
@@ -391,7 +446,7 @@ class TruckHisabRepository(
                 )
             }
 
-            batch.commit().await()
+            batch.commit().awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -408,8 +463,9 @@ class TruckHisabRepository(
         val path = "fleets/$ownerId"
         emitAll(
             db.collection("fleets").document(ownerId)
-                .snapshots()
+                .snapshots(MetadataChanges.INCLUDE)
                 .map { snap ->
+                    trackPendingWrites("fleet", snap.metadata.hasPendingWrites())
                     snap.toObject(FleetWorkspace::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 }
                 .catch { error ->
@@ -429,8 +485,9 @@ class TruckHisabRepository(
             else -> base.whereArrayContains("approvedStaffEmails", userEmail.lowercase())
         }
         emitAll(
-            query.snapshots()
+            query.snapshots(MetadataChanges.INCLUDE)
                 .map { snap ->
+                    trackPendingWrites("trucks", snap.metadata.hasPendingWrites())
                     snap.toObjects(Truck::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedBy { it.createdAt?.toDate()?.time ?: 0L }
                 }
@@ -447,8 +504,9 @@ class TruckHisabRepository(
         emitAll(
             db.collection("supplier_access")
                 .whereEqualTo("ownerId", ownerId)
-                .snapshots()
+                .snapshots(MetadataChanges.INCLUDE)
                 .map { snap ->
+                    trackPendingWrites("supplier_access", snap.metadata.hasPendingWrites())
                     snap.toObjects(SupplierAccess::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
                 }
@@ -465,8 +523,9 @@ class TruckHisabRepository(
         val base = db.collection("fleets").document(ownerId).collection("supplier_entries")
         val query = if (isOwner) base else base.whereEqualTo("supplierEmail", supplierEmail.lowercase())
         emitAll(
-            query.snapshots()
+            query.snapshots(MetadataChanges.INCLUDE)
                 .map { snap ->
+                    trackPendingWrites("supplier_entries", snap.metadata.hasPendingWrites())
                     snap.toObjects(SupplierEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedWith(
                             compareByDescending<SupplierEntry> { it.dateIso }
@@ -486,8 +545,9 @@ class TruckHisabRepository(
         val base = db.collection("fleets").document(ownerId).collection("expenses")
         val query = if (isOwner) base else base.whereArrayContains("approvedStaffEmails", staffEmail.lowercase())
         emitAll(
-            query.snapshots()
+            query.snapshots(MetadataChanges.INCLUDE)
                 .map { snap ->
+                    trackPendingWrites("expenses", snap.metadata.hasPendingWrites())
                     snap.toObjects(TruckExpense::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedWith(
                             compareByDescending<TruckExpense> { it.dateIso }
@@ -507,8 +567,9 @@ class TruckHisabRepository(
         val base = db.collection("fleets").document(ownerId).collection("bhada_entries")
         val query = if (isOwner) base else base.whereArrayContains("approvedStaffEmails", staffEmail.lowercase())
         emitAll(
-            query.snapshots()
+            query.snapshots(MetadataChanges.INCLUDE)
                 .map { snap ->
+                    trackPendingWrites("bhada_entries", snap.metadata.hasPendingWrites())
                     snap.toObjects(BhadaEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedWith(
                             compareByDescending<BhadaEntry> { it.dateIso }
@@ -535,8 +596,9 @@ class TruckHisabRepository(
             .collection("bhada_entries")
             .whereEqualTo("supplierEmail", cleanEmail)
         emitAll(
-            query.snapshots()
+            query.snapshots(MetadataChanges.INCLUDE)
                 .map { snap ->
+                    trackPendingWrites("supplier_bhada", snap.metadata.hasPendingWrites())
                     snap.toObjects(BhadaEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedWith(
                             compareByDescending<BhadaEntry> { it.dateIso }
@@ -556,8 +618,9 @@ class TruckHisabRepository(
         val base = db.collection("fleets").document(ownerId).collection("cash_handovers")
         val query = if (isOwner) base else base.whereArrayContains("approvedStaffEmails", staffEmail.lowercase())
         emitAll(
-            query.snapshots()
+            query.snapshots(MetadataChanges.INCLUDE)
                 .map { snap ->
+                    trackPendingWrites("cash_handovers", snap.metadata.hasPendingWrites())
                     snap.toObjects(CashHandover::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedWith(
                             compareByDescending<CashHandover> { it.dateIso }
@@ -577,8 +640,9 @@ class TruckHisabRepository(
         emitAll(
             db.collection("staff_access")
                 .whereEqualTo("ownerId", ownerId)
-                .snapshots()
+                .snapshots(MetadataChanges.INCLUDE)
                 .map { snap ->
+                    trackPendingWrites("staff_access", snap.metadata.hasPendingWrites())
                     snap.toObjects(StaffAccess::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
                 }
@@ -598,7 +662,7 @@ class TruckHisabRepository(
         val path = "staff_access/$staffDocId"
         emitAll(
             db.collection("staff_access").document(staffDocId)
-                .snapshots()
+                .snapshots(MetadataChanges.INCLUDE)
                 .map { snap ->
                     snap.toObject(StaffAccess::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 }
@@ -614,8 +678,9 @@ class TruckHisabRepository(
         val path = "fleets/$ownerId/partners"
         emitAll(
             db.collection("fleets").document(ownerId).collection("partners")
-                .snapshots()
+                .snapshots(MetadataChanges.INCLUDE)
                 .map { snap ->
+                    trackPendingWrites("partners", snap.metadata.hasPendingWrites())
                     snap.toObjects(PartnerRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedBy { it.createdAt?.toDate()?.time ?: 0L }
                 }
@@ -631,8 +696,9 @@ class TruckHisabRepository(
         val path = "fleets/$ownerId/owner_withdrawals"
         emitAll(
             db.collection("fleets").document(ownerId).collection("owner_withdrawals")
-                .snapshots()
+                .snapshots(MetadataChanges.INCLUDE)
                 .map { snap ->
+                    trackPendingWrites("owner_withdrawals", snap.metadata.hasPendingWrites())
                     snap.toObjects(OwnerWithdrawal::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedWith(
                             compareByDescending<OwnerWithdrawal> { it.dateIso }
@@ -707,7 +773,7 @@ class TruckHisabRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
 
             if (initialStatus == AccessStatus.APPROVED) {
                 val nextApproved = (workspace.approvedStaffEmails + cleanEmail).distinct().take(30)
@@ -755,7 +821,7 @@ class TruckHisabRepository(
                     "salaryNote" to salaryNote.trim().take(240),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -787,7 +853,7 @@ class TruckHisabRepository(
                     "statusNote" to statusNote.trim().take(240),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
 
             val nextApproved = allStaff
                 .map { if (it.id == staff.id) it.copy(status = newStatus) else it }
@@ -820,7 +886,7 @@ class TruckHisabRepository(
                 "approvedStaffEmails" to approvedEmails,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-        ).await()
+        ).awaitOfflineSafe()
 
         val targetSet = approvedEmails.toSet()
         val refsToUpdate = mutableListOf<DocumentReference>()
@@ -848,7 +914,7 @@ class TruckHisabRepository(
                     )
                 )
             }
-            batch.commit().await()
+            batch.commit().awaitOfflineSafe()
         }
     }
 
@@ -868,7 +934,7 @@ class TruckHisabRepository(
                     "expenseItems" to upgraded,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -895,7 +961,7 @@ class TruckHisabRepository(
                     "expenseItems" to updated,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -909,7 +975,8 @@ class TruckHisabRepository(
         workspace: FleetWorkspace,
         truckNumber: String,
         modelName: String,
-        driverName: String
+        driverName: String,
+        openingCapital: Double = 0.0
     ): Result<Unit> {
         val path = "fleets/${workspace.ownerId}/trucks"
         return try {
@@ -917,6 +984,7 @@ class TruckHisabRepository(
             require(uid == workspace.ownerId) { "Only Owner can add trucks" }
             val cleanNumber = truckNumber.trim().uppercase().take(30)
             require(cleanNumber.length >= 3) { "Valid Truck Number daalein (e.g. RJ32GE9192)" }
+            val safeCapital = openingCapital.coerceAtLeast(0.0).coerceAtMost(1000000000.0)
 
             db.collection("fleets").document(uid).collection("trucks").document().set(
                 mapOf(
@@ -924,12 +992,13 @@ class TruckHisabRepository(
                     "truckNumber" to cleanNumber,
                     "modelName" to modelName.trim().take(60),
                     "driverName" to driverName.trim().take(60),
+                    "openingCapital" to safeCapital,
                     "approvedStaffEmails" to workspace.approvedStaffEmails,
                     "approvedSupplierEmails" to workspace.approvedSupplierEmails,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -944,7 +1013,8 @@ class TruckHisabRepository(
         truckId: String,
         truckNumber: String,
         modelName: String,
-        driverName: String
+        driverName: String,
+        openingCapital: Double = 0.0
     ): Result<Unit> {
         val path = "fleets/$ownerId/trucks/$truckId"
         return try {
@@ -952,15 +1022,17 @@ class TruckHisabRepository(
             require(uid == ownerId) { "Only Owner can edit trucks" }
             val cleanNumber = truckNumber.trim().uppercase().take(30)
             require(cleanNumber.length >= 3) { "Valid Truck Number daalein" }
+            val safeCapital = openingCapital.coerceAtLeast(0.0).coerceAtMost(1000000000.0)
 
             db.collection("fleets").document(ownerId).collection("trucks").document(truckId).update(
                 mapOf(
                     "truckNumber" to cleanNumber,
                     "modelName" to modelName.trim().take(60),
                     "driverName" to driverName.trim().take(60),
+                    "openingCapital" to safeCapital,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1039,7 +1111,7 @@ class TruckHisabRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1070,7 +1142,7 @@ class TruckHisabRepository(
                     "reviewedAtMillis" to System.currentTimeMillis(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1100,7 +1172,7 @@ class TruckHisabRepository(
                     "reviewedAtMillis" to System.currentTimeMillis(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1155,7 +1227,7 @@ class TruckHisabRepository(
                     "rejectionReason" to "",
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1218,7 +1290,7 @@ class TruckHisabRepository(
                     "reviewedAtMillis" to System.currentTimeMillis(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1233,7 +1305,7 @@ class TruckHisabRepository(
         return try {
             val uid = requireUserId()
             require(uid == ownerId) { "Only Owner can delete entries" }
-            db.collection("fleets").document(ownerId).collection("expenses").document(expenseId).delete().await()
+            db.collection("fleets").document(ownerId).collection("expenses").document(expenseId).delete().awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1324,7 +1396,7 @@ class TruckHisabRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1393,7 +1465,7 @@ class TruckHisabRepository(
             }
             db.collection("fleets").document(ownerId).collection("bhada_entries").document(entryId)
                 .update(updateMap)
-                .await()
+                .awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1408,7 +1480,7 @@ class TruckHisabRepository(
         return try {
             val uid = requireUserId()
             require(uid == ownerId) { "Only Owner can delete entries" }
-            db.collection("fleets").document(ownerId).collection("bhada_entries").document(entryId).delete().await()
+            db.collection("fleets").document(ownerId).collection("bhada_entries").document(entryId).delete().awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1458,7 +1530,7 @@ class TruckHisabRepository(
             ops.chunked(400).forEach { chunk ->
                 val batch = db.batch()
                 chunk.forEach { (ref, fields) -> batch.update(ref, fields) }
-                batch.commit().await()
+                batch.commit().awaitOfflineSafe()
             }
             Result.success(ops.size)
         } catch (e: CancellationException) {
@@ -1510,7 +1582,7 @@ class TruckHisabRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1537,7 +1609,7 @@ class TruckHisabRepository(
                     "reviewedAtMillis" to System.currentTimeMillis(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1566,7 +1638,7 @@ class TruckHisabRepository(
                     "reviewedAtMillis" to System.currentTimeMillis(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1603,7 +1675,7 @@ class TruckHisabRepository(
                     "rejectionReason" to "",
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1644,7 +1716,7 @@ class TruckHisabRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1659,7 +1731,7 @@ class TruckHisabRepository(
         return try {
             val uid = requireUserId()
             require(uid == ownerId) { "Only Owner can delete partners" }
-            db.collection("fleets").document(ownerId).collection("partners").document(partnerId).delete().await()
+            db.collection("fleets").document(ownerId).collection("partners").document(partnerId).delete().awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1696,7 +1768,7 @@ class TruckHisabRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1732,7 +1804,7 @@ class TruckHisabRepository(
                     "note" to note.trim().take(300),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1747,7 +1819,7 @@ class TruckHisabRepository(
         return try {
             val uid = requireUserId()
             require(uid == ownerId) { "Only Owner can delete Owner Nikasi" }
-            db.collection("fleets").document(ownerId).collection("owner_withdrawals").document(withdrawalId).delete().await()
+            db.collection("fleets").document(ownerId).collection("owner_withdrawals").document(withdrawalId).delete().awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1817,7 +1889,7 @@ class TruckHisabRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
 
             val createdRecord = SupplierAccess(
                 id = docRef.id,
@@ -1886,7 +1958,7 @@ class TruckHisabRepository(
                     "ratePerTon" to cleanRatePerTon,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
 
             val updatedSuppliers = allSuppliers.map {
                 if (it.id == supplier.id) {
@@ -1930,7 +2002,7 @@ class TruckHisabRepository(
                     "statusNote" to statusNote.trim().take(240),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
 
             val updatedSuppliers = allSuppliers.map {
                 if (it.id == supplier.id) it.copy(status = newStatus) else it
@@ -1980,7 +2052,7 @@ class TruckHisabRepository(
                 "supplierRoutes" to routeMaps,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-        ).await()
+        ).awaitOfflineSafe()
 
         val targetSet = approvedEmails.toSet()
         val refs = trucks
@@ -1998,7 +2070,7 @@ class TruckHisabRepository(
                     )
                 )
             }
-            batch.commit().await()
+            batch.commit().awaitOfflineSafe()
         }
     }
 
@@ -2049,7 +2121,7 @@ class TruckHisabRepository(
                         )
                     )
                 }
-                batch.commit().await()
+                batch.commit().awaitOfflineSafe()
             }
             Result.success(updates.size)
         } catch (e: CancellationException) {
@@ -2110,7 +2182,7 @@ class TruckHisabRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2173,7 +2245,7 @@ class TruckHisabRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2200,7 +2272,7 @@ class TruckHisabRepository(
                     "reviewedAtMillis" to System.currentTimeMillis(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2229,7 +2301,7 @@ class TruckHisabRepository(
                     "reviewedAtMillis" to System.currentTimeMillis(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2282,7 +2354,7 @@ class TruckHisabRepository(
                     "reviewedAtMillis" to System.currentTimeMillis(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2331,7 +2403,7 @@ class TruckHisabRepository(
                     "rejectionReason" to "",
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2346,7 +2418,7 @@ class TruckHisabRepository(
         return try {
             val uid = requireUserId()
             require(uid == ownerId) { "Only Owner can delete supplier entries" }
-            db.collection("fleets").document(ownerId).collection("supplier_entries").document(entryId).delete().await()
+            db.collection("fleets").document(ownerId).collection("supplier_entries").document(entryId).delete().awaitOfflineSafe()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2361,7 +2433,14 @@ class TruckHisabRepository(
     suspend fun deleteCurrentUserAccountAndData(deleteOwnerFleetData: Boolean): Result<Unit> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("User logged in nahi hai."))
         val uid = user.uid
+        if (appContext != null && !OfflineBackupManager.checkCurrentConnectivity(appContext)) {
+            return Result.failure(IllegalStateException("अकाउंट डिलीट करने के लिए इंटरनेट चालू होना जरूरी है।"))
+        }
         return try {
+            try {
+                db.enableNetwork().await()
+            } catch (_: Exception) {
+            }
             if (deleteOwnerFleetData) {
                 val fleetRef = db.collection("fleets").document(uid)
                 val refsToDelete = mutableListOf<com.google.firebase.firestore.DocumentReference>()

@@ -11,6 +11,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -912,32 +913,47 @@ fun QuickExpenseEntryDialog(
 fun AddOrEditTruckDialog(
     existingTruck: Truck? = null,
     onDismiss: () -> Unit,
-    onSave: (truckNumber: String, modelName: String, driverName: String) -> Unit
+    onSave: (truckNumber: String, modelName: String, driverName: String, openingCapital: Double) -> Unit
 ) {
     var truckNumber by remember { mutableStateOf(existingTruck?.truckNumber.orEmpty()) }
     var modelName by remember { mutableStateOf(existingTruck?.modelName.orEmpty()) }
     var driverName by remember { mutableStateOf(existingTruck?.driverName.orEmpty()) }
+    var capitalText by remember {
+        mutableStateOf(
+            existingTruck?.openingCapital?.takeIf { it > 0.0 }?.let { InrFormatter.formatCompact(it) }.orEmpty()
+        )
+    }
     var err by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (existingTruck == null) "+ Add Truck (Gaadi)" else "Edit Truck") },
+        title = { Text(if (existingTruck == null) "+ नई गाड़ी जोड़ें (Add Truck)" else "गाड़ी एडिट करें (Edit Truck)") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (err != null) Text(err!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(
                     value = truckNumber,
                     onValueChange = { truckNumber = it.uppercase() },
-                    label = { Text("Truck Number *") },
+                    label = { Text("गाड़ी नंबर (Truck Number) *") },
                     placeholder = { Text("e.g. RJ32GE9192") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                     modifier = Modifier.fillMaxWidth().testTag("dialog_truck_number_input")
                 )
                 OutlinedTextField(
+                    value = capitalText,
+                    onValueChange = { capitalText = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                    label = { Text("गाड़ी शुरू करते समय पूंजी / Capital (₹)") },
+                    placeholder = { Text("जैसे 100000 (वैकल्पिक)") },
+                    supportingText = { Text("शुरुआती पूंजी + आया पैसा - खर्चा = बचा पैसा व प्रॉफिट/नुकसान") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth().testTag("dialog_truck_capital_input")
+                )
+                OutlinedTextField(
                     value = modelName,
                     onValueChange = { modelName = it },
-                    label = { Text("Model / Type (Optional)") },
+                    label = { Text("मॉडल / प्रकार (Model - Optional)") },
                     placeholder = { Text("e.g. Tata 12 Tyre / Ashok Leyland") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -945,7 +961,7 @@ fun AddOrEditTruckDialog(
                 OutlinedTextField(
                     value = driverName,
                     onValueChange = { driverName = it },
-                    label = { Text("Default Driver Name (Optional)") },
+                    label = { Text("डिफ़ॉल्ट ड्राइवर नाम (Optional)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -954,17 +970,120 @@ fun AddOrEditTruckDialog(
         confirmButton = {
             Button(
                 onClick = {
+                    val parsedCapital = capitalText.trim().toDoubleOrNull() ?: 0.0
                     if (truckNumber.trim().length < 3) {
-                        err = "Valid truck number daalein"
+                        err = "सही गाड़ी नंबर डालें (कम से कम 3 अक्षर)"
+                    } else if (parsedCapital < 0.0) {
+                        err = "पूंजी 0 या उससे ज्यादा डालें"
                     } else {
-                        onSave(truckNumber.trim().uppercase(), modelName.trim(), driverName.trim())
+                        onSave(truckNumber.trim().uppercase(), modelName.trim(), driverName.trim(), parsedCapital)
                         onDismiss()
                     }
                 },
                 modifier = Modifier.testTag("dialog_truck_save_button")
-            ) { Text("Save Truck") }
+            ) { Text("सेव करें") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("रद्द करें") } }
+    )
+}
+
+@Composable
+fun EditTruckCapitalDialog(
+    trucks: List<Truck>,
+    preselectedTruckId: String?,
+    onDismiss: () -> Unit,
+    onSaveCapital: (truck: Truck, openingCapital: Double) -> Unit
+) {
+    val initialTruck = remember(trucks, preselectedTruckId) {
+        preselectedTruckId?.let { id -> trucks.firstOrNull { it.id == id } } ?: trucks.firstOrNull()
+    }
+    var selectedTruckId by remember { mutableStateOf(initialTruck?.id.orEmpty()) }
+    val selectedTruck = trucks.firstOrNull { it.id == selectedTruckId } ?: initialTruck
+    var capitalText by remember(selectedTruckId) {
+        mutableStateOf(
+            selectedTruck?.openingCapital?.takeIf { it > 0.0 }?.let { InrFormatter.formatCompact(it) }.orEmpty()
+        )
+    }
+    var err by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "गाड़ी शुरू करते समय पूंजी (Capital)",
+                fontWeight = FontWeight.ExtraBold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "गाड़ी शुरू करते समय आपने जितनी पूंजी/कैश लगाई थी वह राशि डालें। कुल आया पैसा इसमें जुड़ेगा और खर्चा घटकर बचा पैसा व प्रॉफिट/नुकसान दिखेगा।",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (trucks.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        trucks.forEach { t ->
+                            FilterChip(
+                                selected = t.id == selectedTruckId,
+                                onClick = { selectedTruckId = t.id },
+                                label = { Text(t.truckNumber) }
+                            )
+                        }
+                    }
+                } else if (selectedTruck != null) {
+                    Text(
+                        text = "गाड़ी: ${selectedTruck.truckNumber}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                OutlinedTextField(
+                    value = capitalText,
+                    onValueChange = {
+                        capitalText = it.filter { ch -> ch.isDigit() || ch == '.' }
+                        err = null
+                    },
+                    label = { Text("शुरुआती पूंजी / Starting Capital (₹)") },
+                    placeholder = { Text("जैसे 200000") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth().testTag("quick_capital_amount_input")
+                )
+
+                if (err != null) {
+                    Text(err!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val target = selectedTruck
+                    val parsed = capitalText.trim().ifBlank { "0" }.toDoubleOrNull()
+                    if (target == null) {
+                        err = "पहले कम से कम एक गाड़ी जोड़ें।"
+                    } else if (parsed == null || parsed < 0.0) {
+                        err = "सही पूंजी राशि डालें।"
+                    } else {
+                        onSaveCapital(target, parsed)
+                        onDismiss()
+                    }
+                },
+                modifier = Modifier.testTag("quick_capital_save_button")
+            ) {
+                Text("पूंजी सेव करें", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("रद्द करें") }
+        }
     )
 }
 

@@ -710,8 +710,9 @@ private fun LedgerExpenseCard(
                     }
                 }
             }
-            if (expense.note.isNotBlank()) {
-                Text(expense.note, style = MaterialTheme.typography.bodySmall)
+            val cleanExpenseNote = com.example.util.AutoEmiManager.stripEmiTag(expense.note)
+            if (cleanExpenseNote.isNotBlank()) {
+                Text(cleanExpenseNote, style = MaterialTheme.typography.bodySmall)
             }
             if (expense.status == ApprovalStatus.REJECTED && expense.rejectionReason.isNotBlank()) {
                 Text("Reject Reason: ${expense.rejectionReason}", style = MaterialTheme.typography.bodySmall, color = semantic.kharcha)

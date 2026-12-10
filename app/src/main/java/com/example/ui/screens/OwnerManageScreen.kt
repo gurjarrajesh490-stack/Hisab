@@ -138,6 +138,10 @@ fun OwnerManageScreen(
     onDeleteOwnerNikasi: (String) -> Unit,
     activeSection: ManageSection = ManageSection.STAFF,
     onSelectSection: (ManageSection) -> Unit = {},
+    isDeviceOnline: Boolean = true,
+    hasPendingBackup: Boolean = false,
+    lastBackupMillis: Long = 0L,
+    isAutoSyncing: Boolean = false,
     onOpenLanguagePicker: () -> Unit,
     onOpenTerms: () -> Unit = {},
     onOpenPrivacy: () -> Unit = {},
@@ -646,6 +650,15 @@ fun OwnerManageScreen(
                     }
                 }
             }
+        }
+
+        item {
+            com.example.ui.components.OfflineCloudBackupCard(
+                isDeviceOnline = isDeviceOnline,
+                hasPendingBackup = hasPendingBackup,
+                lastBackupMillis = lastBackupMillis,
+                isAutoSyncing = isAutoSyncing
+            )
         }
 
         item {
