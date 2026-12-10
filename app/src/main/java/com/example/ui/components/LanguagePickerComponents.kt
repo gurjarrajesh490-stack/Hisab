@@ -888,7 +888,7 @@ fun ExpenseCategoryPickerDialog(
                         .weight(1f, fill = false)
                         .padding(horizontal = 10.dp)
                 ) {
-                    val columns = if (maxWidth >= 400.dp) 6 else 5
+                    val columns = 5
                     if (indexedItems.isEmpty()) {
                         Box(
                             modifier = Modifier
@@ -941,7 +941,7 @@ private fun ExpenseGridIconTile(
 ) {
     val language = LocalAppLanguage.current
     val localized = ExpenseCodeHelper.localizedName(canonicalName, language)
-    val (gradStart, gradEnd) = expenseGradientFor(canonicalName)
+    val (_, gradEnd) = expenseGradientFor(canonicalName)
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -957,34 +957,13 @@ private fun ExpenseGridIconTile(
             contentAlignment = Alignment.Center,
             modifier = Modifier.size(52.dp)
         ) {
-            // Vibrant Glossy Gradient Icon Squircle
-            Surface(
-                shape = RoundedCornerShape(15.dp),
-                color = Color.Transparent,
-                border = BorderStroke(
-                    width = if (highlighted) 2.2.dp else 1.dp,
-                    color = if (highlighted) Color.White else gradEnd.copy(alpha = 0.55f)
-                ),
-                shadowElevation = if (highlighted) 6.dp else 2.dp,
-                modifier = Modifier
-                    .size(46.dp)
-                    .background(
-                        brush = Brush.linearGradient(
-                            if (highlighted) listOf(gradStart, gradEnd)
-                            else listOf(gradStart.copy(alpha = 0.88f), gradEnd.copy(alpha = 0.72f))
-                        ),
-                        shape = RoundedCornerShape(15.dp)
-                    )
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = expenseIconFor(canonicalName),
-                        contentDescription = localized,
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
+            ExpenseCategoryLogoBox(
+                canonicalName = canonicalName,
+                contentDescription = localized,
+                highlighted = highlighted,
+                boxSize = 46.dp,
+                iconSize = 23.dp
+            )
 
             // Crisp Corner Number Badge
             Surface(
@@ -1020,68 +999,4 @@ private fun ExpenseGridIconTile(
             modifier = Modifier.fillMaxWidth()
         )
     }
-}
-
-private fun expenseGradientFor(canonicalName: String): Pair<Color, Color> = when {
-    canonicalName.contains("Diesel", ignoreCase = true) ||
-        canonicalName.contains("Urea", ignoreCase = true) ||
-        canonicalName.contains("Oil", ignoreCase = true) -> Color(0xFFEA580C) to Color(0xFFF59E0B)
-    canonicalName.contains("Toll", ignoreCase = true) ||
-        canonicalName.contains("FASTag", ignoreCase = true) -> Color(0xFF0D9488) to Color(0xFF14B8A6)
-    canonicalName.contains("Tyre", ignoreCase = true) ||
-        canonicalName.contains("Puncture", ignoreCase = true) ||
-        canonicalName.contains("Repair", ignoreCase = true) ||
-        canonicalName.contains("Spare", ignoreCase = true) ||
-        canonicalName.contains("Grease", ignoreCase = true) ||
-        canonicalName.contains("Battery", ignoreCase = true) ||
-        canonicalName.contains("Wash", ignoreCase = true) -> Color(0xFF2563EB) to Color(0xFF38BDF8)
-    canonicalName.contains("Driver", ignoreCase = true) ||
-        canonicalName.contains("Cleaner", ignoreCase = true) -> Color(0xFF7C3AED) to Color(0xFFA855F7)
-    canonicalName.contains("Khuraki", ignoreCase = true) ||
-        canonicalName.contains("Food", ignoreCase = true) ||
-        canonicalName.contains("Tea", ignoreCase = true) -> Color(0xFFDB2777) to Color(0xFFF472B6)
-    canonicalName.contains("Loading", ignoreCase = true) ||
-        canonicalName.contains("Unloading", ignoreCase = true) ||
-        canonicalName.contains("Kanta", ignoreCase = true) ||
-        canonicalName.contains("Tarpaulin", ignoreCase = true) ||
-        canonicalName.contains("Rope", ignoreCase = true) -> Color(0xFF059669) to Color(0xFF34D399)
-    canonicalName.contains("Police", ignoreCase = true) ||
-        canonicalName.contains("RTO", ignoreCase = true) ||
-        canonicalName.contains("Challan", ignoreCase = true) ||
-        canonicalName.contains("Border", ignoreCase = true) ||
-        canonicalName.contains("Insurance", ignoreCase = true) ||
-        canonicalName.contains("Permit", ignoreCase = true) ||
-        canonicalName.contains("Fitness", ignoreCase = true) -> Color(0xFFDC2626) to Color(0xFFF87171)
-    canonicalName.contains("Parking", ignoreCase = true) -> Color(0xFF4F46E5) to Color(0xFF818CF8)
-    else -> Color(0xFF0284C7) to Color(0xFF38BDF8)
-}
-
-private fun expenseIconFor(canonicalName: String): ImageVector = when {
-    canonicalName.contains("Diesel", ignoreCase = true) ||
-        canonicalName.contains("Urea", ignoreCase = true) ||
-        canonicalName.contains("Oil", ignoreCase = true) -> Icons.Filled.LocalGasStation
-    canonicalName.contains("Toll", ignoreCase = true) ||
-        canonicalName.contains("FASTag", ignoreCase = true) -> Icons.Filled.Toll
-    canonicalName.contains("Tyre", ignoreCase = true) ||
-        canonicalName.contains("Puncture", ignoreCase = true) ||
-        canonicalName.contains("Repair", ignoreCase = true) ||
-        canonicalName.contains("Spare", ignoreCase = true) ||
-        canonicalName.contains("Grease", ignoreCase = true) ||
-        canonicalName.contains("Battery", ignoreCase = true) -> Icons.Filled.Build
-    canonicalName.contains("Khuraki", ignoreCase = true) ||
-        canonicalName.contains("Food", ignoreCase = true) ||
-        canonicalName.contains("Tea", ignoreCase = true) -> Icons.Filled.Restaurant
-    canonicalName.contains("Loading", ignoreCase = true) ||
-        canonicalName.contains("Unloading", ignoreCase = true) ||
-        canonicalName.contains("Kanta", ignoreCase = true) -> Icons.Filled.LocalShipping
-    canonicalName.contains("Parking", ignoreCase = true) -> Icons.Filled.LocalParking
-    canonicalName.contains("Police", ignoreCase = true) ||
-        canonicalName.contains("RTO", ignoreCase = true) ||
-        canonicalName.contains("Challan", ignoreCase = true) ||
-        canonicalName.contains("Insurance", ignoreCase = true) ||
-        canonicalName.contains("Permit", ignoreCase = true) ||
-        canonicalName.contains("Fitness", ignoreCase = true) -> Icons.Filled.Shield
-    canonicalName.contains("Driver", ignoreCase = true) ||
-        canonicalName.contains("Cleaner", ignoreCase = true) -> Icons.Filled.DirectionsCar
-    else -> Icons.Filled.ReceiptLong
 }

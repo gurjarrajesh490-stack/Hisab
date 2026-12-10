@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -62,13 +63,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.model.ApprovalStatus
@@ -251,6 +255,15 @@ fun OwnerExpenseHubDialog(
                                             tint = Color.White
                                         )
                                     }
+                                    if (activeCategory != "__ALL__") {
+                                        ExpenseCategoryLogoBox(
+                                            canonicalName = activeCategory!!,
+                                            contentDescription = ExpenseCodeHelper.localizedName(activeCategory!!, language),
+                                            highlighted = true,
+                                            boxSize = 36.dp,
+                                            iconSize = 20.dp
+                                        )
+                                    }
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     val headerTitle = when (activeCategory) {
@@ -332,8 +345,8 @@ fun OwnerExpenseHubDialog(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = semantic.heroStart.copy(alpha = 0.12f),
-                                border = BorderStroke(1.dp, semantic.heroStart.copy(alpha = 0.35f)),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                                 modifier = Modifier
                                     .clickable { activeCategory = "__ALL__" }
                                     .testTag("expense_hub_view_all_pill")
@@ -343,12 +356,17 @@ fun OwnerExpenseHubDialog(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Icon(Icons.Filled.ReceiptLong, contentDescription = null, tint = semantic.heroStart, modifier = Modifier.size(15.dp))
+                                    Icon(
+                                        Icons.Filled.ReceiptLong,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(15.dp)
+                                    )
                                     Text(
                                         text = "सभी खर्चे (${periodExpenses.size})",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = semantic.heroStart
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
                                     )
                                 }
                             }
@@ -424,10 +442,10 @@ fun OwnerExpenseHubDialog(
                         )
 
                         LazyVerticalGrid(
-                            columns = GridCells.Fixed(2),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(bottom = 8.dp),
+                            columns = GridCells.Fixed(5),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(top = 2.dp, bottom = 10.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             items(filteredCategories, key = { (_, name) -> name }) { (code, canonical) ->
@@ -668,84 +686,119 @@ private fun ExpenseCategoryHubTile(
     val semantic = LocalTruckSemanticColors.current
     val hasSpend = count > 0
 
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (hasSpend) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-        ),
-        border = BorderStroke(
-            width = if (hasSpend || autoEmiBadge) 1.2.dp else 1.dp,
-            color = when {
-                autoEmiBadge -> semantic.profit.copy(alpha = 0.65f)
-                hasSpend -> semantic.kharcha.copy(alpha = 0.45f)
-                else -> MaterialTheme.colorScheme.outlineVariant
-            }
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (hasSpend) 2.dp else 0.dp),
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                color = when {
+                    hasSpend -> semantic.kharcha.copy(alpha = 0.12f)
+                    autoEmiBadge -> semantic.profit.copy(alpha = 0.10f)
+                    else -> Color.Transparent
+                }
+            )
             .clickable(onClick = onClick)
+            .padding(vertical = 4.dp, horizontal = 2.dp)
             .testTag("expense_hub_category_${canonicalName.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")}")
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(54.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            ExpenseCategoryLogoBox(
+                canonicalName = canonicalName,
+                contentDescription = localizedName,
+                highlighted = hasSpend || autoEmiBadge,
+                boxSize = 46.dp,
+                iconSize = 23.dp
+            )
+
+            // Crisp Top-Right Number Badge (high contrast in both dark & light mode)
+            Surface(
+                shape = CircleShape,
+                color = Color(0xFF0F172A),
+                border = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.90f)),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(18.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (hasSpend) semantic.kharchaContainer else semantic.heroStart.copy(alpha = 0.12f)
-                ) {
+                Box(contentAlignment = Alignment.Center) {
                     Text(
-                        text = "#$code",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = "$code",
+                        fontSize = 8.sp,
+                        lineHeight = 8.5.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = if (hasSpend) semantic.onKharchaContainer else semantic.heroStart,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
-                if (autoEmiBadge) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = semantic.profitContainer
-                    ) {
-                        Text(
-                            text = "ऑटो चालू",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = semantic.onProfitContainer,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                } else if (hasSpend) {
-                    Text(
-                        text = "$count एंट्री",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.SemiBold
+                        color = Color(0xFFFDE68A),
+                        maxLines = 1
                     )
                 }
             }
 
-            Text(
-                text = localizedName,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            // Entry Count Dot (Top-Left) when expenses exist in this period
+            if (hasSpend) {
+                Surface(
+                    shape = CircleShape,
+                    color = semantic.kharcha,
+                    border = BorderStroke(1.2.dp, Color.White),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .size(18.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = if (count > 99) "99" else "$count",
+                            fontSize = 8.sp,
+                            lineHeight = 8.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                    }
+                }
+            } else if (autoEmiBadge) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = semantic.profit,
+                    border = BorderStroke(1.dp, Color.White),
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                ) {
+                    Text(
+                        text = "AUTO",
+                        fontSize = 7.sp,
+                        lineHeight = 8.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                    )
+                }
+            }
+        }
 
+        Text(
+            text = localizedName,
+            fontSize = 10.sp,
+            lineHeight = 12.sp,
+            fontWeight = if (hasSpend) FontWeight.ExtraBold else FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        if (hasSpend) {
             Text(
-                text = if (hasSpend) InrFormatter.format(totalAmount) else "टैप कर देखें / जोड़ें",
-                style = if (hasSpend) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelSmall,
-                fontWeight = if (hasSpend) FontWeight.ExtraBold else FontWeight.Medium,
-                color = if (hasSpend) semantic.kharcha else MaterialTheme.colorScheme.onSurfaceVariant,
+                text = InrFormatter.format(totalAmount),
+                fontSize = 9.sp,
+                lineHeight = 10.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = semantic.kharcha,
+                textAlign = TextAlign.Center,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
             )
         }
     }
