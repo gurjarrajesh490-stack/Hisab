@@ -50,17 +50,17 @@ object SalaryTypes {
     val ALL = listOf(MONTHLY, PER_TRIP, COMMISSION)
 
     fun label(type: String): String = when (type) {
-        MONTHLY -> "Monthly (मासिक)"
-        PER_TRIP -> "Per Trip (प्रति ट्रिप)"
-        COMMISSION -> "Commission (% कमीशन)"
-        else -> "Monthly (मासिक)"
+        MONTHLY -> "मासिक + कमीशन + खाना"
+        PER_TRIP -> "प्रति ट्रिप (रोटी+कमीशन सब)"
+        COMMISSION -> "कमीशन बेस"
+        else -> "मासिक + कमीशन + खाना"
     }
 
     fun shortLabel(type: String): String = when (type) {
-        MONTHLY -> "Monthly"
-        PER_TRIP -> "Per Trip"
-        COMMISSION -> "Commission"
-        else -> "Monthly"
+        MONTHLY -> "मासिक+कमीशन"
+        PER_TRIP -> "प्रति ट्रिप"
+        COMMISSION -> "कमीशन"
+        else -> "मासिक+कमीशन"
     }
 }
 
@@ -270,6 +270,8 @@ data class StaffAccess(
     val salaryType: String = SalaryTypes.MONTHLY,
     val baseSalaryAmount: Double = 0.0,
     val commissionPercent: Double = 0.0,
+    val fixedTripCommission: Double = 0.0, // Fixed ₹ per trip (2 trips/day = 2x)
+    val dailyFoodAllowance: Double = 0.0,  // Fixed ₹ per working day (2 trips/day = 1x)
     val defaultRouteKharcha: Double = 0.0,
     val salaryNote: String = "",
     val status: String = AccessStatus.APPROVED,
@@ -277,7 +279,13 @@ data class StaffAccess(
     val staffUid: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    /**
+     * Stable identifier used to link trips and salary calculations even when
+     * a driver/staff member has no Gmail login.
+     */
+    fun driverKey(): String = email.trim().lowercase().ifBlank { "staff:${id.ifBlank { staffName.trim().lowercase() }}" }
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -513,6 +521,7 @@ data class TruckStats(
 )
 
 data class StaffCashSummary(
+    val staffId: String = "",
     val staffEmail: String,
     val staffName: String,
     val designation: String,
@@ -520,13 +529,22 @@ data class StaffCashSummary(
     val salaryType: String = SalaryTypes.MONTHLY,
     val baseSalaryAmount: Double = 0.0,
     val commissionPercent: Double = 0.0,
+    val fixedTripCommission: Double = 0.0,
+    val dailyFoodAllowance: Double = 0.0,
     val defaultRouteKharcha: Double = 0.0,
     val salaryNote: String = "",
     val tripCount: Int = 0,
+    val workingDaysCount: Int = 0,
     val totalBhadaHandled: Double = 0.0,
     val commissionEarned: Double = 0.0,
+    val fixedCommissionEarned: Double = 0.0,
+    val dailyFoodEarned: Double = 0.0,
     val routeKharchaEarned: Double = 0.0,
     val estimatedSalaryEarned: Double = 0.0,
+    val salaryPaidAmount: Double = 0.0,
+    val salaryPaidCount: Int = 0,
+    val salaryRemainingDue: Double = 0.0,
+    val salaryPayments: List<TruckExpense> = emptyList(),
     val nagadBhadaCollected: Double,
     val approvedExpensesPaid: Double,
     val pendingExpensesAmount: Double,

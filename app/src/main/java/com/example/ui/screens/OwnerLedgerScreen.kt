@@ -710,7 +710,9 @@ private fun LedgerExpenseCard(
                     }
                 }
             }
-            val cleanExpenseNote = com.example.util.AutoEmiManager.stripEmiTag(expense.note)
+            val cleanExpenseNote = com.example.util.StaffSalaryTagHelper.stripTag(
+                com.example.util.AutoEmiManager.stripEmiTag(expense.note)
+            )
             if (cleanExpenseNote.isNotBlank()) {
                 Text(cleanExpenseNote, style = MaterialTheme.typography.bodySmall)
             }
@@ -727,6 +729,32 @@ private fun LedgerExpenseCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            if (expense.parchiPhotoBase64.isNotBlank() || expense.meterPhotoBase64.isNotBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (expense.parchiPhotoBase64.isNotBlank()) {
+                        com.example.ui.components.UploadedPhotoPreviewTile(
+                            base64Photo = expense.parchiPhotoBase64,
+                            label = "बिल / पर्ची",
+                            accentColor = semantic.fastag,
+                            onClick = onViewPhoto
+                        )
+                    }
+                    if (expense.meterPhotoBase64.isNotBlank()) {
+                        com.example.ui.components.UploadedPhotoPreviewTile(
+                            base64Photo = expense.meterPhotoBase64,
+                            label = "पंप ⛽ मीटर",
+                            accentColor = semantic.amberAccent,
+                            onClick = onViewMeterPhoto
+                        )
+                    }
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -890,6 +918,15 @@ private fun LedgerSupplierCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            if (entry.parchiPhotoBase64.isNotBlank()) {
+                com.example.ui.components.UploadedPhotoPreviewTile(
+                    base64Photo = entry.parchiPhotoBase64,
+                    label = "बिल / पर्ची फोटो",
+                    accentColor = semantic.profit,
+                    onClick = onViewPhoto
+                )
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

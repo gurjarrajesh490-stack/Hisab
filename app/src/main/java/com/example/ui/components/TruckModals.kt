@@ -11,6 +11,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,6 +44,8 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -68,13 +72,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -248,9 +257,12 @@ fun QuickExpenseEntryDialog(
 
     var pendingCameraTarget by remember { mutableStateOf("BILL") }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var previewZoomPhoto by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val previewBitmap = remember(parchiBase64) { ParchiPhotoHelper.decodeBase64ToImageBitmap(parchiBase64) }
     val meterPreviewBitmap = remember(meterPhotoBase64) { ParchiPhotoHelper.decodeBase64ToImageBitmap(meterPhotoBase64) }
+    val parchiSizeKb = remember(parchiBase64) { ParchiPhotoHelper.formatSizeKb(parchiBase64) }
+    val meterSizeKb = remember(meterPhotoBase64) { ParchiPhotoHelper.formatSizeKb(meterPhotoBase64) }
     val isDiesel = remember(expenseName) { isDieselExpenseName(expenseName) }
 
     // Live Camera Capture launcher — stamps real Date, Time & GPS Location onto photo
@@ -493,7 +505,7 @@ fun QuickExpenseEntryDialog(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "सप्लायर / रूट रेट चुनें (दूरी अनुसार ऑटो भरें)",
+                                text = "पार्टी / रूट रेट चुनें (ऑटो भरें)",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = semantic.onAmberContainer
@@ -520,10 +532,7 @@ fun QuickExpenseEntryDialog(
                                                     preferredAmt.toString()
                                                 }
                                             }
-                                            val distTag = if (route.distanceKm > 0.0) {
-                                                " (${if (route.distanceKm % 1.0 == 0.0) route.distanceKm.toLong() else route.distanceKm} km)"
-                                            } else ""
-                                            note = "${route.supplierName}${if (route.routeLocation.isNotBlank()) " - ${route.routeLocation}" else ""}$distTag"
+                                            note = "${route.supplierName}${if (route.routeLocation.isNotBlank()) " - ${route.routeLocation}" else ""}"
                                         },
                                         label = {
                                             Text(
@@ -667,6 +676,9 @@ fun QuickExpenseEntryDialog(
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(Color(0xFF0B1324))
+                                            .clickable {
+                                                previewZoomPhoto = "पंप ⛽ मीटर फोटो" to meterPhotoBase64
+                                            }
                                     ) {
                                         Image(
                                             bitmap = meterPreviewBitmap,
@@ -687,8 +699,25 @@ fun QuickExpenseEntryDialog(
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
                                                 Icon(Icons.Filled.Verified, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
-                                                Text("LIVE PUMP • GPS+TIME", style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.Bold)
+                                                Text(
+                                                    text = if (meterSizeKb.isNotBlank()) "LIVE • $meterSizeKb" else "LIVE PUMP • GPS+TIME",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color.White,
+                                                    fontWeight = FontWeight.Bold
+                                                )
                                             }
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = Color.Black.copy(alpha = 0.68f),
+                                            modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                                        ) {
+                                            Text(
+                                                text = "टैप कर बड़ा देखें",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
                                         }
                                         IconButton(
                                             onClick = {
@@ -792,6 +821,9 @@ fun QuickExpenseEntryDialog(
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(Color(0xFF0B1324))
+                                        .clickable {
+                                            previewZoomPhoto = "$expenseName • बिल / पर्ची फोटो" to parchiBase64
+                                        }
                                 ) {
                                     Image(
                                         bitmap = previewBitmap,
@@ -801,21 +833,41 @@ fun QuickExpenseEntryDialog(
                                             .fillMaxWidth()
                                             .height(175.dp)
                                     )
-                                    if (liveCameraCapture) {
-                                        Surface(
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = semantic.profit,
-                                            modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (liveCameraCapture) semantic.profit else Color(0xFF1E3A8A),
+                                        modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
+                                            if (liveCameraCapture) {
                                                 Icon(Icons.Filled.Verified, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
-                                                Text("LIVE • GPS+TIME", style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.Bold)
                                             }
+                                            Text(
+                                                text = buildString {
+                                                    if (liveCameraCapture) append("LIVE • ")
+                                                    append(parchiSizeKb.ifBlank { "KB में सेव" })
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold
+                                            )
                                         }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = Color.Black.copy(alpha = 0.68f),
+                                        modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "टैप कर बड़ा देखें",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
                                     }
                                     IconButton(
                                         onClick = {
@@ -907,6 +959,14 @@ fun QuickExpenseEntryDialog(
             TextButton(onClick = onDismiss) { Text(strings.cancel) }
         }
     )
+
+    previewZoomPhoto?.let { (zoomTitle, zoomB64) ->
+        ParchiPhotoViewerDialog(
+            title = zoomTitle,
+            base64Photo = zoomB64,
+            onDismiss = { previewZoomPhoto = null }
+        )
+    }
 }
 
 @Composable
@@ -1207,19 +1267,37 @@ fun AddBhadaDialog(
         }
     }
 
-    fun applySuggestedDriverKharcha(route: SupplierRoutePreset?, driver: StaffAccess?) {
+    fun hasDriverTripOnDate(driver: StaffAccess?, targetDateIso: String): Boolean {
+        if (driver == null || targetDateIso.isBlank()) return false
+        val key = driver.driverKey()
+        val email = driver.email.trim().lowercase()
+        return allBhadaEntries.any { b ->
+            if (b.dateIso != targetDateIso) return@any false
+            val drv = b.driverEmail.trim().lowercase()
+            (drv.isNotBlank() && drv == key) ||
+                (email.isNotBlank() && (drv == email || (drv.isBlank() && b.collectedByEmail.equals(email, ignoreCase = true))))
+        }
+    }
+
+    fun applySuggestedDriverKharcha(
+        route: SupplierRoutePreset?,
+        driver: StaffAccess?,
+        targetDateIso: String = dateIso
+    ) {
         val salType = driver?.salaryType ?: SalaryTypes.MONTHLY
         val suggested = if (salType == SalaryTypes.PER_TRIP) {
-            route?.tripDriverKharcha?.takeIf { it > 0.0 }
-                ?: driver?.baseSalaryAmount?.takeIf { it > 0.0 }
-                ?: 0.0
-        } else {
-            route?.salaryDriverKharcha?.takeIf { it > 0.0 }
-                ?: driver?.defaultRouteKharcha?.takeIf { it > 0.0 }
+            driver?.baseSalaryAmount?.takeIf { it > 0.0 }
                 ?: route?.tripDriverKharcha?.takeIf { it > 0.0 }
                 ?: 0.0
+        } else {
+            val tripComm = driver?.fixedTripCommission?.takeIf { it > 0.0 }
+                ?: route?.salaryDriverKharcha?.takeIf { it > 0.0 }
+                ?: 0.0
+            val alreadyHasTrip = hasDriverTripOnDate(driver, targetDateIso)
+            val khanaToday = if (alreadyHasTrip) 0.0 else (driver?.dailyFoodAllowance?.coerceAtLeast(0.0) ?: 0.0)
+            tripComm + khanaToday
         }
-        driverKharchaText = formatCleanNumber(suggested)
+        driverKharchaText = if (suggested > 0.0) formatCleanNumber(suggested) else ""
     }
 
     AlertDialog(
@@ -1296,9 +1374,6 @@ fun AddBhadaDialog(
                     )
                     supplierRoutes.forEach { route ->
                         val loc = route.routeLocation.ifBlank { route.supplierName }
-                        val distPart = if (route.distanceKm > 0.0) {
-                            " (${formatCleanNumber(route.distanceKm)}km)"
-                        } else ""
                         val tonRatePart = if (route.ratePerTon > 0.0) {
                             " • ₹${formatCleanNumber(route.ratePerTon)}/टन"
                         } else ""
@@ -1308,14 +1383,8 @@ fun AddBhadaDialog(
                                 selectedSupplier = route
                                 selectedSavedParty = null
                                 partyName = route.supplierName
-                                if (route.routeLocation.isNotBlank() || route.distanceKm > 0.0) {
-                                    routeNote = buildString {
-                                        if (route.routeLocation.isNotBlank()) append(route.routeLocation)
-                                        if (route.distanceKm > 0.0) {
-                                            if (isNotEmpty()) append(" • ")
-                                            append("${formatCleanNumber(route.distanceKm)} km")
-                                        }
-                                    }
+                                if (route.routeLocation.isNotBlank()) {
+                                    routeNote = route.routeLocation
                                 }
                                 if (route.ratePerTon > 0.0) {
                                     billingMode = BhadaBillingModes.PER_TON
@@ -1326,7 +1395,7 @@ fun AddBhadaDialog(
                             },
                             label = {
                                 Text(
-                                    text = "${route.supplierName}${if (loc != route.supplierName) " ($loc)" else ""}$distPart$tonRatePart",
+                                    text = "${route.supplierName}${if (loc != route.supplierName) " ($loc)" else ""}$tonRatePart",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -1354,10 +1423,10 @@ fun AddBhadaDialog(
                     }
                 }
 
-                // Driver Selector (for Owner to tie trip commission & salary-mode driver kharcha)
+                // Driver Selector (works for BOTH email and no-email drivers!)
                 if (isOwner && approvedStaff.isNotEmpty()) {
                     Text(
-                        text = "ड्राइवर चुनें (सैलरी / कमीशन / ट्रिप खर्चा)",
+                        text = "ड्राइवर चुनें (कमीशन व खाना ऑटो हिसाब)",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -1367,7 +1436,7 @@ fun AddBhadaDialog(
                     ) {
                         approvedStaff.forEach { st ->
                             FilterChip(
-                                selected = selectedDriver?.email.equals(st.email, ignoreCase = true),
+                                selected = selectedDriver?.id == st.id,
                                 onClick = {
                                     selectedDriver = st
                                     applySuggestedDriverKharcha(selectedSupplier, st)
@@ -1560,9 +1629,10 @@ fun AddBhadaDialog(
                     modifier = Modifier.fillMaxWidth().testTag("bhada_amount_input")
                 )
 
-                // Supplier / Distance-based Driver Kharcha Box (editable up/down per distance)
+                // Driver Trip Commission + Once-Per-Day Khana / Per-Trip All-Inclusive Box
                 val activeDriver = if (isOwner) selectedDriver else currentStaffAccess
                 val activeSalType = activeDriver?.salaryType ?: SalaryTypes.MONTHLY
+                val alreadyHasTripToday = hasDriverTripOnDate(activeDriver, dateIso)
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = semantic.profitContainer.copy(alpha = 0.5f),
@@ -1573,9 +1643,28 @@ fun AddBhadaDialog(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         val modeHint = when (activeSalType) {
-                            SalaryTypes.PER_TRIP -> "ट्रिप बेस ड्राइवर खर्चा (जैसे Neemrana 1200 / Gurugram 2000)"
-                            SalaryTypes.COMMISSION -> "कमीशन ड्राइवर अतिरिक्त दूरी खर्चा (Optional)"
-                            else -> "मंथली सैलरी ड्राइवर का अतिरिक्त दूरी खर्चा (Optional)"
+                            SalaryTypes.PER_TRIP -> {
+                                val r = activeDriver?.baseSalaryAmount ?: 0.0
+                                if (r > 0.0) "प्रति ट्रिप रेट: ${InrFormatter.format(r)} (रोटी + कमीशन सब शामिल)"
+                                else "प्रति ट्रिप ड्राइवर रेट (रोटी + कमीशन सब इसी में शामिल)"
+                            }
+                            else -> {
+                                val comm = activeDriver?.fixedTripCommission ?: 0.0
+                                val khana = activeDriver?.dailyFoodAllowance ?: 0.0
+                                when {
+                                    comm > 0.0 && khana > 0.0 && alreadyHasTripToday ->
+                                        "ट्रिप कमीशन ${InrFormatter.format(comm)} • आज का खाना पहले ट्रिप में जुड़ चुका (दिन में 1 बार)"
+                                    comm > 0.0 && khana > 0.0 ->
+                                        "ट्रिप कमीशन ${InrFormatter.format(comm)} + आज का खाना ${InrFormatter.format(khana)} (दिन में 1 बार)"
+                                    comm > 0.0 ->
+                                        "प्रति ट्रिप फिक्स कमीशन: ${InrFormatter.format(comm)} (हर ट्रिप पर)"
+                                    khana > 0.0 && alreadyHasTripToday ->
+                                        "आज का खाना पहले ट्रिप में जुड़ चुका है (दिन में 1 बार)"
+                                    khana > 0.0 ->
+                                        "आज का खाना / रोटी: ${InrFormatter.format(khana)} (दिन में 1 बार)"
+                                    else -> "ड्राइवर ट्रिप कमीशन / भत्ता (Optional)"
+                                }
+                            }
                         }
                         Text(
                             text = modeHint,
@@ -1586,8 +1675,16 @@ fun AddBhadaDialog(
                         OutlinedTextField(
                             value = driverKharchaText,
                             onValueChange = { driverKharchaText = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                            label = { Text("ड्राइवर ट्रिप / दूरी खर्चा (₹) — ऊपर-नीचे बदल सकते हैं") },
-                            placeholder = { Text("जैसे: 1200 या 2000 (या 0)") },
+                            label = {
+                                Text(
+                                    if (activeSalType == SalaryTypes.PER_TRIP) {
+                                        "प्रति ट्रिप ड्राइवर भुगतान (₹ — रोटी+कमीशन सब)"
+                                    } else {
+                                        "इस ट्रिप का कमीशन / खाना (₹ — बदल सकते हैं)"
+                                    }
+                                )
+                            },
+                            placeholder = { Text("जैसे: 500 या 1500 (या 0)") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             modifier = Modifier.fillMaxWidth().testTag("bhada_driver_kharcha_input")
@@ -1601,7 +1698,7 @@ fun AddBhadaDialog(
                                             onClick = { driverKharchaText = formatCleanNumber(sup.tripDriverKharcha) },
                                             label = {
                                                 Text(
-                                                    "ट्रिप रेट: ${InrFormatter.format(sup.tripDriverKharcha)}",
+                                                    "प्रति ट्रिप: ${InrFormatter.format(sup.tripDriverKharcha)}",
                                                     style = MaterialTheme.typography.labelSmall
                                                 )
                                             }
@@ -1613,7 +1710,7 @@ fun AddBhadaDialog(
                                             onClick = { driverKharchaText = formatCleanNumber(sup.salaryDriverKharcha) },
                                             label = {
                                                 Text(
-                                                    "सैलरी खर्चा: ${InrFormatter.format(sup.salaryDriverKharcha)}",
+                                                    "कमीशन: ${InrFormatter.format(sup.salaryDriverKharcha)}",
                                                     style = MaterialTheme.typography.labelSmall
                                                 )
                                             }
@@ -1645,7 +1742,14 @@ fun AddBhadaDialog(
                     }
                 }
 
-                DatePickerField(label = "Date", dateIso = dateIso, onDateSelected = { dateIso = it })
+                DatePickerField(
+                    label = "Date",
+                    dateIso = dateIso,
+                    onDateSelected = { newDate ->
+                        dateIso = newDate
+                        applySuggestedDriverKharcha(selectedSupplier, activeDriver, newDate)
+                    }
+                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1672,8 +1776,8 @@ fun AddBhadaDialog(
                 OutlinedTextField(
                     value = routeNote,
                     onValueChange = { routeNote = it },
-                    label = { Text("Route / Distance / Note (Optional)") },
-                    placeholder = { Text("e.g. Neemrana 120km, Challan 42") },
+                    label = { Text("रूट / पर्ची नोट (Optional)") },
+                    placeholder = { Text("जैसे: Neemrana, Challan 42") },
                     maxLines = 2,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1721,7 +1825,7 @@ fun AddBhadaDialog(
                                 dateIso,
                                 selectedSupplier?.supplierId.orEmpty(),
                                 selectedSupplier?.supplierName.orEmpty(),
-                                activeDriver?.email.orEmpty(),
+                                activeDriver?.driverKey().orEmpty(),
                                 driverKharcha,
                                 activeDriver?.salaryType ?: SalaryTypes.MONTHLY,
                                 autoAddKharchaExpense && driverKharcha > 0.0,
@@ -2017,7 +2121,12 @@ fun ParchiPhotoViewerDialog(
     base64Photo: String,
     onDismiss: () -> Unit
 ) {
+    val semantic = LocalTruckSemanticColors.current
     val bmp = remember(base64Photo) { ParchiPhotoHelper.decodeBase64ToImageBitmap(base64Photo) }
+    val sizeKb = remember(base64Photo) { ParchiPhotoHelper.formatSizeKb(base64Photo) }
+    var scale by remember(base64Photo) { mutableStateOf(1f) }
+    var offset by remember(base64Photo) { mutableStateOf(Offset.Zero) }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -2025,7 +2134,9 @@ fun ParchiPhotoViewerDialog(
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier.fillMaxWidth(0.95f)
+            modifier = Modifier
+                .fillMaxWidth(0.96f)
+                .testTag("parchi_photo_viewer_dialog")
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
@@ -2033,13 +2144,44 @@ fun ParchiPhotoViewerDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(onClick = onDismiss) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (sizeKb.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = semantic.profitContainer
+                                ) {
+                                    Text(
+                                        text = sizeKb,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = semantic.onProfitContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            if (bmp != null) {
+                                Text(
+                                    text = "${bmp.width}×${bmp.height} • पिंच या डबल-टैप से ज़ूम करें",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.testTag("close_photo_viewer_button")) {
                         Icon(Icons.Filled.Close, contentDescription = "Close")
                     }
                 }
@@ -2047,8 +2189,37 @@ fun ParchiPhotoViewerDialog(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 280.dp, max = 560.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(Color(0xFF0B1324))
+                            .pointerInput(base64Photo) {
+                                detectTapGestures(
+                                    onDoubleTap = {
+                                        if (scale > 1.2f) {
+                                            scale = 1f
+                                            offset = Offset.Zero
+                                        } else {
+                                            scale = 2.5f
+                                        }
+                                    }
+                                )
+                            }
+                            .pointerInput(base64Photo) {
+                                detectTransformGestures { _, pan, zoom, _ ->
+                                    val newScale = (scale * zoom).coerceIn(1f, 4f)
+                                    scale = newScale
+                                    offset = if (newScale > 1.02f) {
+                                        val maxPan = 420f * (newScale - 1f)
+                                        Offset(
+                                            x = (offset.x + pan.x).coerceIn(-maxPan, maxPan),
+                                            y = (offset.y + pan.y).coerceIn(-maxPan, maxPan)
+                                        )
+                                    } else {
+                                        Offset.Zero
+                                    }
+                                }
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
                         Image(
                             bitmap = bmp,
@@ -2056,12 +2227,136 @@ fun ParchiPhotoViewerDialog(
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 260.dp, max = 560.dp)
+                                .heightIn(min = 280.dp, max = 560.dp)
+                                .graphicsLayer(
+                                    scaleX = scale,
+                                    scaleY = scale,
+                                    translationX = offset.x,
+                                    translationY = offset.y
+                                )
                         )
                     }
+
+                    // Bottom Zoom Controls (- / 100% Reset / +)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val next = (scale - 0.5f).coerceAtLeast(1f)
+                                scale = next
+                                if (next <= 1.01f) offset = Offset.Zero
+                            },
+                            enabled = scale > 1.01f,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            modifier = Modifier.height(40.dp)
+                        ) {
+                            Icon(Icons.Filled.ZoomOut, contentDescription = "ज़ूम कम करें", modifier = Modifier.size(18.dp))
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                scale = 1f
+                                offset = Offset.Zero
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            modifier = Modifier.weight(1f).height(40.dp)
+                        ) {
+                            Text(
+                                text = if (scale > 1.02f) "${(scale * 100).toInt()}% (रीसेट)" else "100% • ज़ूम करें",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { scale = (scale + 0.75f).coerceAtMost(4f) },
+                            enabled = scale < 3.95f,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            modifier = Modifier.height(40.dp)
+                        ) {
+                            Icon(Icons.Filled.ZoomIn, contentDescription = "ज़ूम बढ़ाएं", modifier = Modifier.size(18.dp))
+                        }
+                    }
                 } else {
-                    Text("Photo load nahi ho payi.", color = MaterialTheme.colorScheme.error)
+                    Text("फोटो लोड नहीं हो पाई।", color = MaterialTheme.colorScheme.error)
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Reusable clickable thumbnail tile showing the actual uploaded image + KB size pill.
+ * Tapping opens full-screen zoomable ParchiPhotoViewerDialog.
+ */
+@Composable
+fun UploadedPhotoPreviewTile(
+    base64Photo: String,
+    label: String,
+    accentColor: Color = Color(0xFF1E3A8A),
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bmp = remember(base64Photo) { ParchiPhotoHelper.decodeBase64ToImageBitmap(base64Photo) }
+    val sizeKb = remember(base64Photo) { ParchiPhotoHelper.formatSizeKb(base64Photo) }
+    if (bmp == null) return
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.55f)),
+        color = Color(0xFF0B1324),
+        modifier = modifier
+            .width(126.dp)
+            .height(84.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Image(
+                bitmap = bmp,
+                contentDescription = "$label ($sizeKb)",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxWidth().height(84.dp)
+            )
+            // Top-right KB badge
+            if (sizeKb.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color.Black.copy(alpha = 0.72f),
+                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
+                ) {
+                    Text(
+                        text = sizeKb,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFF6EE7B7),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                    )
+                }
+            }
+            // Bottom label gradient overlay
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.82f))
+                        )
+                    )
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
@@ -2081,6 +2376,8 @@ fun AddOrEditStaffDialog(
         salaryType: String,
         baseSalaryAmount: Double,
         commissionPercent: Double,
+        fixedTripCommission: Double,
+        dailyFoodAllowance: Double,
         defaultRouteKharcha: Double,
         salaryNote: String
     ) -> Unit
@@ -2104,23 +2401,22 @@ fun AddOrEditStaffDialog(
     }
     var baseSalaryText by remember {
         mutableStateOf(
-            existingStaff?.baseSalaryAmount?.takeIf { it > 0.0 }?.let {
-                if (it % 1.0 == 0.0) it.toLong().toString() else it.toString()
-            }.orEmpty()
+            existingStaff?.baseSalaryAmount?.takeIf { it > 0.0 }?.let { formatCleanDecimal(it) }.orEmpty()
         )
     }
-    var commissionText by remember {
+    var fixedTripCommissionText by remember {
         mutableStateOf(
-            existingStaff?.commissionPercent?.takeIf { it > 0.0 }?.let {
-                if (it % 1.0 == 0.0) it.toLong().toString() else it.toString()
-            }.orEmpty()
+            existingStaff?.fixedTripCommission?.takeIf { it > 0.0 }?.let { formatCleanDecimal(it) }.orEmpty()
         )
     }
-    var defaultRouteKharchaText by remember {
+    var dailyFoodText by remember {
         mutableStateOf(
-            existingStaff?.defaultRouteKharcha?.takeIf { it > 0.0 }?.let {
-                if (it % 1.0 == 0.0) it.toLong().toString() else it.toString()
-            }.orEmpty()
+            existingStaff?.dailyFoodAllowance?.takeIf { it > 0.0 }?.let { formatCleanDecimal(it) }.orEmpty()
+        )
+    }
+    var commissionPctText by remember {
+        mutableStateOf(
+            existingStaff?.commissionPercent?.takeIf { it > 0.0 }?.let { formatCleanDecimal(it) }.orEmpty()
         )
     }
     var salaryNote by remember {
@@ -2133,7 +2429,7 @@ fun AddOrEditStaffDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = if (isEdit) "Edit Staff & Salary (सैलरी बदलें)" else "+ Add Staff & Salary Plan",
+                text = if (isEdit) "स्टाफ व सैलरी बदलें" else "+ नया स्टाफ / ड्राइवर जोड़ें",
                 fontWeight = FontWeight.Bold
             )
         },
@@ -2146,6 +2442,15 @@ fun AddOrEditStaffDialog(
                     Text(err!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
 
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("ड्राइवर / स्टाफ का नाम *") },
+                    placeholder = { Text("जैसे: सुरेश ड्राइवर") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("add_staff_name_input")
+                )
+
                 if (isEdit) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -2153,32 +2458,27 @@ fun AddOrEditStaffDialog(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(10.dp)) {
-                            Text("Staff Email ID", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(email, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                            Text("लॉगिन ईमेल (Optional)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                text = email.ifBlank { "बिना लॉगिन (सिर्फ मालिक हिसाब)" },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                 } else {
                     OutlinedTextField(
                         value = email,
                         onValueChange = { email = it },
-                        label = { Text("Staff Google Email ID *") },
-                        placeholder = { Text("driver@gmail.com") },
+                        label = { Text("Gmail ID (Optional — ज़रूरी नहीं)") },
+                        placeholder = { Text("लॉगिन देना हो तभी डालें, वरना खाली छोड़ें") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                         modifier = Modifier.fillMaxWidth().testTag("add_staff_email_input")
                     )
                 }
 
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Staff Name *") },
-                    placeholder = { Text("e.g. Suresh Driver") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("add_staff_name_input")
-                )
-
-                Text("Role (पद)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                Text("पद (Role)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     StaffDesignations.ALL.forEach { role ->
                         FilterChip(
@@ -2216,9 +2516,9 @@ fun AddOrEditStaffDialog(
                     }
                 }
 
-                // Salary Mode Selector: Monthly | Per Trip | Commission
+                // Salary Mode Selector: Monthly + Fixed Trip Commission + Daily Khana | Per Trip (All-Inclusive) | Commission
                 Text(
-                    text = "Salary Type (सैलरी का तरीका)",
+                    text = "सैलरी का तरीका (Salary Plan)",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -2236,101 +2536,134 @@ fun AddOrEditStaffDialog(
                     }
                 }
 
-                val baseLabel = when (salaryType) {
-                    SalaryTypes.PER_TRIP -> "Per Trip Rate (₹ / ट्रिप)"
-                    SalaryTypes.COMMISSION -> "Fixed Base / Bhatta (₹ - Optional)"
-                    else -> "Monthly Salary (₹ / महीना)"
-                }
-                val basePlaceholder = when (salaryType) {
-                    SalaryTypes.PER_TRIP -> "e.g. 1500"
-                    SalaryTypes.COMMISSION -> "e.g. 0 ya 5000"
-                    else -> "e.g. 18000"
-                }
-                val commLabel = if (salaryType == SalaryTypes.COMMISSION) {
-                    "Commission % (भाड़ा पर कमीशन %) *"
-                } else {
-                    "Extra Commission % (भाड़ा पर - Optional)"
+                when (salaryType) {
+                    SalaryTypes.PER_TRIP -> {
+                        OutlinedTextField(
+                            value = baseSalaryText,
+                            onValueChange = { baseSalaryText = it.filter { c -> c.isDigit() || c == '.' } },
+                            label = { Text("प्रति ट्रिप कुल रेट (₹ / ट्रिप) *") },
+                            placeholder = { Text("जैसे: 1500 (रोटी + कमीशन सब शामिल)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth().testTag("staff_base_salary_input")
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = semantic.amberContainer.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "प्रति ट्रिप में रोटी/खाना और कमीशन सब कुछ इसी एक रेट में शामिल रहेगा।",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = semantic.onAmberContainer,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+
+                    SalaryTypes.COMMISSION -> {
+                        OutlinedTextField(
+                            value = fixedTripCommissionText,
+                            onValueChange = { fixedTripCommissionText = it.filter { c -> c.isDigit() || c == '.' } },
+                            label = { Text("प्रति ट्रिप फिक्स कमीशन (₹ / ट्रिप)") },
+                            placeholder = { Text("जैसे: 500 (दिन में 2 ट्रिप = दोनों में)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth().testTag("staff_fixed_trip_commission_input")
+                        )
+                        OutlinedTextField(
+                            value = dailyFoodText,
+                            onValueChange = { dailyFoodText = it.filter { c -> c.isDigit() || c == '.' } },
+                            label = { Text("रोज़ का फिक्स खाना / रोटी (₹ / दिन — 1 बार/दिन)") },
+                            placeholder = { Text("जैसे: 250 (2 ट्रिप पर भी दिन में 1 बार)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth().testTag("staff_daily_food_input")
+                        )
+                        OutlinedTextField(
+                            value = commissionPctText,
+                            onValueChange = { commissionPctText = it.filter { c -> c.isDigit() || c == '.' } },
+                            label = { Text("या भाड़ा पर % कमीशन (Optional)") },
+                            placeholder = { Text("जैसे: 10") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth().testTag("staff_commission_input")
+                        )
+                        OutlinedTextField(
+                            value = baseSalaryText,
+                            onValueChange = { baseSalaryText = it.filter { c -> c.isDigit() || c == '.' } },
+                            label = { Text("फिक्स बेस सैलरी (₹ — Optional)") },
+                            placeholder = { Text("जैसे: 0 या 5000") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth().testTag("staff_base_salary_input")
+                        )
+                    }
+
+                    else -> {
+                        // MONTHLY: Monthly Salary + Fixed Per-Trip Commission (every trip) + Daily Fixed Khana (once/day)
+                        OutlinedTextField(
+                            value = baseSalaryText,
+                            onValueChange = { baseSalaryText = it.filter { c -> c.isDigit() || c == '.' } },
+                            label = { Text("मासिक सैलरी (₹ / महीना)") },
+                            placeholder = { Text("जैसे: 15000") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth().testTag("staff_base_salary_input")
+                        )
+                        OutlinedTextField(
+                            value = fixedTripCommissionText,
+                            onValueChange = { fixedTripCommissionText = it.filter { c -> c.isDigit() || c == '.' } },
+                            label = { Text("प्रति ट्रिप फिक्स कमीशन (₹ / ट्रिप)") },
+                            placeholder = { Text("जैसे: 500 (दिन के 2 ट्रिप = दोनों में मिलेगा)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth().testTag("staff_fixed_trip_commission_input")
+                        )
+                        OutlinedTextField(
+                            value = dailyFoodText,
+                            onValueChange = { dailyFoodText = it.filter { c -> c.isDigit() || c == '.' } },
+                            label = { Text("रोज़ का फिक्स खाना / रोटी (₹ / दिन)") },
+                            placeholder = { Text("जैसे: 250 (2 ट्रिप हों तो भी दिन में 1 बार)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth().testTag("staff_daily_food_input")
+                        )
+                    }
                 }
 
-                if (salaryType == SalaryTypes.COMMISSION) {
-                    OutlinedTextField(
-                        value = commissionText,
-                        onValueChange = { commissionText = it.filter { c -> c.isDigit() || c == '.' } },
-                        label = { Text(commLabel) },
-                        placeholder = { Text("e.g. 10") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth().testTag("staff_commission_input")
-                    )
-                    OutlinedTextField(
-                        value = baseSalaryText,
-                        onValueChange = { baseSalaryText = it.filter { c -> c.isDigit() || c == '.' } },
-                        label = { Text(baseLabel) },
-                        placeholder = { Text(basePlaceholder) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth().testTag("staff_base_salary_input")
-                    )
-                } else {
-                    OutlinedTextField(
-                        value = baseSalaryText,
-                        onValueChange = { baseSalaryText = it.filter { c -> c.isDigit() || c == '.' } },
-                        label = { Text(baseLabel) },
-                        placeholder = { Text(basePlaceholder) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth().testTag("staff_base_salary_input")
-                    )
-                    OutlinedTextField(
-                        value = commissionText,
-                        onValueChange = { commissionText = it.filter { c -> c.isDigit() || c == '.' } },
-                        label = { Text(commLabel) },
-                        placeholder = { Text("e.g. 5 (Optional)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth().testTag("staff_commission_input")
-                    )
-                }
-
-                if (salaryType != SalaryTypes.PER_TRIP) {
-                    OutlinedTextField(
-                        value = defaultRouteKharchaText,
-                        onValueChange = { defaultRouteKharchaText = it.filter { c -> c.isDigit() || c == '.' } },
-                        label = { Text("सैलरी के साथ डिफ़ॉल्ट ट्रिप/दूरी खर्चा (₹ - Optional)") },
-                        placeholder = { Text("जैसे: 400 (सप्लायर दूरी के अनुसार अलग भी सेट होगा)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth().testTag("staff_route_kharcha_input")
-                    )
-                }
-
+                // Live Preview Box
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = semantic.profitContainer.copy(alpha = 0.65f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     val previewBase = baseSalaryText.toDoubleOrNull() ?: 0.0
-                    val previewComm = commissionText.toDoubleOrNull() ?: 0.0
-                    val previewRouteKharcha = if (salaryType != SalaryTypes.PER_TRIP) {
-                        defaultRouteKharchaText.toDoubleOrNull() ?: 0.0
-                    } else 0.0
+                    val previewTripComm = if (salaryType != SalaryTypes.PER_TRIP) fixedTripCommissionText.toDoubleOrNull() ?: 0.0 else 0.0
+                    val previewDailyFood = if (salaryType != SalaryTypes.PER_TRIP) dailyFoodText.toDoubleOrNull() ?: 0.0 else 0.0
+                    val previewPctComm = if (salaryType == SalaryTypes.COMMISSION) commissionPctText.toDoubleOrNull() ?: 0.0 else 0.0
                     val summaryLine = buildString {
-                        append(SalaryTypes.shortLabel(salaryType))
-                        if (previewBase > 0.0) {
-                            append(": ${InrFormatter.format(previewBase)}")
-                            if (salaryType == SalaryTypes.MONTHLY) append("/महीना")
-                            if (salaryType == SalaryTypes.PER_TRIP) append("/ट्रिप")
-                        }
-                        if (previewComm > 0.0) {
-                            if (previewBase > 0.0) append(" + ") else append(": ")
-                            append("${InrFormatter.formatPercent(previewComm)} कमीशन")
-                        }
-                        if (previewRouteKharcha > 0.0) {
-                            if (previewBase > 0.0 || previewComm > 0.0) append(" + ") else append(": ")
-                            append("${InrFormatter.format(previewRouteKharcha)}/ट्रिप खर्चा")
-                        }
-                        if (previewBase <= 0.0 && previewComm <= 0.0 && previewRouteKharcha <= 0.0) {
-                            append(" — रेट या कमीशन % डालें (सप्लायर अनुसार भी ऑटो लगेगा)")
+                        when (salaryType) {
+                            SalaryTypes.PER_TRIP -> {
+                                if (previewBase > 0.0) {
+                                    append("प्रति ट्रिप: ${InrFormatter.format(previewBase)} (रोटी + कमीशन सब शामिल)")
+                                } else {
+                                    append("प्रति ट्रिप रेट डालें — रोटी व कमीशन सब इसी में शामिल रहेगा")
+                                }
+                            }
+                            else -> {
+                                val parts = buildList {
+                                    if (previewBase > 0.0) {
+                                        add("${InrFormatter.format(previewBase)}${if (salaryType == SalaryTypes.MONTHLY) "/महीना" else " बेस"}")
+                                    }
+                                    if (previewTripComm > 0.0) add("${InrFormatter.format(previewTripComm)}/ट्रिप कमीशन")
+                                    if (previewDailyFood > 0.0) add("${InrFormatter.format(previewDailyFood)}/दिन खाना (1 बार)")
+                                    if (previewPctComm > 0.0) add("${InrFormatter.formatPercent(previewPctComm)} कमीशन")
+                                }
+                                if (parts.isNotEmpty()) append(parts.joinToString(" + "))
+                                else append("सैलरी, प्रति ट्रिप कमीशन व रोज़ का खाना सेट करें")
+                            }
                         }
                     }
                     Text(
@@ -2345,19 +2678,19 @@ fun AddOrEditStaffDialog(
                 OutlinedTextField(
                     value = salaryNote,
                     onValueChange = { salaryNote = it },
-                    label = { Text("Salary Note (Optional)") },
-                    placeholder = { Text("e.g. हर महीने 5 तारीख / दूरी अनुसार खर्चा अलग") },
+                    label = { Text("नोट (Optional)") },
+                    placeholder = { Text("जैसे: हर महीने 5 तारीख को सैलरी") },
                     maxLines = 2,
                     modifier = Modifier.fillMaxWidth().testTag("staff_salary_note_input")
                 )
 
-                if (!isEdit) {
+                if (!isEdit && email.trim().isNotBlank()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Approve Immediately", style = MaterialTheme.typography.bodySmall)
+                        Text("लॉगिन तुरंत Approve करें", style = MaterialTheme.typography.bodySmall)
                         Switch(checked = autoApprove, onCheckedChange = { autoApprove = it })
                     }
                 }
@@ -2368,17 +2701,25 @@ fun AddOrEditStaffDialog(
                 onClick = {
                     val cleanEmail = email.trim().lowercase()
                     val baseAmt = baseSalaryText.toDoubleOrNull() ?: 0.0
-                    val commPct = commissionText.toDoubleOrNull() ?: 0.0
-                    val routeKharcha = if (salaryType != SalaryTypes.PER_TRIP) {
-                        defaultRouteKharchaText.toDoubleOrNull() ?: 0.0
+                    val fixedTripComm = if (salaryType != SalaryTypes.PER_TRIP) {
+                        fixedTripCommissionText.toDoubleOrNull() ?: 0.0
+                    } else 0.0
+                    val dailyFood = if (salaryType != SalaryTypes.PER_TRIP) {
+                        dailyFoodText.toDoubleOrNull() ?: 0.0
+                    } else 0.0
+                    val commPct = if (salaryType == SalaryTypes.COMMISSION) {
+                        commissionPctText.toDoubleOrNull() ?: 0.0
                     } else 0.0
                     when {
-                        !isEdit && !cleanEmail.contains("@") -> err = "Valid Email ID daalein"
-                        name.isBlank() -> err = "Staff Name daalein"
-                        baseAmt < 0.0 || routeKharcha < 0.0 -> err = "Salary aur kharcha 0 ya usse zyada hona chahiye"
-                        commPct < 0.0 || commPct > 100.0 -> err = "Commission % 0 se 100 ke beech hona chahiye"
-                        salaryType == SalaryTypes.COMMISSION && commPct <= 0.0 && baseAmt <= 0.0 ->
-                            err = "Commission % daalein (e.g. 10)"
+                        name.isBlank() -> err = "कृपया स्टाफ / ड्राइवर का नाम लिखें"
+                        !isEdit && cleanEmail.isNotBlank() && !cleanEmail.contains("@") ->
+                            err = "सही Gmail ID डालें या खाली छोड़ दें"
+                        baseAmt < 0.0 || fixedTripComm < 0.0 || dailyFood < 0.0 ->
+                            err = "राशि 0 या उससे ज़्यादा होनी चाहिए"
+                        commPct < 0.0 || commPct > 100.0 ->
+                            err = "कमीशन % 0 से 100 के बीच होना चाहिए"
+                        salaryType == SalaryTypes.COMMISSION && fixedTripComm <= 0.0 && commPct <= 0.0 && baseAmt <= 0.0 ->
+                            err = "प्रति ट्रिप कमीशन (₹) या % कमीशन डालें"
                         else -> {
                             val encodedSalaryNote = if (designation == StaffDesignations.DRIVER) {
                                 com.example.util.DriverTruckCodec.encode(assignedTruckNumber, salaryNote)
@@ -2389,11 +2730,13 @@ fun AddOrEditStaffDialog(
                                 cleanEmail,
                                 name.trim(),
                                 designation,
-                                autoApprove,
+                                if (cleanEmail.isBlank()) true else autoApprove,
                                 salaryType,
                                 baseAmt,
                                 commPct,
-                                routeKharcha,
+                                fixedTripComm,
+                                dailyFood,
+                                0.0,
                                 encodedSalaryNote
                             )
                             onDismiss()
@@ -2401,7 +2744,7 @@ fun AddOrEditStaffDialog(
                     }
                 },
                 modifier = Modifier.testTag("add_staff_confirm_button")
-            ) { Text(if (isEdit) "Update Salary" else "Save Staff") }
+            ) { Text(if (isEdit) "सैलरी अपडेट करें" else "स्टाफ सेव करें") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )

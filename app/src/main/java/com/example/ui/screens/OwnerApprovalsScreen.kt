@@ -414,30 +414,20 @@ private fun PendingExpenseCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (expense.meterPhotoBase64.isNotBlank()) {
-                        OutlinedButton(
-                            onClick = onViewMeterPhoto,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, semantic.amberAccent),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.onAmberContainer),
-                            contentPadding = PaddingValues(horizontal = 10.dp),
-                            modifier = Modifier.height(42.dp)
-                        ) {
-                            Icon(Icons.Filled.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text("पंप ⛽ मीटर फोटो", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                        }
+                        com.example.ui.components.UploadedPhotoPreviewTile(
+                            base64Photo = expense.meterPhotoBase64,
+                            label = "पंप ⛽ मीटर",
+                            accentColor = semantic.amberAccent,
+                            onClick = onViewMeterPhoto
+                        )
                     }
                     if (expense.parchiPhotoBase64.isNotBlank()) {
-                        OutlinedButton(
-                            onClick = onViewPhoto,
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp),
-                            modifier = Modifier.height(42.dp)
-                        ) {
-                            Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text("बिल / पर्ची फोटो", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                        }
+                        com.example.ui.components.UploadedPhotoPreviewTile(
+                            base64Photo = expense.parchiPhotoBase64,
+                            label = "बिल / पर्ची",
+                            accentColor = semantic.fastag,
+                            onClick = onViewPhoto
+                        )
                     }
                 }
             }
@@ -677,15 +667,12 @@ private fun SupplierReviewCard(
             }
 
             if (entry.parchiPhotoBase64.isNotBlank()) {
-                OutlinedButton(
-                    onClick = onViewPhoto,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.height(42.dp)
-                ) {
-                    Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("View Bill / Parchi Photo")
-                }
+                com.example.ui.components.UploadedPhotoPreviewTile(
+                    base64Photo = entry.parchiPhotoBase64,
+                    label = "बिल / पर्ची फोटो",
+                    accentColor = semantic.profit,
+                    onClick = onViewPhoto
+                )
             }
 
             val ts = DateUtils.formatTimestamp(entry.createdAt, entry.dateMillis)

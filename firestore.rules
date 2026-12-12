@@ -67,22 +67,26 @@ service cloud.firestore {
     // --- 1. STAFF ACCESS REGISTRY ---
     match /staff_access/{staffId} {
       allow get, list: if (isSignedIn() && resource.data.ownerId == request.auth.uid) ||
-                          (hasVerifiedEmail() && resource.data.email == authEmail());
+                          (hasVerifiedEmail() && resource.data.email != '' && resource.data.email == authEmail());
 
       allow create: if isSignedIn() &&
                        request.resource.data.ownerId == request.auth.uid &&
                        request.resource.data.keys().hasOnly([
                          'ownerId', 'firmName', 'email', 'staffName', 'designation',
-                         'salaryType', 'baseSalaryAmount', 'commissionPercent', 'defaultRouteKharcha', 'salaryNote',
+                         'salaryType', 'baseSalaryAmount', 'commissionPercent',
+                         'fixedTripCommission', 'dailyFoodAllowance',
+                         'defaultRouteKharcha', 'salaryNote',
                          'status', 'statusNote', 'staffUid', 'createdAt', 'updatedAt'
                        ]) &&
                        isStr(request.resource.data.firmName, 1, 80) &&
-                       isStr(request.resource.data.email, 3, 120) &&
+                       isStr(request.resource.data.email, 0, 120) &&
                        isStr(request.resource.data.staffName, 1, 60) &&
                        request.resource.data.designation in ['Driver', 'Supervisor', 'Munim'] &&
                        (!('salaryType' in request.resource.data) || request.resource.data.salaryType in ['MONTHLY', 'PER_TRIP', 'COMMISSION']) &&
                        (!('baseSalaryAmount' in request.resource.data) || isNonNegNum(request.resource.data.baseSalaryAmount)) &&
                        (!('commissionPercent' in request.resource.data) || (request.resource.data.commissionPercent is number && request.resource.data.commissionPercent >= 0 && request.resource.data.commissionPercent <= 100)) &&
+                       (!('fixedTripCommission' in request.resource.data) || isNonNegNum(request.resource.data.fixedTripCommission)) &&
+                       (!('dailyFoodAllowance' in request.resource.data) || isNonNegNum(request.resource.data.dailyFoodAllowance)) &&
                        (!('defaultRouteKharcha' in request.resource.data) || isNonNegNum(request.resource.data.defaultRouteKharcha)) &&
                        (!('salaryNote' in request.resource.data) || isStr(request.resource.data.salaryNote, 0, 240)) &&
                        request.resource.data.status in ['PENDING', 'APPROVED', 'REJECTED', 'BLOCKED'] &&
@@ -103,16 +107,21 @@ service cloud.firestore {
                            (!('salaryType' in request.resource.data) || request.resource.data.salaryType in ['MONTHLY', 'PER_TRIP', 'COMMISSION']) &&
                            (!('baseSalaryAmount' in request.resource.data) || isNonNegNum(request.resource.data.baseSalaryAmount)) &&
                            (!('commissionPercent' in request.resource.data) || (request.resource.data.commissionPercent is number && request.resource.data.commissionPercent >= 0 && request.resource.data.commissionPercent <= 100)) &&
+                           (!('fixedTripCommission' in request.resource.data) || isNonNegNum(request.resource.data.fixedTripCommission)) &&
+                           (!('dailyFoodAllowance' in request.resource.data) || isNonNegNum(request.resource.data.dailyFoodAllowance)) &&
                            (!('defaultRouteKharcha' in request.resource.data) || isNonNegNum(request.resource.data.defaultRouteKharcha)) &&
                            (!('salaryNote' in request.resource.data) || isStr(request.resource.data.salaryNote, 0, 240)) &&
                            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                              'firmName', 'staffName', 'designation',
-                             'salaryType', 'baseSalaryAmount', 'commissionPercent', 'defaultRouteKharcha', 'salaryNote',
+                             'salaryType', 'baseSalaryAmount', 'commissionPercent',
+                             'fixedTripCommission', 'dailyFoodAllowance',
+                             'defaultRouteKharcha', 'salaryNote',
                              'status', 'statusNote', 'updatedAt'
                            ])
                          ) ||
                          (
                            hasVerifiedEmail() &&
+                           resource.data.email != '' &&
                            resource.data.email == authEmail() &&
                            resource.data.status == 'APPROVED' &&
                            request.resource.data.staffUid == request.auth.uid &&

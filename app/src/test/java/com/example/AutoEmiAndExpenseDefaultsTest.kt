@@ -157,4 +157,111 @@ class AutoEmiAndExpenseDefaultsTest {
         assertEquals(70_000.0, lossSummary.remainingBalance, 0.01)
         assertEquals(-30_000.0, lossSummary.netOperatingProfit, 0.01)
     }
+
+    @Test
+    fun driverSalary_noEmail_twoTripsSameDay_countsCommissionTwiceAndKhanaOnce_andTracksPaidSalary() {
+        val monthlyDriver = com.example.model.StaffAccess(
+            id = "drv_1",
+            email = "",
+            staffName = "Ramesh Driver",
+            designation = "Driver",
+            salaryType = com.example.model.SalaryTypes.MONTHLY,
+            baseSalaryAmount = 12_000.0,
+            fixedTripCommission = 500.0,
+            dailyFoodAllowance = 250.0
+        )
+        val perTripDriver = com.example.model.StaffAccess(
+            id = "drv_2",
+            email = "",
+            staffName = "Suresh Trip Driver",
+            designation = "Driver",
+            salaryType = com.example.model.SalaryTypes.PER_TRIP,
+            baseSalaryAmount = 1_500.0,
+            fixedTripCommission = 400.0, // ignored in PER_TRIP (all-inclusive)
+            dailyFoodAllowance = 200.0   // ignored in PER_TRIP (all-inclusive)
+        )
+
+        val bhadaEntries = listOf(
+            // Ramesh: 2 trips on 2026-12-10 + 1 trip on 2026-12-11 => 3 trips, 2 working days
+            BhadaEntry(id = "b1", truckId = "t1", driverEmail = monthlyDriver.driverKey(), amount = 25_000.0, dateIso = "2026-12-10"),
+            BhadaEntry(id = "b2", truckId = "t1", driverEmail = monthlyDriver.driverKey(), amount = 22_000.0, dateIso = "2026-12-10"),
+            BhadaEntry(id = "b3", truckId = "t1", driverEmail = monthlyDriver.driverKey(), amount = 28_000.0, dateIso = "2026-12-11"),
+            // Suresh: 2 trips on 2026-12-10 => 2 * 1500 = 3000 all-inclusive
+            BhadaEntry(id = "b4", truckId = "t1", driverEmail = perTripDriver.driverKey(), amount = 18_000.0, dateIso = "2026-12-10"),
+            BhadaEntry(id = "b5", truckId = "t1", driverEmail = perTripDriver.driverKey(), amount = 19_000.0, dateIso = "2026-12-10")
+        )
+
+        val salaryNoteForRamesh = com.example.util.StaffSalaryTagHelper.buildSalaryNote(
+            staffName = monthlyDriver.staffName,
+            staffId = monthlyDriver.id,
+            suffix = "मासिक"
+        )
+        val expenses = listOf(
+            TruckExpense(
+                id = "sal_1",
+                truckId = "t1",
+                expenseName = "Driver Salary",
+                amount = 8_000.0,
+                approvedAmount = 8_000.0,
+                status = ApprovalStatus.APPROVED,
+                dateIso = "2026-12-11",
+                note = salaryNoteForRamesh
+            ),
+            // Rejected salary should NOT count toward paid salary
+            TruckExpense(
+                id = "sal_rej",
+                truckId = "t1",
+                expenseName = "Driver Salary",
+                amount = 5_000.0,
+                approvedAmount = 0.0,
+                status = ApprovalStatus.REJECTED,
+                dateIso = "2026-12-11",
+                note = salaryNoteForRamesh
+            )
+        )
+
+        val summaries = FleetCalculator.computeStaffCashSummaries(
+            staffList = listOf(monthlyDriver, perTripDriver),
+            expenses = expenses,
+            bhadaEntries = bhadaEntries,
+            handovers = emptyList()
+        )
+        assertEquals(2, summaries.size)
+
+        val ramesh = summaries.first { it.staffId == "drv_1" }
+        assertEquals(3, ramesh.tripCount)
+        assertEquals(2, ramesh.workingDaysCount)
+        assertEquals(1_500.0, ramesh.fixedCommissionEarned, 0.01) // 3 trips * 500
+        assertEquals(500.0, ramesh.dailyFoodEarned, 0.01)         // 2 days * 250 (NOT 3 * 250!)
+        assertEquals(14_000.0, ramesh.estimatedSalaryEarned, 0.01) // 12000 + 1500 + 500
+        assertEquals(8_000.0, ramesh.salaryPaidAmount, 0.01)
+        assertEquals(1, ramesh.salaryPaidCount)
+        assertEquals(6_000.0, ramesh.salaryRemainingDue, 0.01)
+        assertFalse(com.example.util.StaffSalaryTagHelper.stripTag(salaryNoteForRamesh).contains("[STAFF:"))
+
+        val suresh = summaries.first { it.staffId == "drv_2" }
+        assertEquals(2, suresh.tripCount)
+        assertEquals(1, suresh.workingDaysCount)
+        assertEquals(0.0, suresh.fixedCommissionEarned, 0.01)
+        assertEquals(0.0, suresh.dailyFoodEarned, 0.01)
+        assertEquals(3_000.0, suresh.estimatedSalaryEarned, 0.01) // 2 trips * 1500 all-inclusive
+        assertEquals(0.0, suresh.salaryPaidAmount, 0.01)
+        assertEquals(3_000.0, suresh.salaryRemainingDue, 0.01)
+    }
+
+    @Test
+    fun parchiPhotoHelper_estimatesBytesAndFormatsStrictlyInKb() {
+        assertEquals(0, com.example.util.ParchiPhotoHelper.estimateDecodedBytes(""))
+        assertEquals("", com.example.util.ParchiPhotoHelper.formatSizeKb(""))
+
+        // 48 KB binary payload (~49,152 bytes) -> 65,536 Base64 chars (no padding)
+        val b64_48kb = "A".repeat(65_536)
+        assertEquals(49_152, com.example.util.ParchiPhotoHelper.estimateDecodedBytes(b64_48kb))
+        assertEquals("48 KB", com.example.util.ParchiPhotoHelper.formatSizeKb(b64_48kb))
+
+        // Tiny image (< 1 KB) still displays cleanly as "1 KB"
+        val tinyB64 = "AAAA=="
+        assertEquals(2, com.example.util.ParchiPhotoHelper.estimateDecodedBytes(tinyB64))
+        assertEquals("1 KB", com.example.util.ParchiPhotoHelper.formatSizeKb(tinyB64))
+    }
 }

@@ -747,12 +747,14 @@ class TruckHisabViewModel(
         salaryType: String = SalaryTypes.MONTHLY,
         baseSalaryAmount: Double = 0.0,
         commissionPercent: Double = 0.0,
+        fixedTripCommission: Double = 0.0,
+        dailyFoodAllowance: Double = 0.0,
         defaultRouteKharcha: Double = 0.0,
         salaryNote: String = ""
     ) {
         val ws = _workspace.value ?: return
-        val status = if (autoApprove) AccessStatus.APPROVED else AccessStatus.PENDING
-        runAction("Staff $name ($status) सैलरी प्लान के साथ सेव हो गया") {
+        val status = if (email.isBlank() || autoApprove) AccessStatus.APPROVED else AccessStatus.PENDING
+        runAction("स्टाफ $name सैलरी प्लान के साथ सेव हो गया") {
             repository.addStaffMember(
                 workspace = ws,
                 email = email,
@@ -761,6 +763,8 @@ class TruckHisabViewModel(
                 salaryType = salaryType,
                 baseSalaryAmount = baseSalaryAmount,
                 commissionPercent = commissionPercent,
+                fixedTripCommission = fixedTripCommission,
+                dailyFoodAllowance = dailyFoodAllowance,
                 defaultRouteKharcha = defaultRouteKharcha,
                 salaryNote = salaryNote,
                 initialStatus = status,
@@ -779,6 +783,8 @@ class TruckHisabViewModel(
         salaryType: String,
         baseSalaryAmount: Double,
         commissionPercent: Double,
+        fixedTripCommission: Double = 0.0,
+        dailyFoodAllowance: Double = 0.0,
         defaultRouteKharcha: Double = 0.0,
         salaryNote: String
     ) {
@@ -792,6 +798,8 @@ class TruckHisabViewModel(
                 salaryType = salaryType,
                 baseSalaryAmount = baseSalaryAmount,
                 commissionPercent = commissionPercent,
+                fixedTripCommission = fixedTripCommission,
+                dailyFoodAllowance = dailyFoodAllowance,
                 defaultRouteKharcha = defaultRouteKharcha,
                 salaryNote = salaryNote
             )

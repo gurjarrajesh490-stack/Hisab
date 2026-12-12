@@ -617,7 +617,10 @@ private fun OwnerAppShell(
                                 activeManageSection = ManageSection.SUPPLIERS
                                 currentTab = OwnerTab.MANAGE
                             },
-                            onTapAddStaffOwnerOnly = { showAddStaff = true },
+                            onTapAddStaffOwnerOnly = {
+                                activeManageSection = ManageSection.STAFF
+                                currentTab = OwnerTab.MANAGE
+                            },
                             onOpenAiScanner = {
                                 vm.resetAiScanState()
                                 showAiScanner = true
@@ -713,9 +716,14 @@ private fun OwnerAppShell(
                             onTapAddStaff = { showAddStaff = true },
                             onEditStaffSalary = { editingStaff = it },
                             onPayStaffSalary = { staff, cash ->
-                                val suggested = cash?.estimatedSalaryEarned?.takeIf { it > 0.0 }
+                                val suggested = cash?.salaryRemainingDue?.takeIf { it > 0.0 }
+                                    ?: cash?.estimatedSalaryEarned?.takeIf { it > 0.0 }
                                     ?: staff.baseSalaryAmount.takeIf { it > 0.0 }
-                                val noteText = "${staff.staffName} (${SalaryTypes.shortLabel(staff.salaryType)})"
+                                val noteText = com.example.util.StaffSalaryTagHelper.buildSalaryNote(
+                                    staffName = staff.staffName,
+                                    staffId = staff.id,
+                                    suffix = SalaryTypes.shortLabel(staff.salaryType)
+                                )
                                 quickExpenseTrigger = QuickExpenseLaunch(
                                     expenseName = "Driver Salary",
                                     truckId = activeTruck?.id,
@@ -793,6 +801,7 @@ private fun OwnerAppShell(
                             onOpenTerms = onOpenTerms,
                             onOpenPrivacy = onOpenPrivacy,
                             onRequestDeleteAccount = onRequestDeleteAccount,
+                            onViewParchiPhoto = { title, b64 -> viewingPhoto = title to b64 },
                             onSignOut = onSignOut
                         )
                     }
@@ -1087,7 +1096,7 @@ private fun OwnerAppShell(
         AddOrEditStaffDialog(
             trucks = trucks,
             onDismiss = { showAddStaff = false },
-            onSave = { email, name, role, auto, salaryType, baseSalary, commPct, defaultRouteKharcha, salaryNote ->
+            onSave = { email, name, role, auto, salaryType, baseSalary, commPct, fixedTripComm, dailyFood, defaultRouteKharcha, salaryNote ->
                 vm.addStaffMember(
                     email = email,
                     name = name,
@@ -1096,6 +1105,8 @@ private fun OwnerAppShell(
                     salaryType = salaryType,
                     baseSalaryAmount = baseSalary,
                     commissionPercent = commPct,
+                    fixedTripCommission = fixedTripComm,
+                    dailyFoodAllowance = dailyFood,
                     defaultRouteKharcha = defaultRouteKharcha,
                     salaryNote = salaryNote
                 )
@@ -1107,7 +1118,7 @@ private fun OwnerAppShell(
             existingStaff = st,
             trucks = trucks,
             onDismiss = { editingStaff = null },
-            onSave = { _, name, role, _, salaryType, baseSalary, commPct, defaultRouteKharcha, salaryNote ->
+            onSave = { _, name, role, _, salaryType, baseSalary, commPct, fixedTripComm, dailyFood, defaultRouteKharcha, salaryNote ->
                 vm.updateStaffSalaryAndProfile(
                     staff = st,
                     name = name,
@@ -1115,6 +1126,8 @@ private fun OwnerAppShell(
                     salaryType = salaryType,
                     baseSalaryAmount = baseSalary,
                     commissionPercent = commPct,
+                    fixedTripCommission = fixedTripComm,
+                    dailyFoodAllowance = dailyFood,
                     defaultRouteKharcha = defaultRouteKharcha,
                     salaryNote = salaryNote
                 )

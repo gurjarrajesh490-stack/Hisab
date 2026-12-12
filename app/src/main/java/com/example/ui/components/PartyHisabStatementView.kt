@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -310,6 +311,8 @@ fun PartyDirectoryRowCard(
                                     (it.status == SupplierEntryStatus.APPROVED || it.status == SupplierEntryStatus.EDITED)
                             }
                             if (payCount > 0) append(" • $payCount जमा")
+                            val photoCount = party.supplierEntries.count { it.parchiPhotoBase64.isNotBlank() }
+                            if (photoCount > 0) append(" • $photoCount फोटो")
                             party.linkedSupplier?.routeLocation?.takeIf { it.isNotBlank() }?.let {
                                 append(" • $it")
                             }
@@ -462,7 +465,8 @@ fun PartyKhataStatementDetail(
     onDeleteBhada: (String) -> Unit,
     onEditSupplierEntry: (SupplierEntry) -> Unit,
     onDeleteSupplierEntry: (String) -> Unit,
-    onDeleteAllPartyRecords: (partyName: String, bhadaIds: List<String>, supplierEntryIds: List<String>) -> Unit
+    onDeleteAllPartyRecords: (partyName: String, bhadaIds: List<String>, supplierEntryIds: List<String>) -> Unit,
+    onViewParchiPhoto: (title: String, base64: String) -> Unit = { _, _ -> }
 ) {
     BackHandler { onBack() }
 
@@ -699,6 +703,58 @@ fun PartyKhataStatementDetail(
                 Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(3.dp))
                 Text("जमा डालें", fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+        }
+
+        // Uploaded Bill / Parchi Photos Gallery Strip for this Party (with KB size & Tap to Zoom!)
+        val partyPhotos = remember(party.supplierEntries) {
+            party.supplierEntries
+                .filter { it.parchiPhotoBase64.isNotBlank() }
+                .sortedByDescending { it.dateIso }
+        }
+        if (partyPhotos.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, NavyHeader.copy(alpha = 0.25f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("party_uploaded_photos_strip")
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "अपलोड बिल / पर्ची फोटो (${partyPhotos.size}) — टैप कर बड़ा देखें",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        partyPhotos.forEach { se ->
+                            val dateLbl = fmtShortDate(se.dateIso).ifBlank { se.dateIso }
+                            val tileLabel = se.itemTitle.ifBlank { dateLbl }
+                            UploadedPhotoPreviewTile(
+                                base64Photo = se.parchiPhotoBase64,
+                                label = "$dateLbl • $tileLabel",
+                                accentColor = NavyHeader,
+                                onClick = {
+                                    onViewParchiPhoto(
+                                        "${party.displayName} • $dateLbl ($tileLabel)",
+                                        se.parchiPhotoBase64
+                                    )
+                                },
+                                modifier = Modifier.testTag("party_photo_thumb_${se.id}")
+                            )
+                        }
+                    }
+                }
             }
         }
 

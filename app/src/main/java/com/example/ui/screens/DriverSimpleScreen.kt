@@ -573,13 +573,20 @@ fun DriverSimpleScreen(
                             SalaryTypes.COMMISSION -> append(" बेस")
                         }
                     }
+                    if (staffAccess.salaryType != SalaryTypes.PER_TRIP && staffAccess.fixedTripCommission > 0.0) {
+                        if (isNotEmpty()) append(" + ")
+                        append("${InrFormatter.format(staffAccess.fixedTripCommission)}/ट्रिप कमीशन")
+                    }
+                    if (staffAccess.salaryType != SalaryTypes.PER_TRIP && staffAccess.dailyFoodAllowance > 0.0) {
+                        if (isNotEmpty()) append(" + ")
+                        append("${InrFormatter.format(staffAccess.dailyFoodAllowance)}/दिन खाना")
+                    }
                     if (staffAccess.commissionPercent > 0.0) {
                         if (isNotEmpty()) append(" + ")
                         append("${InrFormatter.formatPercent(staffAccess.commissionPercent)} कमीशन")
                     }
-                    if (staffAccess.salaryType != SalaryTypes.PER_TRIP && staffAccess.defaultRouteKharcha > 0.0) {
-                        if (isNotEmpty()) append(" + ")
-                        append("${InrFormatter.format(staffAccess.defaultRouteKharcha)}/ट्रिप खर्चा")
+                    if (staffAccess.salaryType == SalaryTypes.PER_TRIP && isNotEmpty()) {
+                        append(" (रोटी+कमीशन सब)")
                     }
                 }.ifBlank { "मालिक द्वारा सेट होगा" }
 
@@ -639,36 +646,46 @@ fun DriverSimpleScreen(
                                 ) {
                                     Text("कुल ट्रिप / भाड़ा", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text(
-                                        text = "${cashSummary?.tripCount ?: myBhada.size} ट्रिप • ${InrFormatter.format(cashSummary?.totalBhadaHandled ?: 0.0)}",
+                                        text = "${cashSummary?.tripCount ?: myBhada.size} ट्रिप (${cashSummary?.workingDaysCount ?: 0} दिन) • ${InrFormatter.format(cashSummary?.totalBhadaHandled ?: 0.0)}",
                                         style = MaterialTheme.typography.bodySmall,
                                         fontWeight = FontWeight.Bold
                                     )
+                                }
+                                if ((cashSummary?.fixedCommissionEarned ?: 0.0) > 0.0) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("ट्रिप कमीशन (${cashSummary!!.tripCount} ट्रिप)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(InrFormatter.format(cashSummary.fixedCommissionEarned), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = semantic.profit)
+                                    }
+                                }
+                                if ((cashSummary?.dailyFoodEarned ?: 0.0) > 0.0) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("खाना / रोटी (${cashSummary!!.workingDaysCount} दिन • 1 बार/दिन)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(InrFormatter.format(cashSummary.dailyFoodEarned), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                                    }
                                 }
                                 if ((cashSummary?.commissionEarned ?: 0.0) > 0.0) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Text("कमीशन कमाई (${InrFormatter.formatPercent(staffAccess.commissionPercent)})", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("% कमीशन (${InrFormatter.formatPercent(staffAccess.commissionPercent)})", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         Text(InrFormatter.format(cashSummary!!.commissionEarned), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = semantic.profit)
                                     }
                                 }
-                                if ((cashSummary?.routeKharchaEarned ?: 0.0) > 0.0) {
+                                val paidTotal = maxOf(salaryPaidAlready, cashSummary?.salaryPaidAmount ?: 0.0)
+                                if (paidTotal > 0.0) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Text("ट्रिप / दूरी खर्चा", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text(InrFormatter.format(cashSummary!!.routeKharchaEarned), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                                if (salaryPaidAlready > 0.0) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text("सैलरी / भत्ता प्राप्त", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text(InrFormatter.format(salaryPaidAlready), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = semantic.fastag)
+                                        Text("सैलरी / भत्ता प्राप्त (गई सैलरी)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(InrFormatter.format(paidTotal), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = semantic.fastag)
                                     }
                                 }
                             }

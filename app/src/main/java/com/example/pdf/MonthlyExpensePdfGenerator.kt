@@ -364,7 +364,7 @@ object MonthlyExpensePdfGenerator {
 
                 activeExpenses.forEachIndexed { index, exp ->
                     val catText = ExpenseCodeHelper.localizedName(exp.expenseName, language)
-                    val cleanNote = AutoEmiManager.stripEmiTag(exp.note)
+                    val cleanNote = com.example.util.StaffSalaryTagHelper.stripTag(AutoEmiManager.stripEmiTag(exp.note))
                     val detailParts = buildList {
                         if (exp.dieselLiters > 0.0) add("${formatCompactDec(exp.dieselLiters)} L")
                         if (exp.odometerKm > 0.0) add("${formatCompactDec(exp.odometerKm)} km")

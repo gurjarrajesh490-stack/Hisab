@@ -831,5 +831,73 @@ test("Approved Supplier can read ONLY their own bhada_entries via supplierEmail 
   );
 });
 
+test("Driver without email (optional login) with fixedTripCommission and dailyFoodAllowance", async () => {
+  const now = new Date(Date.now() - 2000);
+  await assertSucceeds(ownerDb().collection("fleets").doc(OWNER_UID).set(fleetPayload([])));
+
+  // Owner creates Driver WITHOUT email, with fixed per-trip commission and daily food allowance
+  await assertSucceeds(
+    ownerDb().collection("staff_access").doc("driver_no_email_1").set({
+      ownerId: OWNER_UID,
+      firmName: "Shree Balaji Transport",
+      email: "",
+      staffName: "Mahesh Driver",
+      designation: "Driver",
+      salaryType: "MONTHLY",
+      baseSalaryAmount: 12000,
+      commissionPercent: 0,
+      fixedTripCommission: 500,
+      dailyFoodAllowance: 250,
+      defaultRouteKharcha: 0,
+      salaryNote: "12k + 500/trip + 250/day khana",
+      status: "APPROVED",
+      statusNote: "",
+      staffUid: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Owner updates fixedTripCommission and dailyFoodAllowance
+  await assertSucceeds(
+    ownerDb().collection("staff_access").doc("driver_no_email_1").update({
+      staffName: "Mahesh Driver",
+      designation: "Driver",
+      salaryType: "MONTHLY",
+      baseSalaryAmount: 14000,
+      commissionPercent: 0,
+      fixedTripCommission: 600,
+      dailyFoodAllowance: 300,
+      salaryNote: "Updated pay",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Outsider or other staff CANNOT read or tamper with no-email driver record
+  await assertFails(outsiderDb().collection("staff_access").doc("driver_no_email_1").get());
+  await assertFails(staffDb().collection("staff_access").doc("driver_no_email_1").get());
+  await assertFails(
+    staffDb().collection("staff_access").doc("driver_no_email_1").update({
+      staffUid: STAFF_UID,
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Negative fixedTripCommission or dailyFoodAllowance MUST fail
+  await assertFails(
+    ownerDb().collection("staff_access").doc("driver_no_email_1").update({
+      fixedTripCommission: -100,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertFails(
+    ownerDb().collection("staff_access").doc("driver_no_email_1").update({
+      dailyFoodAllowance: -50,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+});
+
+
 
 

@@ -78,9 +78,12 @@ import com.example.ui.components.PartyOldBillsAutoCard
 import com.example.ui.components.PlayComplianceAccountCard
 import com.example.ui.components.buildPartyDirectory
 import com.example.ui.theme.LocalTruckSemanticColors
+import com.example.util.AutoEmiManager
 import com.example.util.DateUtils
+import com.example.util.DriverTruckCodec
 import com.example.util.InrFormatter
 import com.example.util.LocalAppStrings
+import com.example.util.StaffSalaryTagHelper
 
 @Composable
 fun OwnerManageScreen(
@@ -146,6 +149,7 @@ fun OwnerManageScreen(
     onOpenTerms: () -> Unit = {},
     onOpenPrivacy: () -> Unit = {},
     onRequestDeleteAccount: () -> Unit = {},
+    onViewParchiPhoto: (title: String, base64: String) -> Unit = { _, _ -> },
     onSignOut: () -> Unit
 ) {
     val semantic = LocalTruckSemanticColors.current
@@ -223,6 +227,16 @@ fun OwnerManageScreen(
 
         when (activeSection) {
             ManageSection.STAFF -> {
+                if (staffList.isNotEmpty()) {
+                    item(key = "all_staff_salary_overview") {
+                        AllStaffSalaryOverviewCard(
+                            staffList = staffList,
+                            staffCashSummaries = summary.staffCashSummaries,
+                            onPayStaffSalary = onPayStaffSalary
+                        )
+                    }
+                }
+
                 item {
                     Button(
                         onClick = onTapAddStaff,
@@ -234,7 +248,7 @@ fun OwnerManageScreen(
                         Icon(Icons.Filled.PersonAdd, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "+ Add Staff (Driver / Supervisor / Munim)",
+                            text = "+ नया स्टाफ / ड्राइवर जोड़ें (बिना ईमेल भी)",
                             fontWeight = FontWeight.Bold,
                             maxLines = 2
                         )
@@ -249,7 +263,7 @@ fun OwnerManageScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "Abhi koi Staff add nahi hai. Driver ya Munim ka Gmail ID add karein aur Approve karein.",
+                                text = "अभी कोई स्टाफ / ड्राइवर नहीं जुड़ा है। ऊपर बटन दबाकर नाम व सैलरी प्लान जोड़ें — ड्राइवर का ईमेल / लॉगिन ज़रूरी नहीं है।",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(20.dp)
@@ -259,7 +273,8 @@ fun OwnerManageScreen(
                 } else {
                     items(staffList, key = { it.id }) { staff ->
                         val cash = summary.staffCashSummaries.firstOrNull {
-                            it.staffEmail.equals(staff.email, ignoreCase = true)
+                            it.staffId == staff.id ||
+                                (staff.email.isNotBlank() && it.staffEmail.equals(staff.email, ignoreCase = true))
                         }
                         StaffAccessCard(
                             staff = staff,
@@ -341,7 +356,8 @@ fun OwnerManageScreen(
                             onDeleteAllPartyRecords = { pName, bIds, sIds ->
                                 onDeletePartyAllRecords(pName, bIds, sIds)
                                 selectedPartyKey = null
-                            }
+                            },
+                            onViewParchiPhoto = onViewParchiPhoto
                         )
                     }
 
@@ -674,6 +690,203 @@ fun OwnerManageScreen(
 }
 
 @Composable
+private fun AllStaffSalaryOverviewCard(
+    staffList: List<StaffAccess>,
+    staffCashSummaries: List<StaffCashSummary>,
+    onPayStaffSalary: (StaffAccess, StaffCashSummary?) -> Unit
+) {
+    val semantic = LocalTruckSemanticColors.current
+    val paired = staffList.map { staff ->
+        val cash = staffCashSummaries.firstOrNull {
+            it.staffId == staff.id ||
+                (staff.email.isNotBlank() && it.staffEmail.equals(staff.email, ignoreCase = true))
+        }
+        staff to cash
+    }
+    val totalEarned = paired.sumOf { (st, c) -> c?.estimatedSalaryEarned ?: st.baseSalaryAmount }
+    val totalPaid = paired.sumOf { (_, c) -> c?.salaryPaidAmount ?: 0.0 }
+    val totalDue = (totalEarned - totalPaid).coerceAtLeast(0.0)
+
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1B4B)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+        modifier = Modifier.fillMaxWidth().testTag("all_staff_salary_overview_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "स्टाफ सैलरी हिसाब (${staffList.size} स्टाफ)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White
+                    )
+                    Text(
+                        text = "सभी स्टाफ के नाम व किसे कितनी सैलरी गई",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.8f)
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Filled.Groups,
+                    contentDescription = null,
+                    tint = Color(0xFFC4B5FD),
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+
+            // 3 Top KPI Boxes: कुल गई सैलरी | कुल बनी | कुल बकाया
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF065F46),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                        Text(
+                            text = "कुल गई सैलरी",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFA7F3D0)
+                        )
+                        Text(
+                            text = InrFormatter.format(totalPaid),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color.White.copy(alpha = 0.12f),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                        Text(
+                            text = "कुल बनी",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.78f)
+                        )
+                        Text(
+                            text = InrFormatter.format(totalEarned),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (totalDue > 0.0) Color(0xFF92400E) else Color(0xFF14532D),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                        Text(
+                            text = "बकाया",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFFDE68A)
+                        )
+                        Text(
+                            text = InrFormatter.format(totalDue),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            // All Staff Names + Paid Salary Rows
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                paired.forEachIndexed { idx, (staff, cash) ->
+                    val earned = cash?.estimatedSalaryEarned ?: staff.baseSalaryAmount
+                    val paid = cash?.salaryPaidAmount ?: 0.0
+                    val paidCount = cash?.salaryPaidCount ?: 0
+                    val due = (earned - paid).coerceAtLeast(0.0)
+                    val trips = cash?.tripCount ?: 0
+                    val days = cash?.workingDaysCount ?: 0
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.White.copy(alpha = 0.10f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("staff_salary_summary_row_${staff.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "${idx + 1}. ${staff.staffName} (${staff.designation})",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = buildString {
+                                        append(SalaryTypes.shortLabel(staff.salaryType))
+                                        if (trips > 0) append(" • $trips ट्रिप ($days दिन)")
+                                        if (paidCount > 0) append(" • $paidCount बार पेमेंट")
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.78f),
+                                    maxLines = 1
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    text = "गई: ${InrFormatter.format(paid)}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFF6EE7B7)
+                                )
+                                Text(
+                                    text = if (due > 0.0) "बाकी: ${InrFormatter.format(due)}" else "बनी: ${InrFormatter.format(earned)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (due > 0.0) Color(0xFFFDE68A) else Color.White.copy(alpha = 0.75f)
+                                )
+                            }
+                            Button(
+                                onClick = { onPayStaffSalary(staff, cash) },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = semantic.profit,
+                                    contentColor = Color.White
+                                ),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .height(38.dp)
+                                    .testTag("overview_pay_staff_${staff.id}")
+                            ) {
+                                Text("दें", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun StaffAccessCard(
     staff: StaffAccess,
     cashSummary: StaffCashSummary?,
@@ -684,39 +897,51 @@ private fun StaffAccessCard(
     onBlock: () -> Unit
 ) {
     val semantic = LocalTruckSemanticColors.current
-    val (bg, fg) = when (staff.status) {
-        AccessStatus.APPROVED -> semantic.profitContainer to semantic.onProfitContainer
-        AccessStatus.PENDING -> semantic.amberContainer to semantic.onAmberContainer
+    val hasLoginEmail = staff.email.isNotBlank()
+    val (bg, fg) = when {
+        !hasLoginEmail -> semantic.fastagContainer to semantic.onFastagContainer
+        staff.status == AccessStatus.APPROVED -> semantic.profitContainer to semantic.onProfitContainer
+        staff.status == AccessStatus.PENDING -> semantic.amberContainer to semantic.onAmberContainer
         else -> semantic.kharchaContainer to semantic.onKharchaContainer
     }
+    val statusBadgeText = if (!hasLoginEmail) "बिना लॉगिन" else staff.status
 
     val salarySummaryText = buildString {
         if (staff.baseSalaryAmount > 0.0) {
             append(InrFormatter.format(staff.baseSalaryAmount))
             when (staff.salaryType) {
-                SalaryTypes.MONTHLY -> append("/महीना")
-                SalaryTypes.PER_TRIP -> append("/ट्रिप")
+                SalaryTypes.MONTHLY -> append("/माह")
+                SalaryTypes.PER_TRIP -> append("/ट्रिप (रोटी+कमीशन सब)")
                 SalaryTypes.COMMISSION -> append(" बेस")
             }
+        }
+        if (staff.salaryType != SalaryTypes.PER_TRIP && staff.fixedTripCommission > 0.0) {
+            if (isNotEmpty()) append(" + ")
+            append("${InrFormatter.format(staff.fixedTripCommission)}/ट्रिप कमीशन")
+        }
+        if (staff.salaryType != SalaryTypes.PER_TRIP && staff.dailyFoodAllowance > 0.0) {
+            if (isNotEmpty()) append(" + ")
+            append("${InrFormatter.format(staff.dailyFoodAllowance)}/दिन खाना")
         }
         if (staff.commissionPercent > 0.0) {
             if (isNotEmpty()) append(" + ")
             append("${InrFormatter.formatPercent(staff.commissionPercent)} कमीशन")
-        }
-        if (staff.salaryType != SalaryTypes.PER_TRIP && staff.defaultRouteKharcha > 0.0) {
-            if (isNotEmpty()) append(" + ")
-            append("${InrFormatter.format(staff.defaultRouteKharcha)}/ट्रिप खर्चा")
         }
         if (isEmpty()) {
             append("सैलरी रेट सेट नहीं (Edit करें)")
         }
     }
 
+    val earnedTotal = cashSummary?.estimatedSalaryEarned ?: staff.baseSalaryAmount
+    val paidTotal = cashSummary?.salaryPaidAmount ?: 0.0
+    val paidCount = cashSummary?.salaryPaidCount ?: 0
+    val remainingDue = (earnedTotal - paidTotal).coerceAtLeast(0.0)
+
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        modifier = Modifier.fillMaxWidth().testTag("staff_card_${staff.email}")
+        modifier = Modifier.fillMaxWidth().testTag("staff_card_${staff.id}")
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
@@ -724,10 +949,14 @@ private fun StaffAccessCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
-                val assignedTruckNum = com.example.util.DriverTruckCodec.extractAssignedTruckNumber(staff.salaryNote)
+                val assignedTruckNum = DriverTruckCodec.extractAssignedTruckNumber(staff.salaryNote)
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("${staff.staffName} • ${staff.designation}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(staff.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = staff.email.ifBlank { "बिना लॉगिन (सिर्फ मालिक हिसाब)" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     if (assignedTruckNum.isNotBlank()) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
@@ -745,7 +974,7 @@ private fun StaffAccessCard(
                 }
                 Surface(shape = RoundedCornerShape(8.dp), color = bg) {
                     Text(
-                        text = staff.status,
+                        text = statusBadgeText,
                         style = MaterialTheme.typography.labelSmall,
                         color = fg,
                         fontWeight = FontWeight.Bold,
@@ -754,7 +983,51 @@ private fun StaffAccessCard(
                 }
             }
 
-            // Salary Plan & Commission Box
+            // 3-Column Salary Payout Status Strip: कुल बनी | गई सैलरी | बकाया
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("कुल बनी", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = InrFormatter.format(earnedTotal),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = if (paidCount > 0) "गई सैलरी ($paidCount)" else "गई सैलरी",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = InrFormatter.format(paidTotal),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = semantic.profit
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("बकाया", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = InrFormatter.format(remainingDue),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (remainingDue > 0.0) semantic.kharcha else semantic.profit
+                        )
+                    }
+                }
+            }
+
+            // Salary Plan, Fixed Trip Commission & Daily Khana Breakdown Box
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = semantic.profitContainer.copy(alpha = 0.55f),
@@ -764,54 +1037,49 @@ private fun StaffAccessCard(
                     modifier = Modifier.padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = semantic.profit.copy(alpha = 0.16f)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = semantic.profit.copy(alpha = 0.16f)
-                        ) {
-                            Text(
-                                text = SalaryTypes.label(staff.salaryType),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = semantic.onProfitContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
                         Text(
-                            text = salarySummaryText,
-                            style = MaterialTheme.typography.labelMedium,
+                            text = SalaryTypes.label(staff.salaryType),
+                            style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = semantic.onProfitContainer
+                            color = semantic.onProfitContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
+                    Text(
+                        text = salarySummaryText,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = semantic.onProfitContainer
+                    )
 
-                    if (cashSummary != null && (staff.baseSalaryAmount > 0.0 || staff.commissionPercent > 0.0 || cashSummary.routeKharchaEarned > 0.0)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "${cashSummary.tripCount} ट्रिप • भाड़ा: ${InrFormatter.format(cashSummary.totalBhadaHandled)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = semantic.onProfitContainer.copy(alpha = 0.85f)
-                            )
-                            Text(
-                                text = "अनुमानित: ${InrFormatter.format(cashSummary.estimatedSalaryEarned)}",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = semantic.profit
-                            )
-                        }
-                        if (cashSummary.commissionEarned > 0.0 || cashSummary.routeKharchaEarned > 0.0) {
-                            val parts = buildList {
-                                if (cashSummary.commissionEarned > 0.0) add("कमीशन: ${InrFormatter.format(cashSummary.commissionEarned)}")
-                                if (cashSummary.routeKharchaEarned > 0.0) add("ट्रिप/दूरी खर्चा: ${InrFormatter.format(cashSummary.routeKharchaEarned)}")
+                    if (cashSummary != null && (cashSummary.tripCount > 0 || earnedTotal > 0.0)) {
+                        Text(
+                            text = "${cashSummary.tripCount} ट्रिप (${cashSummary.workingDaysCount} दिन) • भाड़ा: ${InrFormatter.format(cashSummary.totalBhadaHandled)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = semantic.onProfitContainer.copy(alpha = 0.85f)
+                        )
+                        val parts = buildList {
+                            if (staff.salaryType == SalaryTypes.MONTHLY && staff.baseSalaryAmount > 0.0) {
+                                add("सैलरी: ${InrFormatter.format(staff.baseSalaryAmount)}")
                             }
+                            if (staff.salaryType == SalaryTypes.PER_TRIP && cashSummary.tripCount > 0) {
+                                add("प्रति ट्रिप (${cashSummary.tripCount} ट्रिप): ${InrFormatter.format(cashSummary.estimatedSalaryEarned)}")
+                            }
+                            if (cashSummary.fixedCommissionEarned > 0.0) {
+                                add("ट्रिप कमीशन (${cashSummary.tripCount} ट्रिप): ${InrFormatter.format(cashSummary.fixedCommissionEarned)}")
+                            }
+                            if (cashSummary.dailyFoodEarned > 0.0) {
+                                add("खाना (${cashSummary.workingDaysCount} दिन • 1 बार/दिन): ${InrFormatter.format(cashSummary.dailyFoodEarned)}")
+                            }
+                            if (cashSummary.commissionEarned > 0.0) {
+                                add("% कमीशन: ${InrFormatter.format(cashSummary.commissionEarned)}")
+                            }
+                        }
+                        if (parts.isNotEmpty()) {
                             Text(
                                 text = parts.joinToString("  •  "),
                                 style = MaterialTheme.typography.labelSmall,
@@ -820,9 +1088,10 @@ private fun StaffAccessCard(
                         }
                     }
 
-                    if (staff.salaryNote.isNotBlank()) {
+                    val cleanSalaryNote = DriverTruckCodec.cleanDisplayNote(staff.salaryNote)
+                    if (cleanSalaryNote.isNotBlank()) {
                         Text(
-                            text = "नोट: ${staff.salaryNote}",
+                            text = "नोट: $cleanSalaryNote",
                             style = MaterialTheme.typography.labelSmall,
                             color = semantic.onProfitContainer.copy(alpha = 0.85f)
                         )
@@ -830,10 +1099,65 @@ private fun StaffAccessCard(
                 }
             }
 
-            if (cashSummary != null) {
+            // Recent Paid Salary History for this staff member
+            if (cashSummary != null && cashSummary.salaryPayments.isNotEmpty()) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    color = semantic.fastagContainer.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "गई सैलरी का रिकॉर्ड (${cashSummary.salaryPayments.size} एंट्री)",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = semantic.onFastagContainer
+                        )
+                        cashSummary.salaryPayments.take(4).forEach { exp ->
+                            val cleanNote = StaffSalaryTagHelper.stripTag(AutoEmiManager.stripEmiTag(exp.note))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = buildString {
+                                        append(DateUtils.formatDisplayDate(exp.dateIso))
+                                        if (cleanNote.isNotBlank()) append(" • $cleanNote")
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = semantic.onFastagContainer.copy(alpha = 0.9f),
+                                    maxLines = 1,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                val paidAmt = if (exp.approvedAmount > 0.0) exp.approvedAmount else exp.amount
+                                Text(
+                                    text = InrFormatter.format(paidAmt),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = semantic.profit
+                                )
+                            }
+                        }
+                        if (cashSummary.salaryPayments.size > 4) {
+                            Text(
+                                text = "+${cashSummary.salaryPayments.size - 4} और पेमेंट (खर्चा हिस्ट्री में देखें)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = semantic.onFastagContainer.copy(alpha = 0.75f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (cashSummary != null && (hasLoginEmail || cashSummary.cashInHand != 0.0)) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -841,7 +1165,7 @@ private fun StaffAccessCard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Cash-in-Hand (Malik ko dena baaki):", style = MaterialTheme.typography.bodySmall)
+                        Text("हाथ में नकद (मालिक को देना बाकी):", style = MaterialTheme.typography.bodySmall)
                         Text(
                             text = InrFormatter.format(cashSummary.cashInHand),
                             style = MaterialTheme.typography.titleSmall,
@@ -861,63 +1185,65 @@ private fun StaffAccessCard(
                 OutlinedButton(
                     onClick = onEditSalary,
                     shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.weight(1f).height(44.dp).testTag("edit_staff_salary_${staff.email}")
+                    modifier = Modifier.weight(1f).height(44.dp).testTag("edit_staff_salary_${staff.id}")
                 ) {
                     Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Edit Salary", maxLines = 1)
+                    Text("एडिट करें", maxLines = 1)
                 }
                 Button(
                     onClick = onPaySalary,
                     colors = ButtonDefaults.buttonColors(containerColor = semantic.heroStart, contentColor = Color.White),
                     shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.weight(1f).height(44.dp).testTag("pay_staff_salary_${staff.email}")
+                    modifier = Modifier.weight(1f).height(44.dp).testTag("pay_staff_salary_${staff.id}")
                 ) {
                     Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Pay Salary", maxLines = 1)
+                    Text("सैलरी दें", maxLines = 1)
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            if (hasLoginEmail) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (staff.status != AccessStatus.APPROVED) {
-                    Button(
-                        onClick = onApprove,
-                        colors = ButtonDefaults.buttonColors(containerColor = semantic.profit, contentColor = Color.White),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f).height(44.dp)
-                    ) {
-                        Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (staff.status == AccessStatus.BLOCKED) "Unblock" else "Approve")
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (staff.status != AccessStatus.APPROVED) {
+                        Button(
+                            onClick = onApprove,
+                            colors = ButtonDefaults.buttonColors(containerColor = semantic.profit, contentColor = Color.White),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f).height(44.dp)
+                        ) {
+                            Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (staff.status == AccessStatus.BLOCKED) "Unblock" else "Approve")
+                        }
                     }
-                }
-                if (staff.status == AccessStatus.PENDING) {
-                    OutlinedButton(
-                        onClick = onReject,
-                        border = BorderStroke(1.dp, semantic.kharcha),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.kharcha),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f).height(44.dp)
-                    ) {
-                        Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Reject")
+                    if (staff.status == AccessStatus.PENDING) {
+                        OutlinedButton(
+                            onClick = onReject,
+                            border = BorderStroke(1.dp, semantic.kharcha),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.kharcha),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f).height(44.dp)
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Reject")
+                        }
                     }
-                }
-                if (staff.status != AccessStatus.BLOCKED) {
-                    OutlinedButton(
-                        onClick = onBlock,
-                        border = BorderStroke(1.dp, semantic.kharcha),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.kharcha),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f).height(44.dp)
-                    ) {
-                        Icon(Icons.Filled.Block, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Block")
+                    if (staff.status != AccessStatus.BLOCKED) {
+                        OutlinedButton(
+                            onClick = onBlock,
+                            border = BorderStroke(1.dp, semantic.kharcha),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.kharcha),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f).height(44.dp)
+                        ) {
+                            Icon(Icons.Filled.Block, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Block")
+                        }
                     }
                 }
             }
@@ -1083,13 +1409,7 @@ private fun SupplierAccessCard(
                     modifier = Modifier.padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    val locText = buildString {
-                        append(supplier.routeLocation.ifBlank { "रूट / शहर सेट नहीं" })
-                        if (supplier.distanceKm > 0.0) {
-                            val d = if (supplier.distanceKm % 1.0 == 0.0) supplier.distanceKm.toLong().toString() else supplier.distanceKm.toString()
-                            append(" • $d km")
-                        }
-                    }
+                    val locText = supplier.routeLocation.ifBlank { "रूट / शहर सेट नहीं" }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,

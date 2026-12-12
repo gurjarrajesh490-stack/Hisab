@@ -6,6 +6,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -265,18 +266,9 @@ fun AddOrEditSupplierDialog(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             OutlinedTextField(
-                                value = distanceText,
-                                onValueChange = { distanceText = it.filter { c -> c.isDigit() || c == '.' } },
-                                label = { Text("दूरी (km — Optional)") },
-                                placeholder = { Text("120") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                modifier = Modifier.fillMaxWidth().testTag("supplier_distance_input")
-                            )
-                            OutlinedTextField(
                                 value = tripKharchaText,
                                 onValueChange = { tripKharchaText = it.filter { c -> c.isDigit() || c == '.' } },
-                                label = { Text("ट्रिप पर ड्राइवर खर्चा (₹)") },
+                                label = { Text("प्रति ट्रिप ड्राइवर रेट (₹ — रोटी+कमीशन सब)") },
                                 placeholder = { Text("जैसे: 1200 / 2000") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -285,8 +277,8 @@ fun AddOrEditSupplierDialog(
                             OutlinedTextField(
                                 value = salaryKharchaText,
                                 onValueChange = { salaryKharchaText = it.filter { c -> c.isDigit() || c == '.' } },
-                                label = { Text("सैलरी ड्राइवर अतिरिक्त खर्चा (₹)") },
-                                placeholder = { Text("जैसे: 400 / 700") },
+                                label = { Text("मासिक ड्राइवर अतिरिक्त कमीशन (₹ — Optional)") },
+                                placeholder = { Text("जैसे: 400 / 500") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.fillMaxWidth().testTag("supplier_salary_kharcha_input")
@@ -311,22 +303,21 @@ fun AddOrEditSupplierDialog(
             Button(
                 onClick = {
                     val cleanEmail = email.trim().lowercase()
-                    val dist = if (showDriverKharcha) distanceText.toDoubleOrNull() ?: 0.0 else 0.0
                     val tripAmt = if (showDriverKharcha) tripKharchaText.toDoubleOrNull() ?: 0.0 else 0.0
                     val salAmt = if (showDriverKharcha) salaryKharchaText.toDoubleOrNull() ?: 0.0 else 0.0
                     when {
                         name.isBlank() -> err = "कृपया पार्टी का नाम लिखें"
                         !isEdit && cleanEmail.isNotBlank() && !cleanEmail.contains("@") ->
                             err = "सही Gmail ID डालें या खाली छोड़ दें"
-                        dist < 0.0 || tripAmt < 0.0 || salAmt < 0.0 ->
-                            err = "दूरी और खर्चा 0 या उससे ज़्यादा होना चाहिए"
+                        tripAmt < 0.0 || salAmt < 0.0 ->
+                            err = "खर्चा 0 या उससे ज़्यादा होना चाहिए"
                         else -> {
                             onSave(
                                 cleanEmail,
                                 name.trim(),
                                 category,
                                 routeLocation.trim(),
-                                dist,
+                                0.0,
                                 tripAmt,
                                 salAmt,
                                 existingRatePerTon,
@@ -388,8 +379,10 @@ fun SupplierHisabEntryDialog(
     var parchiBase64 by remember { mutableStateOf(resubmitEntry?.parchiPhotoBase64.orEmpty()) }
     var photoBusy by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var showZoomPhoto by remember { mutableStateOf(false) }
 
     val previewBitmap = remember(parchiBase64) { ParchiPhotoHelper.decodeBase64ToImageBitmap(parchiBase64) }
+    val photoSizeKb = remember(parchiBase64) { ParchiPhotoHelper.formatSizeKb(parchiBase64) }
 
     // Zero-permission Android Photo Picker (Play Policy compliant)
     val photoPicker = rememberLauncherForActivityResult(
@@ -549,16 +542,48 @@ fun SupplierHisabEntryDialog(
                 }
 
                 if (previewBitmap != null) {
-                    Box(modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF0B1324))
+                            .clickable { showZoomPhoto = true }
+                    ) {
                         Image(
                             bitmap = previewBitmap,
                             contentDescription = "Selected Bill photo preview",
-                            contentScale = ContentScale.Crop,
+                            contentScale = ContentScale.Fit,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(130.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .height(155.dp)
                         )
+                        if (photoSizeKb.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = semantic.profit,
+                                modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                            ) {
+                                Text(
+                                    text = "✓ $photoSizeKb",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color.Black.copy(alpha = 0.68f),
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                        ) {
+                            Text(
+                                text = "टैप कर बड़ा देखें",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
                         IconButton(
                             onClick = { parchiBase64 = "" },
                             modifier = Modifier
@@ -608,6 +633,14 @@ fun SupplierHisabEntryDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
+
+    if (showZoomPhoto && parchiBase64.isNotBlank()) {
+        ParchiPhotoViewerDialog(
+            title = itemTitle.ifBlank { "बिल / पर्ची फोटो" },
+            base64Photo = parchiBase64,
+            onDismiss = { showZoomPhoto = false }
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

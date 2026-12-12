@@ -245,6 +245,7 @@ fun AiParchiScannerDialog(
     var typedCodeText by remember { mutableStateOf("") }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var localError by remember { mutableStateOf<String?>(null) }
+    var showZoomPhoto by remember { mutableStateOf(false) }
 
     var detectedPartyName by remember { mutableStateOf("") }
     var detectedRouteLocation by remember { mutableStateOf("") }
@@ -658,19 +659,51 @@ fun AiParchiScannerDialog(
                         }
                     }
 
-                    // Selected Photo Thumbnail Preview
+                    // Selected Photo Thumbnail Preview (KB size + Tap to Zoom Full-Screen)
                     if (photoPreview != null) {
-                        Box(modifier = Modifier.fillMaxWidth()) {
+                        val photoSizeKb = remember(compressedBase64) { ParchiPhotoHelper.formatSizeKb(compressedBase64) }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF0B1324))
+                                .clickable { showZoomPhoto = true }
+                        ) {
                             Image(
                                 bitmap = photoPreview,
                                 contentDescription = "Scanned old hisab page preview",
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(165.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFF0B1324))
+                                    .height(175.dp)
                             )
+                            if (photoSizeKb.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = semantic.profit,
+                                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                                ) {
+                                    Text(
+                                        text = "✓ $photoSizeKb",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color.Black.copy(alpha = 0.68f),
+                                modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                            ) {
+                                Text(
+                                    text = "टैप कर बड़ा देखें",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
                             Surface(
                                 shape = CircleShape,
                                 color = Color.Black.copy(alpha = 0.65f),
@@ -1828,6 +1861,14 @@ fun AiParchiScannerDialog(
                 }
             }
         }
+    }
+
+    if (showZoomPhoto && compressedBase64.isNotBlank()) {
+        ParchiPhotoViewerDialog(
+            title = detectedPartyName.ifBlank { "अपलोड किया गया बिल / पर्ची फोटो" },
+            base64Photo = compressedBase64,
+            onDismiss = { showZoomPhoto = false }
+        )
     }
 }
 

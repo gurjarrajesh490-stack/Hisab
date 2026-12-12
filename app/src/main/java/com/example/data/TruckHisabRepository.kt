@@ -733,6 +733,8 @@ class TruckHisabRepository(
         salaryType: String = SalaryTypes.MONTHLY,
         baseSalaryAmount: Double = 0.0,
         commissionPercent: Double = 0.0,
+        fixedTripCommission: Double = 0.0,
+        dailyFoodAllowance: Double = 0.0,
         defaultRouteKharcha: Double = 0.0,
         salaryNote: String = "",
         initialStatus: String,
@@ -747,12 +749,17 @@ class TruckHisabRepository(
             require(uid == workspace.ownerId) { "Only Owner can add staff" }
             val cleanEmail = email.trim().lowercase().take(120)
             val cleanName = staffName.trim().take(60)
-            require(cleanEmail.contains("@") && cleanEmail.length >= 5) { "Valid Staff Email ID daalein" }
-            require(cleanName.isNotBlank()) { "Staff Name daalein" }
+            if (cleanEmail.isNotBlank()) {
+                require(cleanEmail.contains("@") && cleanEmail.length >= 5) { "सही Gmail ID डालें या खाली छोड़ दें" }
+            }
+            require(cleanName.isNotBlank()) { "स्टाफ / ड्राइवर का नाम डालें" }
             val cleanSalaryType = salaryType.takeIf { it in SalaryTypes.ALL } ?: SalaryTypes.MONTHLY
             val cleanBaseSalary = baseSalaryAmount.coerceIn(0.0, 1000000000.0)
             val cleanCommission = commissionPercent.coerceIn(0.0, 100.0)
+            val cleanFixedTripCommission = fixedTripCommission.coerceIn(0.0, 100000000.0)
+            val cleanDailyFoodAllowance = dailyFoodAllowance.coerceIn(0.0, 100000000.0)
             val cleanRouteKharcha = defaultRouteKharcha.coerceIn(0.0, 100000000.0)
+            val effectiveStatus = if (cleanEmail.isBlank()) AccessStatus.APPROVED else initialStatus
 
             val docRef = db.collection("staff_access").document()
             docRef.set(
@@ -765,9 +772,11 @@ class TruckHisabRepository(
                     "salaryType" to cleanSalaryType,
                     "baseSalaryAmount" to cleanBaseSalary,
                     "commissionPercent" to cleanCommission,
+                    "fixedTripCommission" to cleanFixedTripCommission,
+                    "dailyFoodAllowance" to cleanDailyFoodAllowance,
                     "defaultRouteKharcha" to cleanRouteKharcha,
                     "salaryNote" to salaryNote.trim().take(240),
-                    "status" to initialStatus,
+                    "status" to effectiveStatus,
                     "statusNote" to "",
                     "staffUid" to "",
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -775,8 +784,12 @@ class TruckHisabRepository(
                 )
             ).awaitOfflineSafe()
 
-            if (initialStatus == AccessStatus.APPROVED) {
-                val nextApproved = (workspace.approvedStaffEmails + cleanEmail).distinct().take(30)
+            if (cleanEmail.isNotBlank() && effectiveStatus == AccessStatus.APPROVED) {
+                val nextApproved = (workspace.approvedStaffEmails + cleanEmail)
+                    .map { it.trim().lowercase() }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .take(30)
                 syncApprovedStaffEmailsAcrossFleet(uid, nextApproved, trucks, expenses, bhadaEntries, handovers)
             }
             Result.success(Unit)
@@ -796,6 +809,8 @@ class TruckHisabRepository(
         salaryType: String,
         baseSalaryAmount: Double,
         commissionPercent: Double,
+        fixedTripCommission: Double = 0.0,
+        dailyFoodAllowance: Double = 0.0,
         defaultRouteKharcha: Double = 0.0,
         salaryNote: String
     ): Result<Unit> {
@@ -804,10 +819,12 @@ class TruckHisabRepository(
             val uid = requireUserId()
             require(uid == workspace.ownerId) { "Only Owner can edit staff salary" }
             val cleanName = staffName.trim().take(60)
-            require(cleanName.isNotBlank()) { "Staff Name zaroori hai" }
+            require(cleanName.isNotBlank()) { "स्टाफ / ड्राइवर का नाम ज़रूरी है" }
             val cleanSalaryType = salaryType.takeIf { it in SalaryTypes.ALL } ?: SalaryTypes.MONTHLY
             val cleanBaseSalary = baseSalaryAmount.coerceIn(0.0, 1000000000.0)
             val cleanCommission = commissionPercent.coerceIn(0.0, 100.0)
+            val cleanFixedTripCommission = fixedTripCommission.coerceIn(0.0, 100000000.0)
+            val cleanDailyFoodAllowance = dailyFoodAllowance.coerceIn(0.0, 100000000.0)
             val cleanRouteKharcha = defaultRouteKharcha.coerceIn(0.0, 100000000.0)
 
             db.collection("staff_access").document(staff.id).update(
@@ -817,6 +834,8 @@ class TruckHisabRepository(
                     "salaryType" to cleanSalaryType,
                     "baseSalaryAmount" to cleanBaseSalary,
                     "commissionPercent" to cleanCommission,
+                    "fixedTripCommission" to cleanFixedTripCommission,
+                    "dailyFoodAllowance" to cleanDailyFoodAllowance,
                     "defaultRouteKharcha" to cleanRouteKharcha,
                     "salaryNote" to salaryNote.trim().take(240),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -857,8 +876,8 @@ class TruckHisabRepository(
 
             val nextApproved = allStaff
                 .map { if (it.id == staff.id) it.copy(status = newStatus) else it }
-                .filter { it.status == AccessStatus.APPROVED }
-                .map { it.email.lowercase() }
+                .filter { it.status == AccessStatus.APPROVED && it.email.isNotBlank() }
+                .map { it.email.trim().lowercase() }
                 .distinct()
                 .take(30)
 

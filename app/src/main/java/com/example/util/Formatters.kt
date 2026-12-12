@@ -187,8 +187,30 @@ object DateUtils {
 }
 
 object ParchiPhotoHelper {
-    private const val MAX_BASE64_CHARS = 180_000
-    private const val MAX_DIMENSION_PX = 720
+    // Target ~30-60 KB JPEG (strictly in KB, never MB) while preserving crisp bill/parchi text legibility
+    private const val TARGET_MAX_JPEG_BYTES = 60 * 1024 // 60 KB
+    private const val HARD_MAX_JPEG_BYTES = 72 * 1024   // 72 KB hard cap (~96 KB Base64)
+    private const val MAX_BASE64_CHARS = 98_000
+    private const val MAX_DIMENSION_PX = 680
+    private const val LIVE_STAMP_MAX_DIMENSION_PX = 760
+
+    fun estimateDecodedBytes(base64: String): Int {
+        val clean = base64.trim()
+        if (clean.isEmpty()) return 0
+        val padding = when {
+            clean.endsWith("==") -> 2
+            clean.endsWith("=") -> 1
+            else -> 0
+        }
+        return ((clean.length * 3L) / 4L - padding).coerceAtLeast(0L).toInt()
+    }
+
+    fun formatSizeKb(base64: String): String {
+        val bytes = estimateDecodedBytes(base64)
+        if (bytes <= 0) return ""
+        val kb = ((bytes + 512) / 1024).coerceAtLeast(1)
+        return "$kb KB"
+    }
 
     suspend fun compressUriToBase64(context: Context, uri: Uri): Result<String> =
         compressInternal(context, uri, titleTag = null, truckNumber = null, stamp = null)
@@ -210,7 +232,7 @@ object ParchiPhotoHelper {
     ): Result<String> =
         withContext(Dispatchers.IO) {
             try {
-                val targetMaxDim = if (stamp != null) 880 else MAX_DIMENSION_PX
+                val targetMaxDim = if (stamp != null) LIVE_STAMP_MAX_DIMENSION_PX else MAX_DIMENSION_PX
                 val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 context.contentResolver.openInputStream(uri)?.use { stream ->
                     BitmapFactory.decodeStream(stream, null, boundsOpts)
@@ -244,27 +266,47 @@ object ParchiPhotoHelper {
                     scaled
                 }
 
-                val qualities = listOf(72, 58, 46, 36, 26, 20)
-                var encoded = ""
+                // Step 1: Try keeping full readable dimensions while landing <= 60 KB JPEG
+                val qualities = listOf(66, 54, 44, 36, 28, 22)
+                var bestBytes: ByteArray? = null
                 for (q in qualities) {
                     val out = ByteArrayOutputStream()
                     finalBitmap.compress(Bitmap.CompressFormat.JPEG, q, out)
-                    val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-                    if (b64.length <= MAX_BASE64_CHARS) {
-                        encoded = b64
+                    val bytes = out.toByteArray()
+                    bestBytes = bytes
+                    if (bytes.size <= TARGET_MAX_JPEG_BYTES) {
                         break
                     }
                 }
-                if (encoded.isBlank()) {
-                    val tiny = scaleDownIfNeeded(finalBitmap, 520)
-                    val out = ByteArrayOutputStream()
-                    tiny.compress(Bitmap.CompressFormat.JPEG, 28, out)
-                    encoded = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-                    if (tiny !== finalBitmap) tiny.recycle()
+
+                // Step 2: If still > 60 KB, gently step down dimensions until strictly <= 60-72 KB
+                if (bestBytes == null || bestBytes.size > TARGET_MAX_JPEG_BYTES) {
+                    val fallbackDims = listOf(560, 480, 400)
+                    val fallbackQualities = listOf(46, 36, 26, 20)
+                    outer@ for (dim in fallbackDims) {
+                        val smaller = scaleDownIfNeeded(finalBitmap, dim)
+                        for (q in fallbackQualities) {
+                            val out = ByteArrayOutputStream()
+                            smaller.compress(Bitmap.CompressFormat.JPEG, q, out)
+                            val bytes = out.toByteArray()
+                            if (bestBytes == null || bytes.size < bestBytes.size) {
+                                bestBytes = bytes
+                            }
+                            if (bytes.size <= TARGET_MAX_JPEG_BYTES) {
+                                if (smaller !== finalBitmap) smaller.recycle()
+                                break@outer
+                            }
+                        }
+                        if (smaller !== finalBitmap) smaller.recycle()
+                    }
                 }
                 finalBitmap.recycle()
 
-                if (encoded.length > MAX_BASE64_CHARS) {
+                val finalBytes = bestBytes
+                    ?: return@withContext Result.failure(IllegalStateException("Photo compress nahi ho payi"))
+                val encoded = Base64.encodeToString(finalBytes, Base64.NO_WRAP)
+
+                if (finalBytes.size > HARD_MAX_JPEG_BYTES || encoded.length > MAX_BASE64_CHARS) {
                     Result.failure(IllegalStateException("Photo bahut badi hai, dobara koshish karein"))
                 } else {
                     Result.success(encoded)
@@ -451,53 +493,78 @@ object FleetCalculator {
         expenses: List<TruckExpense>,
         handovers: List<CashHandover>
     ): List<StaffCashSummary> {
-        val knownEmails = linkedMapOf<String, StaffAccess>()
+        val knownStaff = linkedMapOf<String, StaffAccess>()
         staffList.forEach { st ->
-            knownEmails[st.email.lowercase()] = st
+            knownStaff[st.driverKey()] = st
         }
         // Include any staff email present in historical transactions even if removed
         bhadaEntries.filter { it.collectedByRole == UserRoles.STAFF && it.collectedByEmail.isNotBlank() }
             .forEach { b ->
-                val e = b.collectedByEmail.lowercase()
-                if (!knownEmails.containsKey(e)) {
-                    knownEmails[e] = StaffAccess(email = e, staffName = b.collectedByName, designation = StaffDesignations.DRIVER)
+                val e = b.collectedByEmail.trim().lowercase()
+                if (!knownStaff.containsKey(e)) {
+                    knownStaff[e] = StaffAccess(email = e, staffName = b.collectedByName, designation = StaffDesignations.DRIVER)
                 }
             }
         expenses.filter { it.submittedByRole == UserRoles.STAFF && it.submittedByEmail.isNotBlank() }
             .forEach { ex ->
-                val e = ex.submittedByEmail.lowercase()
-                if (!knownEmails.containsKey(e)) {
-                    knownEmails[e] = StaffAccess(email = e, staffName = ex.submittedByName, designation = StaffDesignations.DRIVER)
+                val e = ex.submittedByEmail.trim().lowercase()
+                if (!knownStaff.containsKey(e)) {
+                    knownStaff[e] = StaffAccess(email = e, staffName = ex.submittedByName, designation = StaffDesignations.DRIVER)
                 }
             }
         handovers.filter { it.staffEmail.isNotBlank() }
             .forEach { h ->
-                val e = h.staffEmail.lowercase()
-                if (!knownEmails.containsKey(e)) {
-                    knownEmails[e] = StaffAccess(email = e, staffName = h.staffName, designation = StaffDesignations.DRIVER)
+                val e = h.staffEmail.trim().lowercase()
+                if (!knownStaff.containsKey(e)) {
+                    knownStaff[e] = StaffAccess(email = e, staffName = h.staffName, designation = StaffDesignations.DRIVER)
                 }
             }
 
-        return knownEmails.values.map { staff ->
-            val email = staff.email.lowercase()
+        val salaryCandidateExpenses = expenses.filter { exp ->
+            exp.status != ApprovalStatus.REJECTED &&
+                StaffSalaryTagHelper.isSalaryOrBhattaExpense(exp.expenseName)
+        }
+
+        return knownStaff.values.map { staff ->
+            val email = staff.email.trim().lowercase()
+            val key = staff.driverKey()
+            val hasEmail = email.isNotBlank()
+
             val staffTripEntries = bhadaEntries.filter { b ->
-                b.driverEmail.equals(email, ignoreCase = true) ||
-                    (b.driverEmail.isBlank() && b.collectedByEmail.equals(email, ignoreCase = true))
+                val drv = b.driverEmail.trim().lowercase()
+                when {
+                    drv.isNotBlank() && drv == key -> true
+                    hasEmail && drv == email -> true
+                    hasEmail && drv.isBlank() && b.collectedByEmail.equals(email, ignoreCase = true) -> true
+                    else -> false
+                }
             }
             val tripCount = staffTripEntries.size
+            // Distinct calendar dates: 2 trips on the same day count as 2 trips for commission,
+            // but ONLY 1 day for daily Khana/Roti allowance!
+            val workingDaysCount = staffTripEntries
+                .map { it.dateIso.trim() }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .size
             val totalBhadaHandled = staffTripEntries.sumOf { it.amount }
-            val nagadCollected = bhadaEntries
-                .filter {
-                    it.collectedByRole == UserRoles.STAFF &&
-                        it.collectedByEmail.equals(email, ignoreCase = true) &&
-                        it.collectionType == CollectionTypes.NAGAD_CASH
-                }
-                .sumOf { it.amount }
 
-            val staffExpenses = expenses.filter {
-                it.submittedByRole == UserRoles.STAFF &&
-                    it.submittedByEmail.equals(email, ignoreCase = true)
-            }
+            val nagadCollected = if (hasEmail) {
+                bhadaEntries
+                    .filter {
+                        it.collectedByRole == UserRoles.STAFF &&
+                            it.collectedByEmail.equals(email, ignoreCase = true) &&
+                            it.collectionType == CollectionTypes.NAGAD_CASH
+                    }
+                    .sumOf { it.amount }
+            } else 0.0
+
+            val staffExpenses = if (hasEmail) {
+                expenses.filter {
+                    it.submittedByRole == UserRoles.STAFF &&
+                        it.submittedByEmail.equals(email, ignoreCase = true)
+                }
+            } else emptyList()
             val approvedExpPaid = staffExpenses
                 .filter { it.status == ApprovalStatus.APPROVED }
                 .sumOf { it.effectiveApprovedAmount() }
@@ -505,7 +572,9 @@ object FleetCalculator {
                 .filter { it.status == ApprovalStatus.PENDING }
                 .sumOf { it.amount }
 
-            val staffHandovers = handovers.filter { it.staffEmail.equals(email, ignoreCase = true) }
+            val staffHandovers = if (hasEmail) {
+                handovers.filter { it.staffEmail.equals(email, ignoreCase = true) }
+            } else emptyList()
             val approvedHandover = staffHandovers
                 .filter { it.status == ApprovalStatus.APPROVED }
                 .sumOf { it.amount }
@@ -513,36 +582,83 @@ object FleetCalculator {
                 .filter { it.status == ApprovalStatus.PENDING }
                 .sumOf { it.amount }
 
-            val commissionAmount = totalBhadaHandled * (staff.commissionPercent.coerceIn(0.0, 100.0) / 100.0)
-            val routeKharchaEarned = when (staff.salaryType) {
-                SalaryTypes.PER_TRIP -> staffTripEntries.sumOf { trip ->
+            val pctCommission = totalBhadaHandled * (staff.commissionPercent.coerceIn(0.0, 100.0) / 100.0)
+            val fixedTripRate = staff.fixedTripCommission.coerceAtLeast(0.0)
+            val dailyFoodRate = staff.dailyFoodAllowance.coerceAtLeast(0.0)
+
+            val fixedCommissionEarned: Double
+            val dailyFoodEarned: Double
+            val routeKharchaEarned: Double
+            val estimatedSalary: Double
+
+            if (staff.salaryType == SalaryTypes.PER_TRIP) {
+                // Per-Trip rate is all-inclusive (roti + commission + trip wage all included)
+                val perTripTotal = staffTripEntries.sumOf { trip ->
                     if (trip.driverKharchaAmount > 0.0) trip.driverKharchaAmount else staff.baseSalaryAmount
                 }
-                else -> staffTripEntries.sumOf { trip ->
-                    if (trip.driverKharchaAmount > 0.0) trip.driverKharchaAmount else staff.defaultRouteKharcha
-                }
-            }
-            val estimatedSalary = when (staff.salaryType) {
-                SalaryTypes.PER_TRIP -> routeKharchaEarned + commissionAmount
-                SalaryTypes.COMMISSION -> commissionAmount + staff.baseSalaryAmount + routeKharchaEarned
-                else -> staff.baseSalaryAmount + commissionAmount + routeKharchaEarned
+                fixedCommissionEarned = 0.0
+                dailyFoodEarned = 0.0
+                routeKharchaEarned = perTripTotal
+                estimatedSalary = perTripTotal + pctCommission
+            } else {
+                // Monthly or Commission driver:
+                // - Fixed commission applies to EVERY trip (2 trips in 1 day = 2x commission)
+                // - Daily Khana/Roti applies ONCE per unique working date (2 trips in 1 day = 1x khana)
+                fixedCommissionEarned = tripCount * fixedTripRate
+                dailyFoodEarned = workingDaysCount * dailyFoodRate
+                val legacyRouteKharcha = if (fixedTripRate <= 0.0 && dailyFoodRate <= 0.0) {
+                    staffTripEntries.sumOf { trip ->
+                        if (trip.driverKharchaAmount > 0.0) trip.driverKharchaAmount else staff.defaultRouteKharcha
+                    }
+                } else 0.0
+                routeKharchaEarned = legacyRouteKharcha
+                estimatedSalary = staff.baseSalaryAmount +
+                    fixedCommissionEarned +
+                    dailyFoodEarned +
+                    pctCommission +
+                    legacyRouteKharcha
             }
 
+            // Match all salary / bhatta payouts already given to this staff member
+            val cleanStaffName = staff.staffName.trim()
+            val matchedSalaryPayments = salaryCandidateExpenses.filter { exp ->
+                val taggedId = StaffSalaryTagHelper.extractStaffId(exp.note)
+                when {
+                    taggedId.isNotBlank() -> staff.id.isNotBlank() && taggedId == staff.id
+                    hasEmail && (exp.note.contains(email, ignoreCase = true) || exp.submittedByEmail.equals(email, ignoreCase = true)) -> true
+                    cleanStaffName.length >= 2 && exp.note.contains(cleanStaffName, ignoreCase = true) -> true
+                    else -> false
+                }
+            }.sortedByDescending { it.dateIso }
+
+            val salaryPaidAmount = matchedSalaryPayments.sumOf { it.effectiveApprovedAmount() }
+            val salaryRemainingDue = (estimatedSalary - salaryPaidAmount).coerceAtLeast(0.0)
+
             StaffCashSummary(
+                staffId = staff.id,
                 staffEmail = email,
-                staffName = staff.staffName.ifBlank { email.substringBefore("@") },
+                staffName = staff.staffName.ifBlank { email.substringBefore("@").ifBlank { "Staff" } },
                 designation = staff.designation,
                 status = staff.status,
                 salaryType = staff.salaryType,
                 baseSalaryAmount = staff.baseSalaryAmount,
                 commissionPercent = staff.commissionPercent,
+                fixedTripCommission = fixedTripRate,
+                dailyFoodAllowance = dailyFoodRate,
                 defaultRouteKharcha = staff.defaultRouteKharcha,
                 salaryNote = staff.salaryNote,
                 tripCount = tripCount,
+                workingDaysCount = workingDaysCount,
                 totalBhadaHandled = totalBhadaHandled,
-                commissionEarned = commissionAmount,
+                commissionEarned = pctCommission + fixedCommissionEarned,
+                fixedCommissionEarned = fixedCommissionEarned,
+                dailyFoodEarned = dailyFoodEarned,
                 routeKharchaEarned = routeKharchaEarned,
                 estimatedSalaryEarned = estimatedSalary,
+                salaryPaidAmount = salaryPaidAmount,
+                salaryPaidCount = matchedSalaryPayments.size,
+                salaryRemainingDue = salaryRemainingDue,
+                salaryPayments = matchedSalaryPayments,
                 nagadBhadaCollected = nagadCollected,
                 approvedExpensesPaid = approvedExpPaid,
                 pendingExpensesAmount = pendingExpAmt,
@@ -570,8 +686,12 @@ object FleetCalculator {
             expenses = expenses,
             handovers = handovers
         )
-        return list.firstOrNull { it.staffEmail.equals(normalizedEmail, ignoreCase = true) }
+        return list.firstOrNull {
+            (resolvedStaff.id.isNotBlank() && it.staffId == resolvedStaff.id) ||
+                (normalizedEmail.isNotBlank() && it.staffEmail.equals(normalizedEmail, ignoreCase = true))
+        }
             ?: StaffCashSummary(
+                staffId = staffAccess.id,
                 staffEmail = normalizedEmail,
                 staffName = normalizedName,
                 designation = staffAccess.designation,
@@ -579,6 +699,8 @@ object FleetCalculator {
                 salaryType = staffAccess.salaryType,
                 baseSalaryAmount = staffAccess.baseSalaryAmount,
                 commissionPercent = staffAccess.commissionPercent,
+                fixedTripCommission = staffAccess.fixedTripCommission,
+                dailyFoodAllowance = staffAccess.dailyFoodAllowance,
                 defaultRouteKharcha = staffAccess.defaultRouteKharcha,
                 salaryNote = staffAccess.salaryNote,
                 nagadBhadaCollected = 0.0,
@@ -676,3 +798,36 @@ object FleetCalculator {
         )
     }
 }
+
+object StaffSalaryTagHelper {
+    private val TAG_REGEX = Regex("""\[STAFF:([^\]]+)\]""")
+
+    fun encodeTag(staffId: String): String =
+        if (staffId.isBlank()) "" else "[STAFF:${staffId.trim()}]"
+
+    fun buildSalaryNote(staffName: String, staffId: String, suffix: String = "सैलरी"): String {
+        val cleanName = staffName.trim()
+        val tag = encodeTag(staffId)
+        val base = if (suffix.isNotBlank()) "$cleanName • $suffix" else cleanName
+        return if (tag.isNotBlank()) "$base $tag" else base
+    }
+
+    fun extractStaffId(note: String): String =
+        TAG_REGEX.find(note)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+
+    fun stripTag(note: String): String =
+        note.replace(TAG_REGEX, "").replace(Regex("\\s{2,}"), " ").trim()
+
+    fun isSalaryOrBhattaExpense(expenseName: String): Boolean {
+        val lower = expenseName.trim().lowercase(Locale.US)
+        return lower == "driver salary" ||
+            lower == "driver bhatta" ||
+            lower.contains("salary") ||
+            lower.contains("bhatta") ||
+            lower.contains("सैलरी") ||
+            lower.contains("भत्ता") ||
+            lower.contains("खाना") ||
+            lower.contains("खुराकी")
+    }
+}
+

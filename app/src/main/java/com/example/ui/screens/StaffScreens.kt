@@ -217,11 +217,12 @@ fun StaffHomeScreen(
             }
         }
 
-        // Live Staff Salary Plan Card (Monthly / Per Trip / Commission + Distance Driver Kharcha)
+        // Live Staff Salary Plan Card (Monthly + Fixed Trip Commission + Daily Food / Per Trip All-Inclusive)
         if (staffAccess.baseSalaryAmount > 0.0 ||
+            staffAccess.fixedTripCommission > 0.0 ||
+            staffAccess.dailyFoodAllowance > 0.0 ||
             staffAccess.commissionPercent > 0.0 ||
-            staffAccess.defaultRouteKharcha > 0.0 ||
-            (cashSummary?.routeKharchaEarned ?: 0.0) > 0.0
+            (cashSummary?.salaryPaidAmount ?: 0.0) > 0.0
         ) {
             item {
                 val salaryPlanSummary = buildString {
@@ -229,17 +230,21 @@ fun StaffHomeScreen(
                         append(InrFormatter.format(staffAccess.baseSalaryAmount))
                         when (staffAccess.salaryType) {
                             SalaryTypes.MONTHLY -> append("/महीना")
-                            SalaryTypes.PER_TRIP -> append("/ट्रिप")
+                            SalaryTypes.PER_TRIP -> append("/ट्रिप (रोटी+कमीशन सब)")
                             SalaryTypes.COMMISSION -> append(" बेस")
                         }
+                    }
+                    if (staffAccess.salaryType != SalaryTypes.PER_TRIP && staffAccess.fixedTripCommission > 0.0) {
+                        if (isNotEmpty()) append(" + ")
+                        append("${InrFormatter.format(staffAccess.fixedTripCommission)}/ट्रिप कमीशन")
+                    }
+                    if (staffAccess.salaryType != SalaryTypes.PER_TRIP && staffAccess.dailyFoodAllowance > 0.0) {
+                        if (isNotEmpty()) append(" + ")
+                        append("${InrFormatter.format(staffAccess.dailyFoodAllowance)}/दिन खाना")
                     }
                     if (staffAccess.commissionPercent > 0.0) {
                         if (isNotEmpty()) append(" + ")
                         append("${InrFormatter.formatPercent(staffAccess.commissionPercent)} कमीशन")
-                    }
-                    if (staffAccess.salaryType != SalaryTypes.PER_TRIP && staffAccess.defaultRouteKharcha > 0.0) {
-                        if (isNotEmpty()) append(" + ")
-                        append("${InrFormatter.format(staffAccess.defaultRouteKharcha)}/ट्रिप खर्चा")
                     }
                 }
                 Card(
@@ -263,7 +268,7 @@ fun StaffHomeScreen(
                                 color = semantic.onProfitContainer
                             )
                             Text(
-                                text = salaryPlanSummary.ifBlank { "रूट अनुसार" },
+                                text = salaryPlanSummary.ifBlank { "सेट नहीं" },
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = semantic.profit
@@ -275,22 +280,24 @@ fun StaffHomeScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "${cashSummary.tripCount} ट्रिप • भाड़ा: ${InrFormatter.format(cashSummary.totalBhadaHandled)}",
+                                    text = "${cashSummary.tripCount} ट्रिप (${cashSummary.workingDaysCount} दिन) • भाड़ा: ${InrFormatter.format(cashSummary.totalBhadaHandled)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = semantic.onProfitContainer.copy(alpha = 0.85f)
                                 )
                                 Text(
-                                    text = "अनुमानित कमाई: ${InrFormatter.format(cashSummary.estimatedSalaryEarned)}",
+                                    text = "बनी: ${InrFormatter.format(cashSummary.estimatedSalaryEarned)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Bold,
                                     color = semantic.onProfitContainer
                                 )
                             }
-                            if (cashSummary.commissionEarned > 0.0 || cashSummary.routeKharchaEarned > 0.0) {
-                                val detailParts = buildList {
-                                    if (cashSummary.commissionEarned > 0.0) add("कमीशन: ${InrFormatter.format(cashSummary.commissionEarned)}")
-                                    if (cashSummary.routeKharchaEarned > 0.0) add("ट्रिप/दूरी खर्चा: ${InrFormatter.format(cashSummary.routeKharchaEarned)}")
-                                }
+                            val detailParts = buildList {
+                                if (cashSummary.fixedCommissionEarned > 0.0) add("ट्रिप कमीशन: ${InrFormatter.format(cashSummary.fixedCommissionEarned)}")
+                                if (cashSummary.dailyFoodEarned > 0.0) add("खाना (${cashSummary.workingDaysCount} दिन): ${InrFormatter.format(cashSummary.dailyFoodEarned)}")
+                                if (cashSummary.commissionEarned > 0.0) add("% कमीशन: ${InrFormatter.format(cashSummary.commissionEarned)}")
+                                if (cashSummary.salaryPaidAmount > 0.0) add("मिली सैलरी: ${InrFormatter.format(cashSummary.salaryPaidAmount)}")
+                            }
+                            if (detailParts.isNotEmpty()) {
                                 Text(
                                     text = detailParts.joinToString("  •  "),
                                     style = MaterialTheme.typography.labelSmall,
@@ -298,9 +305,10 @@ fun StaffHomeScreen(
                                 )
                             }
                         }
-                        if (staffAccess.salaryNote.isNotBlank()) {
+                        val cleanNote = com.example.util.DriverTruckCodec.cleanDisplayNote(staffAccess.salaryNote)
+                        if (cleanNote.isNotBlank()) {
                             Text(
-                                text = "नोट: ${staffAccess.salaryNote}",
+                                text = "नोट: $cleanNote",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = semantic.onProfitContainer.copy(alpha = 0.8f)
                             )

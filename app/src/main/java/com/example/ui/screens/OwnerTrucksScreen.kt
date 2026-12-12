@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.LocalShipping
@@ -432,10 +433,16 @@ fun OwnerTrucksScreen(
                         onClick = onOpenParties,
                         modifier = Modifier.weight(1f).testTag("hub_tab_party")
                     )
+                    val totalStaffSalaryPaid = summary.staffCashSummaries.sumOf { it.salaryPaidAmount }
+                    val staffHubSubtitle = if (summary.staffCashSummaries.isNotEmpty()) {
+                        "${summary.staffCashSummaries.size} स्टाफ • गई: ${InrFormatter.format(totalStaffSalaryPaid)}"
+                    } else {
+                        "सभी स्टाफ नाम व गई सैलरी"
+                    }
                     ModernHubActionCard(
-                        title = "स्टाफ जोड़ें",
-                        subtitle = "सिर्फ मालिक • ड्राइवर/मुनीम",
-                        icon = Icons.Filled.PersonAdd,
+                        title = "स्टाफ व सैलरी",
+                        subtitle = staffHubSubtitle,
+                        icon = Icons.Filled.Groups,
                         accentStart = Color(0xFF7C3AED),
                         accentEnd = Color(0xFFA855F7),
                         onClick = onTapAddStaffOwnerOnly,
