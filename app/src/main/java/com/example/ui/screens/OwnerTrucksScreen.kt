@@ -84,13 +84,8 @@ import com.example.model.FleetWorkspace
 import com.example.model.Truck
 import com.example.model.TruckExpense
 import com.example.model.TruckStats
-import com.example.ui.components.ActiveGaadiSwitcherBar
-import com.example.ui.components.DashboardFeatureServiceGrid
-import com.example.ui.components.DashboardQuickActionsRow
-import com.example.ui.components.DashboardSummaryKpiGrid
 import com.example.ui.components.ExpenseCategoryPickerDialog
 import com.example.ui.components.LanguageSwitcherPill
-import com.example.ui.components.OwnerNavyDashboardHeader
 import com.example.ui.theme.LocalTruckSemanticColors
 import com.example.util.DateUtils
 import com.example.util.ExpenseCodeHelper
@@ -109,9 +104,6 @@ fun OwnerTrucksScreen(
     expenseItems: List<String>,
     filters: AuditFilterState,
     activeTruck: Truck?,
-    trucks: List<Truck> = emptyList(),
-    monthlyTripCount: Int = 0,
-    totalOutstanding: Double = 0.0,
     onSelectTruck: (String?) -> Unit,
     onSelectDateMode: (DateFilterMode) -> Unit,
     onOpenCustomDate: () -> Unit,
@@ -119,11 +111,8 @@ fun OwnerTrucksScreen(
     onTapEditTruck: (Truck) -> Unit,
     onTapEditCapital: () -> Unit = {},
     onOpenExpenseHub: (preselectedTruckId: String?) -> Unit,
-    onTapQuickDiesel: (preselectedTruckId: String?) -> Unit = { onOpenExpenseHub(it) },
-    onTapQuickMaintenance: (preselectedTruckId: String?) -> Unit = { onOpenExpenseHub(it) },
     onTapAddBhada: (preselectedTruckId: String?) -> Unit,
     onOpenParties: () -> Unit,
-    onOpenReports: () -> Unit = {},
     onTapAddStaffOwnerOnly: () -> Unit,
     onOpenAiScanner: () -> Unit,
     onGoToApprovals: () -> Unit,
@@ -147,93 +136,350 @@ fun OwnerTrucksScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(bottom = 20.dp),
+        contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Full-width Curved Deep Navy Header (Welcome Back + Monthly Summary 2x2)
+        // 1. Shandaar Executive Hero Card — पूरे महीने का प्रॉफिट और नुकसान
         item {
-            OwnerNavyDashboardHeader(
-                firmOrTruckName = activeTruck?.truckNumber ?: workspace.firmName.ifBlank { "My Transport Fleet" },
-                ownerName = workspace.ownerName,
-                monthLabel = currentMonthName,
-                monthlySummary = monthlySummary,
-                monthlyTripCount = monthlyTripCount,
-                pendingApprovalsCount = totalPendingCount,
-                onOpenApprovals = onGoToApprovals,
-                onOpenExpenses = { onOpenExpenseHub(activeTruck?.id) },
-                onOpenMonthlyPnL = { showMonthlyPnLDialog = true },
-                onOpenLanguagePicker = onOpenLanguagePicker,
-                onSignOut = onSignOut
-            )
-        }
+            Card(
+                shape = RoundedCornerShape(26.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    Color(0xFF0A1628),
+                                    Color(0xFF132A4A),
+                                    Color(0xFF0E2038)
+                                )
+                            )
+                        )
+                        .drawBehind {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        (if (isMonthlyProfit) Color(0xFF10B981) else Color(0xFFEF4444)).copy(alpha = 0.25f),
+                                        Color.Transparent
+                                    ),
+                                    center = Offset(size.width * 0.90f, size.height * 0.14f),
+                                    radius = size.width * 0.62f
+                                ),
+                                radius = size.width * 0.62f,
+                                center = Offset(size.width * 0.90f, size.height * 0.14f)
+                            )
+                        }
+                        .padding(18.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        // Top Header Row: Firm Name + Language + Logout + Pending
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = activeTruck?.truckNumber ?: workspace.firmName.ifBlank { "My Transport Fleet" },
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "मालिक: ${workspace.ownerName.ifBlank { "Owner" }} • $currentMonthName",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White.copy(alpha = 0.78f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                LanguageSwitcherPill(
+                                    onClick = onOpenLanguagePicker,
+                                    onDarkBackground = true
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color.White.copy(alpha = 0.15f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                                    modifier = Modifier
+                                        .clickable(onClick = onSignOut)
+                                        .testTag("owner_home_logout_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Logout,
+                                            contentDescription = strings.logout,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = strings.logout,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                if (totalPendingCount > 0) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = semantic.amberAccent,
+                                        modifier = Modifier
+                                            .clickable(onClick = onGoToApprovals)
+                                            .testTag("pending_approvals_banner_pill")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Icon(Icons.Filled.PendingActions, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                            Text(
+                                                text = "$totalPendingCount",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
 
-        // 1B. Compact Gaadi Switcher Pills (all trucks + single truck scoping + add truck)
-        if (trucks.isNotEmpty()) {
-            item {
-                ActiveGaadiSwitcherBar(
-                    trucks = trucks,
-                    selectedTruckId = filters.selectedTruckId,
-                    onSelectTruck = onSelectTruck,
-                    onTapAddTruck = onTapAddTruck
-                )
+                        // Headline Monthly Profit / Loss Banner (Clickable for Full P&L Sheet)
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color.White.copy(alpha = 0.08f),
+                            border = BorderStroke(
+                                1.dp,
+                                (if (isMonthlyProfit) Color(0xFF34D399) else Color(0xFFF87171)).copy(alpha = 0.45f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showMonthlyPnLDialog = true }
+                                .testTag("owner_monthly_pnl_hero_box")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isMonthlyProfit) "पूरे महीने का प्रॉफिट" else "पूरे महीने का नुकसान",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White.copy(alpha = 0.9f)
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (isMonthlyProfit) Color(0xFF10B981) else Color(0xFFEF4444)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isMonthlyProfit) Icons.AutoMirrored.Filled.TrendingUp else Icons.AutoMirrored.Filled.TrendingDown,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Text(
+                                                    text = if (isMonthlyProfit) "PROFIT" else "LOSS",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color.White,
+                                                    fontWeight = FontWeight.ExtraBold
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = InrFormatter.format(monthlySummary.netOperatingProfit, includeSign = true),
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isMonthlyProfit) Color(0xFF6EE7B7) else Color(0xFFFCA5A5),
+                                        maxLines = 1
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color.White.copy(alpha = 0.14f)
+                                ) {
+                                    Text(
+                                        text = "विस्तार →",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFFDE68A),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // 3-Column Monthly Breakdown Row inside Hero
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            HeroKpiTile(
+                                label = "महीने का भाड़ा",
+                                value = InrFormatter.format(monthlySummary.totalBhada),
+                                valueColor = Color(0xFF6EE7B7),
+                                modifier = Modifier.weight(1f)
+                            )
+                            HeroKpiTile(
+                                label = "महीने का खर्चा ↗",
+                                value = InrFormatter.format(monthlySummary.totalApprovedExpenses),
+                                valueColor = Color(0xFFFCA5A5),
+                                onClick = { onOpenExpenseHub(activeTruck?.id) },
+                                modifier = Modifier.weight(1f).testTag("hero_monthly_expense_tile")
+                            )
+                            HeroKpiTile(
+                                label = "स्टाफ कैश",
+                                value = InrFormatter.format(summary.totalStaffCashInHand),
+                                valueColor = Color(0xFFFDE68A),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
             }
         }
 
-        // 2. 2x2 White Elevated Overall KPI Summary Grid (Revenue | Expenses | Outstanding | Net Profit)
+        // 2. SHANDAAR 6-TAB QUICK COMMAND HUB (Owner-Only Staff + Expense + Trip + Party + Monthly P&L + Purana Hisab AI)
         item {
-            DashboardSummaryKpiGrid(
-                totalRevenue = summary.totalBhada,
-                totalExpenses = summary.totalApprovedExpenses,
-                totalOutstanding = totalOutstanding,
-                netProfit = summary.netOperatingProfit,
-                onOpenExpenses = { onOpenExpenseHub(activeTruck?.id) },
-                onOpenParties = onOpenParties,
-                onOpenMonthlyPnL = { showMonthlyPnLDialog = true },
-                modifier = Modifier.padding(horizontal = 16.dp)
-            )
-        }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "तुरंत काम करें (Quick Tabs)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = semantic.amberContainer
+                    ) {
+                        Text(
+                            text = "मालिक कंट्रोल",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = semantic.onAmberContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                        )
+                    }
+                }
 
-        // 3. 4-Column Quick Actions (Add Trip | Add Fuel | Add Expense | Maintenance)
-        item {
-            DashboardQuickActionsRow(
-                onAddTrip = { onTapAddBhada(activeTruck?.id) },
-                onAddFuel = { onTapQuickDiesel(activeTruck?.id) },
-                onAddExpense = { onOpenExpenseHub(activeTruck?.id) },
-                onMaintenance = { onTapQuickMaintenance(activeTruck?.id) },
-                modifier = Modifier.padding(horizontal = 16.dp)
-            )
-        }
+                // Row 1: खर्चा (Expense) | ट्रिप / भाड़ा (Trip)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ModernHubActionCard(
+                        title = "खर्चा लिखें",
+                        subtitle = "खर्चे देखें, ऑटो EMI व PDF",
+                        icon = Icons.Filled.LocalGasStation,
+                        accentStart = Color(0xFFEA580C),
+                        accentEnd = Color(0xFFF59E0B),
+                        onClick = { onOpenExpenseHub(activeTruck?.id) },
+                        modifier = Modifier.weight(1f).testTag("hub_tab_expense")
+                    )
+                    ModernHubActionCard(
+                        title = "ट्रिप / भाड़ा",
+                        subtitle = "पार्टी और टन रेट एंट्री",
+                        icon = Icons.Filled.LocalShipping,
+                        accentStart = Color(0xFF059669),
+                        accentEnd = Color(0xFF10B981),
+                        onClick = { onTapAddBhada(activeTruck?.id) },
+                        modifier = Modifier.weight(1f).testTag("hub_tab_trip")
+                    )
+                }
 
-        // 4. 2x4 Feature Service Cards Grid + AI Parchi Scanner
-        item {
-            val totalStaffSalaryPaid = summary.staffCashSummaries.sumOf { it.salaryPaidAmount }
-            val staffHubSubtitle = if (summary.staffCashSummaries.isNotEmpty()) {
-                "${summary.staffCashSummaries.size} स्टाफ • ${InrFormatter.formatShort(totalStaffSalaryPaid)}"
-            } else {
-                "(स्टाफ व सैलरी)"
+                // Row 2: पार्टी (Party) | स्टाफ जोड़ें (Add Staff — मालिक Only)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ModernHubActionCard(
+                        title = "पार्टी हिसाब",
+                        subtitle = "पार्टी लिस्ट, रेट व बकाया",
+                        icon = Icons.Filled.Storefront,
+                        accentStart = Color(0xFF2563EB),
+                        accentEnd = Color(0xFF3B82F6),
+                        onClick = onOpenParties,
+                        modifier = Modifier.weight(1f).testTag("hub_tab_party")
+                    )
+                    val totalStaffSalaryPaid = summary.staffCashSummaries.sumOf { it.salaryPaidAmount }
+                    val staffHubSubtitle = if (summary.staffCashSummaries.isNotEmpty()) {
+                        "${summary.staffCashSummaries.size} स्टाफ • गई: ${InrFormatter.format(totalStaffSalaryPaid)}"
+                    } else {
+                        "सभी स्टाफ नाम व गई सैलरी"
+                    }
+                    ModernHubActionCard(
+                        title = "स्टाफ व सैलरी",
+                        subtitle = staffHubSubtitle,
+                        icon = Icons.Filled.Groups,
+                        accentStart = Color(0xFF7C3AED),
+                        accentEnd = Color(0xFFA855F7),
+                        onClick = onTapAddStaffOwnerOnly,
+                        modifier = Modifier.weight(1f).testTag("hub_tab_add_staff_owner_only")
+                    )
+                }
+
+                // Row 3: महीने का प्रॉफिट / नुकसान | पुराना हिसाब AI
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ModernHubActionCard(
+                        title = "महीने का P&L",
+                        subtitle = if (isMonthlyProfit) "प्रॉफिट: ${InrFormatter.format(monthlySummary.netOperatingProfit)}" else "नुकसान: ${InrFormatter.format(monthlySummary.netOperatingProfit)}",
+                        icon = Icons.Filled.BarChart,
+                        accentStart = if (isMonthlyProfit) Color(0xFF0F766E) else Color(0xFFDC2626),
+                        accentEnd = if (isMonthlyProfit) Color(0xFF14B8A6) else Color(0xFFEF4444),
+                        onClick = { showMonthlyPnLDialog = true },
+                        modifier = Modifier.weight(1f).testTag("hub_tab_monthly_pnl")
+                    )
+                    ModernHubActionCard(
+                        title = "पुराना हिसाब AI",
+                        subtitle = "फोटो से ऑटो पार्टी + जमा",
+                        icon = Icons.Filled.DocumentScanner,
+                        accentStart = Color(0xFF4F46E5),
+                        accentEnd = Color(0xFFD97706),
+                        badgeText = "AI",
+                        onClick = onOpenAiScanner,
+                        modifier = Modifier.weight(1f).testTag("hub_tab_old_hisab_ai")
+                    )
+                }
             }
-            val monthlyProfitSub = if (isMonthlyProfit) {
-                "फायदा: ${InrFormatter.formatShort(monthlySummary.netOperatingProfit)}"
-            } else {
-                "नुकसान: ${InrFormatter.formatShort(monthlySummary.netOperatingProfit)}"
-            }
-            DashboardFeatureServiceGrid(
-                monthlyProfitLabel = monthlyProfitSub,
-                staffSubtitle = staffHubSubtitle,
-                onTripEntry = { onTapAddBhada(activeTruck?.id) },
-                onDieselEntry = { onTapQuickDiesel(activeTruck?.id) },
-                onExpenses = { onOpenExpenseHub(activeTruck?.id) },
-                onPartyLedger = onOpenParties,
-                onVehicleProfit = { showMonthlyPnLDialog = true },
-                onReports = onOpenReports,
-                onMaintenance = { onTapQuickMaintenance(activeTruck?.id) },
-                onStaffSalary = onTapAddStaffOwnerOnly,
-                onOpenAiScanner = onOpenAiScanner,
-                modifier = Modifier.padding(horizontal = 16.dp)
-            )
         }
 
-        // 5. Starting Capital -> +Income -> -Expense -> Remaining -> Profit/Loss Waterfall Card
+
+        // 2B. Starting Capital -> +Income -> -Expense -> Remaining -> Profit/Loss Waterfall Card
         item {
             CapitalCashFlowProfitCard(
                 scopeLabel = activeTruck?.truckNumber ?: "सभी गाड़ियाँ",
@@ -245,17 +491,14 @@ fun OwnerTrucksScreen(
                 remainingBalance = summary.remainingBalance,
                 netProfit = summary.netOperatingProfit,
                 hasTrucks = summary.truckStats.isNotEmpty(),
-                onEditCapital = onTapEditCapital,
-                modifier = Modifier.padding(horizontal = 16.dp)
+                onEditCapital = onTapEditCapital
             )
         }
 
-        // 6. Period Filter Chips + Add Truck Button
+        // 3. Period Filter Chips + Add Truck Button
         item {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -291,12 +534,10 @@ fun OwnerTrucksScreen(
             }
         }
 
-        // 7. My Trucks (Gaadi) Section Header
+        // 4. My Trucks (Gaadi) Section Header
         item {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -318,10 +559,7 @@ fun OwnerTrucksScreen(
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier.padding(24.dp),
@@ -354,8 +592,7 @@ fun OwnerTrucksScreen(
                     onAddExpense = {
                         onOpenExpenseHub(stats.truck.id)
                     },
-                    onAddBhada = { onTapAddBhada(stats.truck.id) },
-                    modifier = Modifier.padding(horizontal = 16.dp)
+                    onAddBhada = { onTapAddBhada(stats.truck.id) }
                 )
             }
         }
@@ -793,16 +1030,15 @@ private fun TruckStatsCard(
     onSelect: () -> Unit,
     onEdit: () -> Unit,
     onAddExpense: () -> Unit,
-    onAddBhada: () -> Unit,
-    modifier: Modifier = Modifier
+    onAddBhada: () -> Unit
 ) {
     val semantic = LocalTruckSemanticColors.current
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = if (isSelected) BorderStroke(2.dp, semantic.profit) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = if (isSelected) BorderStroke(2.dp, semantic.profit) else null,
         elevation = CardDefaults.cardElevation(defaultElevation = if (isSelected) 4.dp else 2.dp),
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onSelect)
             .testTag("truck_card_${stats.truck.truckNumber}")
@@ -929,8 +1165,7 @@ private fun CapitalCashFlowProfitCard(
     remainingBalance: Double,
     netProfit: Double,
     hasTrucks: Boolean,
-    onEditCapital: () -> Unit,
-    modifier: Modifier = Modifier
+    onEditCapital: () -> Unit
 ) {
     val semantic = LocalTruckSemanticColors.current
     val isProfit = netProfit >= 0.0
@@ -942,8 +1177,8 @@ private fun CapitalCashFlowProfitCard(
             width = 1.2.dp,
             color = if (isProfit) semantic.profit.copy(alpha = 0.4f) else semantic.kharcha.copy(alpha = 0.45f)
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        modifier = modifier
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+        modifier = Modifier
             .fillMaxWidth()
             .testTag("capital_cashflow_profit_card")
     ) {

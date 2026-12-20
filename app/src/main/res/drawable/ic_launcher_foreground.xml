@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_truck_hisab_fg_1796232720654"
+        android:drawable="@drawable/ic_truck_hisab_logo"
         android:gravity="center" />
 </layer-list>
