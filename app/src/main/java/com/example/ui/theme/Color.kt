@@ -2,17 +2,17 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Modern Native Android FinTech & Indian Logistics Palette
-val HighwayNavy = Color(0xFF0E1B33)
-val HighwayNavyLight = Color(0xFF1B345E)
-val SaffronAmber = Color(0xFFEA7C08)
-val SaffronBright = Color(0xFFFFA726)
-val SaffronContainer = Color(0xFFFFF3E0)
-val OnSaffronContainer = Color(0xFF6B3400)
+// Modern Transport FinTech Palette (Navy Header + Crisp Light Cards + Emerald Accent)
+val HighwayNavy = Color(0xFF152840)
+val HighwayNavyLight = Color(0xFF213C5E)
+val SaffronAmber = Color(0xFFD97706)
+val SaffronBright = Color(0xFFF59E0B)
+val SaffronContainer = Color(0xFFFEF3C7)
+val OnSaffronContainer = Color(0xFF78350F)
 
-val ProfitEmerald = Color(0xFF059669)
-val ProfitEmeraldContainer = Color(0xFFD1FAE5)
-val OnProfitEmeraldContainer = Color(0xFF064E3B)
+val ProfitEmerald = Color(0xFF16A34A)
+val ProfitEmeraldContainer = Color(0xFFDCFCE7)
+val OnProfitEmeraldContainer = Color(0xFF14532D)
 
 val KharchaCrimson = Color(0xFFDC2626)
 val KharchaCrimsonContainer = Color(0xFFFEE2E2)
@@ -22,13 +22,13 @@ val FastagTeal = Color(0xFF0284C7)
 val FastagTealContainer = Color(0xFFE0F2FE)
 val OnFastagTealContainer = Color(0xFF0C4A6E)
 
-// Crisp Alabaster Light Surfaces
-val LedgerPaper = Color(0xFFF5F7FB)
+// Crisp Alabaster Light Surfaces (clean white cards on cool off-white canvas)
+val LedgerPaper = Color(0xFFF3F6FA)
 val LedgerSurface = Color(0xFFFFFFFF)
-val LedgerSurfaceVariant = Color(0xFFEBEEF5)
+val LedgerSurfaceVariant = Color(0xFFEDF1F7)
 val LedgerOutline = Color(0xFFCBD5E1)
-val LedgerOutlineSubtle = Color(0xFFE4E9F2)
-val InkPrimary = Color(0xFF0D1526)
+val LedgerOutlineSubtle = Color(0xFFE2E8F0)
+val InkPrimary = Color(0xFF0F172A)
 val InkSecondary = Color(0xFF526077)
 
 // Sleek Obsidian-Slate Native Dark Surfaces (M3 Expressive depth)

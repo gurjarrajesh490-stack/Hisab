@@ -78,6 +78,27 @@ object InrFormatter {
         val df = DecimalFormat("#.##")
         return df.format(value)
     }
+
+    /**
+     * Compact Indian currency formatter matching executive dashboard KPI tiles:
+     * e.g. 125000 -> "₹1.25L", 48490 -> "₹48.49K", 12000000 -> "₹1.20Cr", 850 -> "₹850"
+     */
+    fun formatShort(amount: Double, includeSign: Boolean = false): String {
+        val isNeg = amount < 0.0
+        val absVal = abs(amount)
+        val sign = when {
+            isNeg -> "-"
+            includeSign && amount > 0.0 -> "+"
+            else -> ""
+        }
+        val body = when {
+            absVal >= 10_000_000.0 -> String.format(Locale.US, "%.2fCr", absVal / 10_000_000.0)
+            absVal >= 100_000.0 -> String.format(Locale.US, "%.2fL", absVal / 100_000.0)
+            absVal >= 1_000.0 -> String.format(Locale.US, "%.2fK", absVal / 1_000.0)
+            else -> formatIndianLong(absVal.roundToLong())
+        }
+        return "${sign}₹$body"
+    }
 }
 
 object DateUtils {

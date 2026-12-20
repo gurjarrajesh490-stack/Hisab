@@ -264,4 +264,15 @@ class AutoEmiAndExpenseDefaultsTest {
         assertEquals(2, com.example.util.ParchiPhotoHelper.estimateDecodedBytes(tinyB64))
         assertEquals("1 KB", com.example.util.ParchiPhotoHelper.formatSizeKb(tinyB64))
     }
+
+    @Test
+    fun inrFormatter_formatsShortKLCrAccurately() {
+        assertEquals("₹0", com.example.util.InrFormatter.formatShort(0.0))
+        assertEquals("₹850", com.example.util.InrFormatter.formatShort(850.0))
+        assertEquals("₹48.49K", com.example.util.InrFormatter.formatShort(48_490.0))
+        assertEquals("₹1.25L", com.example.util.InrFormatter.formatShort(125_000.0))
+        assertEquals("+₹76.10K", com.example.util.InrFormatter.formatShort(76_100.0, includeSign = true))
+        assertEquals("-₹25.50K", com.example.util.InrFormatter.formatShort(-25_500.0, includeSign = true))
+        assertEquals("₹2.76Cr", com.example.util.InrFormatter.formatShort(27_631_000.0))
+    }
 }

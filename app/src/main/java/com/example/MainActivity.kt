@@ -525,10 +525,46 @@ private fun OwnerAppShell(
         }
     }
 
+    val activeTruckId = activeTruck?.id
+    val monthlyTripCount = remember(allBhadaEntries, activeTruckId) {
+        val (startIso, endIso) = com.example.util.DateUtils.resolveRange(DateFilterMode.CURRENT_MONTH, "", "")
+        allBhadaEntries.count { b ->
+            val truckMatches = activeTruckId == null || b.truckId == activeTruckId
+            val afterStart = startIso.isNullOrBlank() || b.dateIso >= startIso
+            val beforeEnd = endIso.isNullOrBlank() || b.dateIso <= endIso
+            truckMatches && afterStart && beforeEnd
+        }
+    }
+
+    val totalOutstanding = remember(allSupplierEntries, activeTruckId) {
+        val scoped = allSupplierEntries.filter { se ->
+            val okStatus = se.status == com.example.model.SupplierEntryStatus.APPROVED ||
+                se.status == com.example.model.SupplierEntryStatus.EDITED
+            val okTruck = activeTruckId == null || se.truckId == activeTruckId || se.truckId.isBlank()
+            okStatus && okTruck
+        }
+        val billsByParty = mutableMapOf<String, Double>()
+        val paysByParty = mutableMapOf<String, Double>()
+        scoped.forEach { se ->
+            val key = se.supplierName.trim().lowercase(java.util.Locale.US).replace(Regex("\\s+"), " ")
+            if (key.isNotBlank()) {
+                when (se.entryType) {
+                    com.example.model.SupplierEntryTypes.BILL ->
+                        billsByParty[key] = (billsByParty[key] ?: 0.0) + se.amount
+                    com.example.model.SupplierEntryTypes.PAYMENT ->
+                        paysByParty[key] = (paysByParty[key] ?: 0.0) + se.amount
+                }
+            }
+        }
+        billsByParty.entries.sumOf { (key, billSum) ->
+            kotlin.math.max(0.0, billSum - (paysByParty[key] ?: 0.0))
+        }
+    }
+
     val navItems = listOf(
-        Triple(OwnerTab.TRUCKS, strings.tabTrucks, Icons.Filled.LocalShipping),
+        Triple(OwnerTab.TRUCKS, strings.tabTrucks, Icons.Filled.Home),
         Triple(OwnerTab.APPROVALS, strings.tabApprovals, Icons.Filled.FactCheck),
-        Triple(OwnerTab.LEDGER, strings.tabLedger, Icons.Filled.ReceiptLong),
+        Triple(OwnerTab.LEDGER, strings.tabLedger, Icons.Filled.Assessment),
         Triple(OwnerTab.MANAGE, strings.tabManage, Icons.Filled.ManageAccounts)
     )
 
@@ -542,8 +578,10 @@ private fun OwnerAppShell(
                 if (!useRail) {
                     NavigationBar(
                         containerColor = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 4.dp
+                        tonalElevation = 2.dp
                     ) {
+                        val activeGreen = com.example.ui.theme.LocalTruckSemanticColors.current.profit
+                        val activeGreenBg = com.example.ui.theme.LocalTruckSemanticColors.current.profitContainer
                         navItems.forEach { (tab, label, icon) ->
                             NavigationBarItem(
                                 selected = currentTab == tab,
@@ -552,6 +590,13 @@ private fun OwnerAppShell(
                                     OwnerTabIcon(icon = icon, label = label, badgeCount = if (tab == OwnerTab.APPROVALS) pendingTotal else 0)
                                 },
                                 label = { Text(label, maxLines = 1) },
+                                colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                                    selectedIconColor = activeGreen,
+                                    selectedTextColor = activeGreen,
+                                    indicatorColor = activeGreenBg,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
                                 modifier = Modifier.testTag("owner_tab_${tab.name.lowercase()}")
                             )
                         }
@@ -578,12 +623,14 @@ private fun OwnerAppShell(
                 }
 
                 Column(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    ActiveGaadiSwitcherBar(
-                        trucks = trucks,
-                        selectedTruckId = filters.selectedTruckId,
-                        onSelectTruck = { vm.updateTruckFilter(it) },
-                        onTapAddTruck = { showAddTruck = true }
-                    )
+                    if (currentTab != OwnerTab.TRUCKS) {
+                        ActiveGaadiSwitcherBar(
+                            trucks = trucks,
+                            selectedTruckId = filters.selectedTruckId,
+                            onSelectTruck = { vm.updateTruckFilter(it) },
+                            onTapAddTruck = { showAddTruck = true }
+                        )
+                    }
                     com.example.ui.components.OfflineBackupStatusBar(
                         isDeviceOnline = isDeviceOnline,
                         hasPendingBackup = hasPendingBackup,
@@ -599,6 +646,9 @@ private fun OwnerAppShell(
                             expenseItems = expenseItems,
                             filters = filters,
                             activeTruck = activeTruck,
+                            trucks = trucks,
+                            monthlyTripCount = monthlyTripCount,
+                            totalOutstanding = totalOutstanding,
                             onSelectTruck = { vm.updateTruckFilter(it) },
                             onSelectDateMode = { vm.updateDateFilter(it) },
                             onOpenCustomDate = { showCustomDate = true },
@@ -609,6 +659,18 @@ private fun OwnerAppShell(
                                 expenseHubTruckId = truckId ?: activeTruck?.id
                                 showExpenseHub = true
                             },
+                            onTapQuickDiesel = { truckId ->
+                                quickExpenseTrigger = QuickExpenseLaunch(
+                                    expenseName = "Diesel",
+                                    truckId = truckId ?: activeTruck?.id
+                                )
+                            },
+                            onTapQuickMaintenance = { truckId ->
+                                quickExpenseTrigger = QuickExpenseLaunch(
+                                    expenseName = "Repair",
+                                    truckId = truckId ?: activeTruck?.id
+                                )
+                            },
                             onTapAddBhada = { truckId ->
                                 bhadaTruckId = truckId ?: activeTruck?.id
                                 showAddBhada = true
@@ -616,6 +678,9 @@ private fun OwnerAppShell(
                             onOpenParties = {
                                 activeManageSection = ManageSection.SUPPLIERS
                                 currentTab = OwnerTab.MANAGE
+                            },
+                            onOpenReports = {
+                                currentTab = OwnerTab.LEDGER
                             },
                             onTapAddStaffOwnerOnly = {
                                 activeManageSection = ManageSection.STAFF
